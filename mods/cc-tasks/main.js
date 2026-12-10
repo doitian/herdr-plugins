@@ -440,15 +440,27 @@ export default class Tasks extends View {
       .children(actions).when(actions.length > 0 && stages.length > 0, (el) => el.child(div().h(1).mx(4).my(4).flex_none().bg(t.border))).children(stages);
   }
 
-  // Sits where sheet-tabs' own Files and Changes buttons end, and looks like them.
+  // Sits where sheet-tabs' own Files and Changes buttons end, and looks like them. Where Herdr draws the window's
+  // buttons itself (Windows, Linux), install.mjs gives the tab row a sheet-tabs without them and props
+  // { captions: true } here, so they come after Tasks, drawn as sheet-tabs draws them.
   button(t) {
     const column = findNode(layout(), "tasks"), on = Boolean(column) && !column.hidden;
+    const w = appWindow(), windows = w?.platform === "windows";
+    const stop = (_e, cx) => cx.stop_propagation();
+    const caption = (id, icon, label, command) => div().id(id).size(windows ? 28 : 22).flex_none().flex().items_center().justify_center()
+      .rounded(windows ? 6 : 11).when(!windows, (el) => el.bg(t.raised)).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(label).on_mouse_down("left", stop).on_click(() => run(command))
+      .child(svg(`mods/tabs/win-${icon}.svg`).size(windows ? 16 : 14));
     return h_flex().size_full().items_end().justify_end().pr(12)
       .child(h_flex().h(35).items_center()
         .child(h_flex().id("cc-tasks-toggle").h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5)
           .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => toggleTasks(cx))
-          .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks")));
+          .on_mouse_down("left", stop).on_click((_e, cx) => toggleTasks(cx))
+          .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks"))
+        .when(Boolean(props()?.captions && w?.buttons), (el) => el.child(h_flex().ml(16).gap(8).flex_none()
+          .child(caption("cc-minimize", "min", "Minimize", "window.minimize"))
+          .child(caption("cc-maximize", w.maximized ? "restore" : "max", w.maximized ? "Restore" : "Maximize", "window.maximize"))
+          .child(caption("cc-close-window", "close", "Close window", "window.close")))));
   }
 
   render(cx) {

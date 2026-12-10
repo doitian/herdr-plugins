@@ -28,6 +28,11 @@ const KEY = process.platform === "darwin" ? MAC_KEYS : PC_KEYS;
 const OTHER_KEY = KEY === MAC_KEYS ? PC_KEYS : MAC_KEYS;
 const KEYS = { [KEY.tasks]: "cc-tasks.toggle" };
 const GLOBAL_KEYS = { [KEY.menu]: "mod.open:cc-new-menu" };
+// Where Herdr draws the window's buttons in the tab bar (not macOS), the tab row gets a copy of sheet-tabs without them
+// and the Tasks button draws them after itself.
+const CAPTIONS = process.platform !== "darwin";
+const TABS_COPY = "cc-sheet-tabs";
+const CAPTION_WIDTH = 16 + 3 * (process.platform === "win32" ? 28 : 22) + 2 * 8;
 const args = new Set(process.argv.slice(2));
 
 const mods = readdirSync(join(here, "mods")).filter((m) => m.startsWith("cc-"));
@@ -154,11 +159,38 @@ function executables(names) {
   return found;
 }
 
+const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((found, c) => found ?? findNode(c, id), null);
+
+// Herdr's sheet-tabs, from this app's own copy, with the window's buttons left to the Tasks button. Done on every
+// install, so it follows the Herdr it was made from; null when sheet-tabs no longer reads the window where it did.
+function copySheetTabs() {
+  const from = join(app, "mods", "sheet-tabs"), target = join(app, "mods", TABS_COPY);
+  const anchor = "w = window();";
+  const main = existsSync(join(from, "main.js")) ? readFileSync(join(from, "main.js"), "utf8") : "";
+  if (main.split(anchor).length !== 2) return null;
+  rmSync(target, { recursive: true, force: true });
+  cpSync(from, target, { recursive: true });
+  writeFileSync(join(target, "main.js"), main.replace(anchor, "w = window() && { ...window(), buttons: false };"));
+  writeFileSync(join(target, MARKER), "Made from Herdr's sheet-tabs by herdr-plugins' install.mjs; replaced on every install.\n");
+  return TABS_COPY;
+}
+
+function writeLayout(tabs) {
+  const layout = JSON.parse(readFileSync(join(here, "layouts", `${LAYOUT}.json`), "utf8"));
+  const bar = findNode(layout, "tabs"), button = findNode(layout, "tasks-button");
+  if (tabs && bar?.content?.mod === "sheet-tabs" && button?.content) {
+    bar.content.mod = tabs;
+    button.content.props = { ...button.content.props, captions: true };
+    button.size = { px: button.size.px + CAPTION_WIDTH };
+  }
+  writeFileSync(join(app, "layouts", `${LAYOUT}.json`), JSON.stringify(layout, null, 2) + "\n");
+}
+
 checkLetters();
 
 if (args.has("--uninstall")) {
   for (const f of [`${LAYOUT}.json`, `${LAYOUT}.svg`]) rmSync(join(app, "layouts", f), { force: true });
-  for (const m of mods) if (existsSync(join(app, "mods", m, MARKER))) rmSync(join(app, "mods", m), { recursive: true });
+  for (const m of [...mods, TABS_COPY]) if (existsSync(join(app, "mods", m, MARKER))) rmSync(join(app, "mods", m), { recursive: true });
   // Only a theme file we copied, still byte-for-byte ours: yours, and any you edited, stay.
   for (const t of themes) {
     const target = join(THEMES, t);
@@ -172,7 +204,7 @@ if (args.has("--uninstall")) {
 }
 
 mkdirSync(join(app, "layouts"), { recursive: true });
-for (const f of [`${LAYOUT}.json`, `${LAYOUT}.svg`]) cpSync(join(here, "layouts", f), join(app, "layouts", f));
+cpSync(join(here, "layouts", `${LAYOUT}.svg`), join(app, "layouts", `${LAYOUT}.svg`));
 mkdirSync(THEMES, { recursive: true });
 for (const t of themes) {
   const target = join(THEMES, t), mine = readFileSync(join(here, "themes", t), "utf8");
@@ -194,7 +226,7 @@ let failed = false;
 const appMods = join(app, "mods");
 for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
   const target = join(appMods, m);
-  if (m.startsWith("cc-") && !mods.includes(m) && existsSync(join(target, MARKER))) {
+  if (m.startsWith("cc-") && !mods.includes(m) && m !== TABS_COPY && existsSync(join(target, MARKER))) {
     rmSync(target, { recursive: true, force: true });
     console.log(`  ${m}: removed (no longer shipped)`);
   }
@@ -210,10 +242,14 @@ for (const m of mods) {
   cpSync(join(here, "mods", m), target, { recursive: true });
   writeFileSync(join(target, MARKER), "Installed from herdr-plugins; replaced on every install.\n");
 }
+const tabs = CAPTIONS && !(existsSync(join(appMods, TABS_COPY)) && !existsSync(join(appMods, TABS_COPY, MARKER))) ? copySheetTabs() : null;
+if (CAPTIONS && !tabs) console.log("  sheet-tabs: couldn't make a copy without the window's buttons, so Tasks comes after them");
+if (!tabs && existsSync(join(appMods, TABS_COPY, MARKER))) rmSync(join(appMods, TABS_COPY), { recursive: true, force: true });
+writeLayout(tabs);
 editKeys(true);
 editPrograms(true);
 
-for (const m of mods) {
+for (const m of tabs ? [...mods, tabs] : mods) {
   try {
     herdr("check", join(app, "mods", m));
     console.log(`  ${m}: ok`);
