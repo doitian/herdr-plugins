@@ -18,7 +18,8 @@ const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const STEP = { done: ["✓", "done"], now: ["◐", "working"], todo: ["○", "dim"] };
 const KIND = { decision: ["DECISION", "accent"], assumption: ["ASSUMPTION", "working"], you_said: ["YOU SAID", "done"] };
-const PRIORITY = { 1: ["Urgent", "blocked"], 2: ["High", "working"] };
+// Linear's and Jira's priorities on one scale, as both trackers name them; 0 is none.
+const PRIORITY = { 1: ["Urgent", "blocked"], 2: ["High", "working"], 3: ["Medium", "dim"], 4: ["Low", "dim"] };
 const AGENT = { working: "working", blocked: "needs you", done: "finished", idle: "idle", offline: "offline" };
 const PR_STATE = { open: ["Open", "accent"], draft: ["Draft", "dim"], merged: ["Merged", "done"], closed: ["Closed", "dim"] };
 const PR_CI = { pass: ["checks ✓", "done"], fail: ["checks ✗", "blocked"], pending: ["checks …", "working"] };
