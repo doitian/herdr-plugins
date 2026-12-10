@@ -95,7 +95,12 @@ a summary of its agent's work.
   show it, dropping the task that was clicked. Clicking a task shows its details and goes to its first agent
   (`space.select`, `tab.select`, `pane.focus`), unless the focused pane is one of its agents'. With several
   agents, the row of the focused pane's agent has the list's `selected` background.
-  `cc-tasks.list` and `cc-tasks.details` switch the view from a key.
+  `cc-tasks.list` and `cc-tasks.details` switch the view from a key. `cc-tasks.zoom`, or the header's expand
+  button, hides `main` and gives `tasks` weight 1 with no max, so the sidebar takes the terminal area; the size to go
+  back to is in localStorage because `layout.set` writes the installed layout and an install replaces it. `zoom.js`
+  (tree edits, tested by `node --test test/`) does that and the reverse; the tab row's button and `cc-tasks.toggle`
+  hide the column while zoomed by restoring `main` first. An agent row in Details leaves the zoom before focusing its
+  terminal. The keys are `cc-tasks.toggle` now, and the installer updates the earlier `layout.toggle:tasks` binding.
 - Within a stage: tasks with a blocked agent first, then finished, working, idle; then by priority and due date.
 - An agent joins the task its terminal's `cc.task` label names (a key as shown, with or without the owner; "none"
   for no task), else the first task whose branch matches (see README's table); otherwise its tab is a task of its
@@ -203,5 +208,7 @@ a summary of its agent's work.
 - Going to another agent's pane moves the highlight there and scrolls it into view; with Details shown, it shows
   that agent's task.
 - ⌘⌥T and the Tasks button hide and show the Tasks column; the gear opens `command-center.json` in a new tab.
+- The expand button in the Tasks header fills the terminal area with it; the same button, the Tasks button or
+  ⌘⌥T while zoomed gives the terminals back, with the column at the width it had.
 - With a Linear API key and Jira's site, email and token, their issues appear within a minute; a branch named
   after an issue puts its agent under that issue, and its open PR shows there.

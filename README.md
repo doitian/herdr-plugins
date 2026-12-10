@@ -139,9 +139,11 @@ A task its tracker calls done (or cancelled) is not listed, nor are the agents o
 task whose key is in settings' `ignore`. An agent that is a
 task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
 
-The **Tasks** button at the end of the tab row (or ⌘⌥T) shows and hides the sidebar. The header's ↻ checks Linear,
-Jira and GitHub now, and the gear opens the settings file. The palette has "Tasks:
-show or hide", "Tasks: refresh" and "Tasks: settings".
+The **Tasks** button at the end of the tab row (or ⌘⌥T) shows and hides the sidebar. The expand button in its
+header fills the terminal area with the sidebar, and the same button gives the terminals back; hiding the sidebar
+while zoomed (the Tasks button or ⌘⌥T) does too, and an agent row in Details leaves the zoom to show its terminal.
+The header's ↻ checks Linear, Jira and GitHub now, and the gear opens the settings file. The palette has "Tasks:
+zoom", "Tasks: show or hide", "Tasks: refresh" and "Tasks: settings".
 
 ### Between hosts
 

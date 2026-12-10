@@ -11,6 +11,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand } from "herdr";
 import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents } from "./tasks.js";
+import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
@@ -43,10 +44,31 @@ function due(item) {
     tone: days < 0 ? "blocked" : days === 0 ? "ansi2" : days === 1 ? "ansi4" : "dim" };
 }
 
-function findNode(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) { const found = findNode(child, id); if (found) return found; }
-  return null;
+const ZOOM = "zoom";
+const savedZoom = () => { try { return JSON.parse(localStorage.getItem(ZOOM) ?? "null"); } catch { return null; } };
+const saveZoom = (saved) => { if (saved) localStorage.setItem(ZOOM, JSON.stringify(saved)); else localStorage.removeItem(ZOOM); };
+
+// The terminal block gives way to the tasks column, which takes the sheet. Herdr keeps the hidden block and the
+// column's size after a restart; an install replaces the layout file, so the size to go back to is in localStorage.
+function toggleZoom(cx) {
+  const tree = JSON.parse(JSON.stringify(layout()));
+  if (isZoomed(tree)) { restoreTree(tree, savedZoom()); saveZoom(null); }
+  else { const saved = zoomTree(tree); if (!saved) return; saveZoom(saved); }
+  run("layout.set", { layout: tree });
+  cx?.notify?.();
+}
+
+// The tab row's button and the palette: hiding the column while zoomed must give the terminals back too, or the
+// sheet is left with both the terminal block and the column hidden.
+function toggleTasks(cx) {
+  const tree = JSON.parse(JSON.stringify(layout()));
+  if (isZoomed(tree)) {
+    restoreTree(tree, savedZoom());
+    saveZoom(null);
+    findNode(tree, "tasks").hidden = true;
+    run("layout.set", { layout: tree });
+  } else run("layout.toggle", { id: "tasks" });
+  cx?.notify?.();
 }
 
 // A tab's own section of the space's notes file ("## <tab>"), or the whole file for an issue's notes, without its title.
@@ -107,6 +129,19 @@ export default class Tasks extends View {
       this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); this.at = 0; cx.notify(); });
       this.search.on("submit", (_e, cx) => this.choose(cx, this.choices()[this.at]));
       this.search.focus();
+    }
+    // The tab row's button stays shown while the column is hidden, so it takes the palette's and the key's commands;
+    // the panel keeps to the view commands and the header's own buttons.
+    if (this.role === "button") {
+      cx.spawn(async (cx) => {
+        for (;;) {
+          const c = await nextCommand();
+          if (c === "toggle") toggleTasks(cx);
+          if (c === "zoom") toggleZoom(cx);
+          cx.notify();
+        }
+      });
+      return;
     }
     if (this.role !== "panel") return;
     this.view = localStorage.getItem("view") === "details" ? "details" : "list";
@@ -391,7 +426,7 @@ export default class Tasks extends View {
       .child(h_flex().h(35).items_center()
         .child(h_flex().id("cc-tasks-toggle").h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5)
           .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("layout.toggle", { id: "tasks" }))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => toggleTasks(cx))
           .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks")));
   }
 
@@ -413,7 +448,9 @@ export default class Tasks extends View {
     const starting = new Set((shared("cc.start.jobs") ?? []).map((j) => `${j.item.provider}:${j.item.identifier}`));
     const stop = (_e, cx) => cx.stop_propagation();
     const browse = (url) => exec("open", [url]);
-    const go = (a) => { run("space.select", { id: a.space }); run("tab.select", { id: a.tab }); run("pane.focus", { terminal: a.address }); };
+    const focus = (a) => { run("space.select", { id: a.space }); run("tab.select", { id: a.tab }); run("pane.focus", { terminal: a.address }); };
+    // An agent row is a request to see that terminal, which the zoom is hiding: leave the zoom first.
+    const go = (a, cx) => { if (isZoomed(layout())) toggleZoom(cx); focus(a); };
 
     const icon = (id, path, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted)
       .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_mouse_down("left", stop)
@@ -444,9 +481,12 @@ export default class Tasks extends View {
         .child(div().font_medium().child(name)).when(count !== undefined, (el) => el.child(div().text_color(t.dim).child(String(count))));
     };
     const running = sources.some((s) => s.running), last = Math.max(0, ...sources.map((s) => s.at ?? 0));
+    const zoomed = isZoomed(layout());
     const header = h_flex().h(40).flex_none().pl(8).pr(6).gap(4).items_center().border_b(1).border_color(t.border)
       .child(tab("list", "Tasks", tasks.length)).child(tab("details", "Details"))
       .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.dim).child(running ? "checking…" : last ? ago(last) : ""))
+      .child(icon("cc-zoom", zoomed ? "mods/cc-tasks/unzoom.svg" : "mods/cc-tasks/zoom.svg",
+        zoomed ? "Show the terminals again" : "Zoom tasks over the terminals", (cx) => toggleZoom(cx)))
       .child(icon("cc-refresh", "mods/cc-tasks/refresh.svg", "Check Linear, Jira and GitHub now", () => run("cc-sync.refresh")))
       .child(icon("cc-settings", ICON("settings"), "Settings (command-center.json)", () => run("cc-sync.settings")));
     const notices = [
@@ -527,7 +567,7 @@ export default class Tasks extends View {
           this.picked = task.key;
           this.show("details");
           // Its first agent's pane comes forward, unless you are already in a pane of one of its agents.
-          if (task.agents.length && !task.agents.some((a) => a.address === at?.terminal)) go(task.agents[0]);
+          if (task.agents.length && !task.agents.some((a) => a.address === at?.terminal)) focus(task.agents[0]);
           cx.notify();
         })
         .child(h_flex().h(22).gap(4).items_center()
@@ -637,7 +677,7 @@ export default class Tasks extends View {
     const mine = task.agents.length > 1 && (task.agents.find((a) => a.address === ui.at?.terminal) ?? task.agents.find((a) => a.tab === ui.at?.tab));
     const agentRows = task.agents.map((a) => h_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer()
       .when(a === mine, (el) => el.bg(t.selected)).when(a !== mine, (el) => el.hover((st) => st.bg(t.hover)))
-      .on_click(() => ui.go(a)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); linkTo(a); })
+      .on_click((_e, cx) => ui.go(a, cx)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); linkTo(a); })
       .tooltip([a.label, a.spaceName, a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
       .child(div().w(10).flex_none().flex().justify_center().child(a.offline ? ui.dot("unknown")
         : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status)))

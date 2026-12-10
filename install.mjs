@@ -20,7 +20,7 @@ const SETTINGS = join(app, "command-center.json");
 const THEMES = join(app, "themes");
 const PROGRAMS_STATE = join(app, "command-center-programs.json");
 const KEY_SECTION = `layout:${LAYOUT}`;
-const KEYS = { "cmd-alt-t": "layout.toggle:tasks" };
+const KEYS = { "cmd-alt-t": "cc-tasks.toggle" };
 const GLOBAL_KEYS = { "cmd-shift-t": "mod.open:cc-new-menu" };
 const args = new Set(process.argv.slice(2));
 
@@ -31,6 +31,9 @@ const herdr = (...a) => execFileSync("herdr-app", a, { encoding: "utf8", stdio: 
 function editKeys(add) {
   const file = join(app, "keys.json");
   const keys = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  // Earlier versions used the app's toggle, which can't leave the zoom before hiding the column.
+  const section = keys[KEY_SECTION];
+  if (add && section?.["cmd-alt-t"] === "layout.toggle:tasks") section["cmd-alt-t"] = "cc-tasks.toggle";
   // Earlier versions bound their panels' keys globally, to a tab bar mod that is gone.
   for (const [key, action] of Object.entries(keys.global ?? {})) if (typeof action === "string" && action.startsWith("cc-tabs.")) delete keys.global[key];
   bindKeys(keys, KEY_SECTION, KEYS, add);

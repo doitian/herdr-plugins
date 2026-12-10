@@ -1,1 +1,8 @@
-{ "place": "none", "title": "Tasks" }
+{
+  "place": "none",
+  "title": "Tasks",
+  "palette": [
+    { "title": "Tasks: show or hide", "command": "cc-tasks.toggle", "group": "Tasks", "words": "sidebar issues linear jira github" },
+    { "title": "Tasks: zoom", "command": "cc-tasks.zoom", "group": "Tasks", "words": "sidebar terminals enlarge maximize" }
+  ]
+}
