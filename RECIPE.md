@@ -57,7 +57,10 @@ a summary of its agent's work.
     custom fields too, a URL value in `accent` and clickable). Notes and Description are `TextView.markdown` (one id
     per task, selectable, `.scrollable(false)` so the page scrolls).
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
-  (28 px tall, 14 px icon, `selected` while the column shows).
+  (28 px tall, 14 px icon, `selected` while the column shows). Where Herdr draws the window's buttons (Windows,
+  Linux), install.mjs makes the block wider, gives it props `{ captions: true }` and swaps the tab bar for
+  `cc-sheet-tabs`, a copy of `sheet-tabs` whose `window()` reports no buttons; the block then draws minimize,
+  maximize and close after Tasks, as `sheet-tabs` would (`mods/tabs/win-*.svg`).
 - **Create ticket**, a 640 px dialog: "Create a ticket for <agent>"; chips Linear and Jira (those with a token);
   for Linear a Team field and a chip per team, for Jira Project and Type fields and chips Story, Task, Bug, Chore
   where the project has them; a Title field; a 270 px Description box; a line saying what happens (or "Drafting from
@@ -124,7 +127,7 @@ a summary of its agent's work.
 - Start posts a job and closes. `cc-sync` makes the worktree (or reuses the branch's checkout), marks it set up,
   reads the whole issue, and opens a space with `focus: false`, whose terminal runs the setup command and then the
   agent with the issue as its argument. Toasts: "Starting …", "… is ready" (click to go there), "… didn't start".
-- ⌘⌥T and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).
+- ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).
 
 ## Built from
 

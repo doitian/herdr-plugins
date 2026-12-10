@@ -10,7 +10,7 @@ its branch's pull request, your notes and a summary of the agent's work.
 
 ![A task's details](docs/details.png)
 
-Needs macOS (`open` for links), the Herdr app, Node, `gh` signed in, and Claude Code for summaries. Linear is read
+Runs on macOS, Windows and Linux. Needs the Herdr app, Node, `gh` signed in, and Claude Code for summaries. Linear is read
 with a personal API key and Jira with a site URL, email and API token.
 
 Both screenshots are made by `node scripts/preview.mjs` from made-up data (`scripts/preview/demo.json`) in a
@@ -26,7 +26,13 @@ node install.mjs --uninstall
 
 Edit here, then run `node install.mjs` again: Herdr reloads the mods in place. The installer only replaces folders
 it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, and binds ⌘⌥T (show or hide
-Tasks) and ⌘⇧T (the new-tab menu) in `keys.json`, leaving a key you already use. The layout starts with the choices
+Tasks) and ⌘⇧T (the new-tab menu) in `keys.json`, leaving a key you already use. On Windows and Linux those are
+Alt+Shift+T and Alt+T: ⌘ is the Windows key there, Ctrl+Shift+T is Herdr's new tab and Ctrl+Alt is AltGr.
+
+On Windows and Linux Herdr draws the window's buttons at the end of its tab bar, `sheet-tabs`. So that Tasks comes
+before them, the installer makes `mods/cc-sheet-tabs`, a copy of that Herdr's `sheet-tabs` without the buttons, puts
+it in the layout and has the Tasks button draw them after itself. Run `node install.mjs` again after updating Herdr,
+so the copy follows its tab bar; if `sheet-tabs` has changed too much to copy, Tasks stays after the buttons. The layout starts with the choices
 you made for Herdr's own layout in Settings > Look.
 
 Herdr starts Cursor as `agent`, a name the `grok-build` cask also installs for Grok. Where `agent` is Grok, the
@@ -34,7 +40,7 @@ installer points Cursor at `cursor-agent` in `~/.config/herdr-app/programs.json`
 is installed, in Start and in Herdr's own new-tab menu (where it then shows as not installed). An entry you wrote
 for Cursor yourself is left alone, and `--uninstall` removes the installer's.
 
-The new-tab menu (⌘⇧T, or `herdr-app do mod.open --name cc-new-menu`) lists the apps in
+The new-tab menu (⌘⇧T, Alt+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the apps in
 `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`r`), Neovim (`e`), Lazygit (`g`) and Yazi
 (`y`) — then the agents installed here (`1`–`9`), then New space (`n`), New worktree (`w`) and Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
@@ -86,7 +92,8 @@ Merged, checks, and review state.
 
 The sidebar shows one view at a time, picked in its header:
 
-- **Tasks**, the list. Each task is two or three lines: its title, then who is on it, up to two of its labels, what
+- **Tasks**, the list. Each task is two or three lines: its title, then who is on it (and, for agents on another
+  computer, that computer's name as this Herdr knows it in `hc machine ls`), up to two of its labels, what
   needs you ("needs you", "finished"), its priority and due date, and its key; then, for a task with a branch or a
   PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
@@ -97,8 +104,8 @@ The sidebar shows one view at a time, picked in its header:
   a ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
-  (click one to go to its terminal; **Start work** is here; each in two lines, its name, PR and status, then its
-  space, branch and git state), Notes, Summary, Description and Properties (including
+  (click one to go to its terminal; **Start work** is here; each in two lines, its name, PR and status, then the
+  other computer it runs on, if any, its space, branch and git state), Notes, Summary, Description and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click). It shows
   the task you clicked, and when you move to another pane, that pane's task. Opening a task's details brings its
   first agent's pane forward, unless you are already in a pane of one of its agents; when a task has several
@@ -144,7 +151,7 @@ A task its tracker calls done (or cancelled) is not listed, nor are the agents o
 task whose key is in settings' `ignore`. An agent that is a
 task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
 
-The **Tasks** button at the end of the tab row (or ⌘⌥T) shows and hides the sidebar. The expand button in its
+The **Tasks** button at the end of the tab row (or ⌘⌥T; Alt+Shift+T on Windows and Linux) shows and hides the sidebar. The expand button in its
 header fills the terminal area with the sidebar, and the same button gives the terminals back; hiding the sidebar
 while zoomed (the Tasks button or ⌘⌥T) does too, and an agent row in Details leaves the zoom to show its terminal.
 The header's ↻ checks Linear, Jira and GitHub now, and the gear opens the settings file. The palette has "Tasks:
