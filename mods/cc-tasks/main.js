@@ -23,6 +23,19 @@ const AGENT = { working: "working", blocked: "needs you", done: "finished", idle
 const PR_STATE = { open: ["Open", "accent"], draft: ["Draft", "dim"], merged: ["Merged", "done"], closed: ["Closed", "dim"] };
 const PR_CI = { pass: ["checks ✓", "done"], fail: ["checks ✗", "blocked"], pending: ["checks …", "working"] };
 const PR_REVIEW = { approved: ["approved", "done"], changes: ["changes requested", "blocked"], required: ["review required", "dim"] };
+// A checkout as a prompt shows it: `!` for files it has changed, then how far its branch is from its upstream.
+const gitBits = (g) => !g ? [] : [
+  g.changed ? ["!", "working"] : null,
+  g.ahead ? [`↑${g.ahead}`, "done"] : null,
+  g.behind ? [`↓${g.behind}`, "working"] : null,
+].filter(Boolean);
+const gitTip = (g) => [
+  g.branch,
+  g.changed ? `${g.changed} uncommitted change${g.changed === 1 ? "" : "s"}` : "nothing uncommitted",
+  !g.upstream ? "no upstream" : g.ahead || g.behind
+    ? [g.ahead ? `${g.ahead} ahead` : null, g.behind ? `${g.behind} behind` : null].filter(Boolean).join(", ") + ` of ${g.upstream}`
+    : `level with ${g.upstream}`,
+].filter(Boolean).join(" · ");
 const STAGE_TONE = { progress: "working", review: "accent", ready: "ansi2", shipped: "ansi5", offline: "unknown", todo: "dim" };
 const URGENT = ["blocked", "done", "working"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -113,7 +126,7 @@ function allTasks() {
   const settings = shared("cc.settings") ?? {};
   const links = Object.fromEntries(terminals().filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
   return buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
-    repos: shared("cc.repos")?.byCwd, chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents") },
+    repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents") },
     { agents: agents(), panes: panes(), spaces: spaces(), links, offline: machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name) });
 }
 
@@ -472,6 +485,9 @@ export default class Tasks extends View {
       .hover((s) => s.text_color(t.accent)).tooltip(`Open in ${SOURCE[item.provider]}`).on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); browse(item.url); }).child(label(item));
     const prBits = (pr) => [PR_STATE[pr.state], pr.state === "open" || pr.state === "draft" ? PR_CI[pr.ci] : null, pr.state === "open" ? PR_REVIEW[pr.review] : null].filter(Boolean);
+    // What the checkout's git says, where a branch is named: `!` for uncommitted files, ↑ ahead, ↓ behind.
+    const gitState = (g, id) => h_flex().id(id).flex_none().gap(4).text_size(11).tooltip(g ? gitTip(g) : null)
+      .children(gitBits(g).map(([text, tone]) => div().text_color(t[tone]).child(text)));
 
     const tab = (view, name, count) => {
       const on = this.view === view;
@@ -499,7 +515,7 @@ export default class Tasks extends View {
     const root = (...children) => v_flex().id("cc-tasks").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
       .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children);
 
-    if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, key, tag, prBits, browse, go, stop, starting, at })
+    if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, key, tag, prBits, gitState, browse, go, stop, starting, at })
       : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
     // No pill on shows everything; with some on, only their tasks. A source that is turned off has no pill.
@@ -539,7 +555,7 @@ export default class Tasks extends View {
       const guide = () => div().absolute().left(30).w(1).bg(t.border);
       const { item, prs } = task, on = active === task || (folded && task.children.includes(active)), status = state(task), pri = PRIORITY[item?.priority], when = due(item);
       const first = task.agents[0];
-      const tags = labelsOf(item), room = 2 - (prs.length ? 1 : 0) - (status === "blocked" || status === "done" ? 1 : 0);
+      const tags = labelsOf(item), room = 2 - (status === "blocked" || status === "done" ? 1 : 0);
       const who = task.agents.length > 1 ? `${task.agents.length} agents · ${first.spaceName}`
         : first ? [first.label !== task.title && first.label, first.spaceName].filter(Boolean).join(" · ")
         : item.provider === "review" ? `Review asked by ${item.author}` : [item.state, item.project || item.repo].filter(Boolean).join(" · ");
@@ -587,20 +603,27 @@ export default class Tasks extends View {
           .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…"))))
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.label).join(", ") || who).child(who))
-          // Up to two of its labels, one fewer for each of a PR and a status the line also has to hold, the rest as a
-          // count; all of them are in its details.
+          // Up to two of its labels, one fewer for a status the line also has to hold, the rest as a count; all of
+          // them are in its details.
           .children(tags.slice(0, room).map((l) => tag(l, task.key)))
           .when(room > 0 && tags.length > room, (el) => el.child(div().id(`tags-${task.key}`).flex_none().tooltip(tags.map((l) => l.name).join(", ")).child(`+${tags.length - room}`)))
           .when(status === "blocked" || status === "done", (el) => el.child(div().flex_none().text_color(t[status]).child(AGENT[status])))
           .when(task.stage === "offline", (el) => el.child(div().flex_none().child(`${task.agents[0].machine} is offline`)))
+          .when(Boolean(pri), (el) => el.child(div().flex_none().text_color(t[pri[1]]).child(pri[0])))
+          .when(Boolean(when), (el) => el.child(div().flex_none().text_color(t[when.tone]).child(when.label)))
+          .when(Boolean(item), (el) => el.child(key(item, "dim"))))
+        // Where the work stands in git and GitHub: the branch its first agent is on and what its checkout says
+        // (uncommitted files, commits ahead of and behind its upstream), then its PRs at the end of the line.
+        .when(Boolean(first?.branch) || prs.length > 0, (el) => el.child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
+          .when(Boolean(first?.branch), (el) => el.child(h_flex().id(`branch-${task.key}`).flex_none().max_w(190).gap(5).items_center().tooltip(first.branch)
+            .child(svg(ICON("git-branch")).size(10).flex_none().text_color(t.dim)).child(div().min_w(0).truncate().child(first.branch))))
+          .when(gitBits(first?.git).length > 0, (el) => el.child(gitState(first.git, `git-${task.key}`)))
+          .child(div().flex_1())
           // One PR with its state and checks; several with a mark each (checks while open, else the state).
           .children(prs.slice(0, 2).map((pr) => h_flex().id(`prn-${task.key}-${pr.number}`).flex_none().gap(4).tooltip(pr.title).child(`#${pr.number}`)
             .children((prs.length === 1 ? prBits(pr).slice(0, 2) : prBits(pr).slice(pr.state === "open" || pr.state === "draft" ? 1 : 0, 2).slice(0, 1))
               .map(([text, tone]) => div().text_color(t[tone]).child(text.replace("checks ", ""))))))
-          .when(prs.length > 2, (el) => el.child(div().flex_none().child(`+${prs.length - 2}`)))
-          .when(Boolean(pri), (el) => el.child(div().flex_none().text_color(t[pri[1]]).child(pri[0])))
-          .when(Boolean(when), (el) => el.child(div().flex_none().text_color(t[when.tone]).child(when.label)))
-          .when(Boolean(item), (el) => el.child(key(item, "dim"))));
+          .when(prs.length > 2, (el) => el.child(div().flex_none().child(`+${prs.length - 2}`)))));
     };
 
     // The active task's stage is opened if it was folded, so the list can show it.
@@ -682,22 +705,27 @@ export default class Tasks extends View {
     // With several agents, the one of the pane you are in (else of the tab you are in) is marked as the list marks
     // the active task.
     const mine = task.agents.length > 1 && (task.agents.find((a) => a.address === ui.at?.terminal) ?? task.agents.find((a) => a.tab === ui.at?.tab));
-    const agentRows = task.agents.map((a) => h_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer()
+    // Two lines: the agent and how it is doing, then its space, its branch and what its checkout says.
+    const agentRows = task.agents.map((a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer()
       .when(a === mine, (el) => el.bg(t.selected)).when(a !== mine, (el) => el.hover((st) => st.bg(t.hover)))
       .on_click((_e, cx) => ui.go(a, cx)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); linkTo(a); })
       .tooltip([a.label, a.spaceName, a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
-      .child(div().w(10).flex_none().flex().justify_center().child(a.offline ? ui.dot("unknown")
-        : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status)))
-      .child(div().flex_none().max_w(190).truncate().child(a.label))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
-      .when(Boolean(a.pr), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`#${a.pr.number}`)))
-      .child(div().flex_none().text_size(11.5).text_color(a.offline ? t.dim : a.status === "blocked" ? t.blocked : a.status === "done" ? t.done : t.dim)
-        .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)));
+      .child(h_flex().gap(8).items_center()
+        .child(div().w(10).flex_none().flex().justify_center().child(a.offline ? ui.dot("unknown")
+          : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status)))
+        .child(div().flex_1().min_w(0).truncate().child(a.label))
+        .when(Boolean(a.pr), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`#${a.pr.number}`)))
+        .child(div().flex_none().text_size(11.5).text_color(a.offline ? t.dim : a.status === "blocked" ? t.blocked : a.status === "done" ? t.done : t.dim)
+          .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)))
+      .child(h_flex().pl(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().flex_none().max_w(190).truncate().tooltip(a.branch).child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
+        .when(gitBits(a.git).length > 0, (el) => el.child(ui.gitState(a.git, `git-${task.key}-${a.address}`)))
+        .child(div().flex_1())));
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
       item?.repo && ["Repo", item.repo], item?.author && ["Author", item.author],
-      task.agents[0]?.branch && ["Branch", task.agents[0].branch], n && ["Notes", `.agents/tasks/${n.file}`],
+      n && ["Notes", `.agents/tasks/${n.file}`],
     ].filter(Boolean);
 
     return v_flex().id("cc-task-details").flex_1().min_h(0).overflow_y_scrollbar()
@@ -729,6 +757,11 @@ export default class Tasks extends View {
             .child(svg(ICON("git-compare")).size(11).flex_none().text_color(t.dim)).child(div().flex_none().text_color(t.muted).child(`PR #${pr.number}`))
             .children(ui.prBits(pr).map(([text, tone]) => div().flex_none().text_color(t[tone]).child(text)))
             .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(item?.provider === "review" ? `by ${pr.author}` : pr.title))))
+          // The branch its first agent is on, and how it stands: uncommitted files, what its upstream has or it does.
+          .when(Boolean(task.agents[0]?.branch), (el) => el.child(h_flex().gap(7).items_center()
+            .child(svg(ICON("git-branch")).size(11).flex_none().text_color(t.dim))
+            .child(div().flex_none().max_w(200).truncate().text_color(t.muted).child(task.agents[0].branch))
+            .when(gitBits(task.agents[0].git).length > 0, (el) => el.child(ui.gitState(task.agents[0].git, `git-${task.key}`)))))
           .when(Boolean(task.parent), (el) => el.child(div().text_color(t.dim).child("It stands where its parent does.")))
           .when(Boolean(task.movable), (el) => el.child(h_flex().gap(6).items_center().text_color(t.dim).child("Move to")
             .children(STAGES.filter(([id]) => MANUAL.includes(id)).map(([id, name]) => {
