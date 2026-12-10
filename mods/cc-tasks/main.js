@@ -485,9 +485,9 @@ export default class Tasks extends View {
     const header = h_flex().h(40).flex_none().pl(8).pr(6).gap(4).items_center().border_b(1).border_color(t.border)
       .child(tab("list", "Tasks", tasks.length)).child(tab("details", "Details"))
       .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.dim).child(running ? "checking…" : last ? ago(last) : ""))
+      .child(icon("cc-refresh", "mods/cc-tasks/refresh.svg", "Check Linear, Jira and GitHub now", () => run("cc-sync.refresh")))
       .child(icon("cc-zoom", zoomed ? "mods/cc-tasks/unzoom.svg" : "mods/cc-tasks/zoom.svg",
         zoomed ? "Show the terminals again" : "Zoom tasks over the terminals", (cx) => toggleZoom(cx)))
-      .child(icon("cc-refresh", "mods/cc-tasks/refresh.svg", "Check Linear, Jira and GitHub now", () => run("cc-sync.refresh")))
       .child(icon("cc-settings", ICON("settings"), "Settings (command-center.json)", () => run("cc-sync.settings")));
     const notices = [
       settings.error && `command-center.json has an error: ${settings.error}`,
