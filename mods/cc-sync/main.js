@@ -10,7 +10,7 @@ import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
 import { github } from "./github.js";
 import { withDefaults, loadSettings } from "./settings.js";
-import { repoOf, remotesOf } from "./git.js";
+import { repoOf, remotesOf, gitState } from "./git.js";
 import { WorktreeSetup } from "./setup.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
@@ -23,6 +23,8 @@ const SOURCES = {
 };
 const DEFAULT_BRANCHES = new Set(["main", "master", "develop", "trunk"]);
 const RESCAN = 10 * 60_000;
+// A checkout's changes are the point of showing them: read them again this often, not with the sources.
+const GIT_EVERY = 15_000;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // As cc-tasks keys a pane's folder: a remote space's folders are another machine's.
@@ -65,6 +67,7 @@ export default class Sync extends View {
       if (!this.settings.demo) this.creating.check(cx, this);
       if (!this.settings.demo) this.setup.check(cx, (this.settings.worktree.setup ?? "").trim());
       if (!this.settings.demo) this.stateSync.check(cx, this.settings.sync);
+      this.refreshGit(cx);
     });
     // The palette's entries, and the Tasks header's buttons.
     cx.spawn(async (cx) => {
@@ -213,6 +216,43 @@ export default class Sync extends View {
         publish();
       }
       await this.scanRepos(false);
+    });
+  }
+
+  // The git state of the checkouts the open terminals are in, as shared "cc.git" keyed like "cc.repos".byCwd: what a
+  // shell prompt would show (uncommitted files, commits ahead of and behind the upstream). A checkout is read once
+  // however many panes are in it, in parallel so one slow machine holds no other back, and only the panes still open
+  // are kept.
+  refreshGit(cx) {
+    if (!this.loaded || this.gitBusy || Date.now() - (this.gitAt ?? 0) < GIT_EVERY) return;
+    const checkouts = new Map();
+    for (const s of spaces()) {
+      const tabs = new Set(s.tabs.map((t) => t.id));
+      for (const p of panes()) {
+        const key = p.terminal && p.cwd && tabs.has(p.tab) ? repoKey(p.cwd, s.machine) : null;
+        const repo = key && this.folders.get(key);
+        if (!repo?.root) continue;
+        const at = `${s.machine ?? ""}:${repo.root}`;
+        if (!checkouts.has(at)) checkouts.set(at, { root: repo.root, on: s.machine, keys: [] });
+        checkouts.get(at).keys.push(key);
+      }
+    }
+    if (!checkouts.size) return;
+    this.gitAt = Date.now();
+    this.gitBusy = true;
+    const prev = shared("cc.git") ?? {};
+    cx.spawn(async () => {
+      const found = {};
+      try {
+        await Promise.all([...checkouts.values()].map(async ({ root, on, keys }) => {
+          const state = await gitState(root, on);
+          // A read that failed keeps what was last known of that checkout rather than blinking it out.
+          for (const key of keys) if (state ?? prev[key]) found[key] = state ?? prev[key];
+        }));
+      } finally { this.gitBusy = false; }
+      // Sorted, so that reads finishing in another order publish the same thing and the sidebar isn't redrawn for it.
+      const next = Object.fromEntries(Object.keys(found).sort().map((key) => [key, found[key]]));
+      if (!same(next, prev)) setShared("cc.git", next);
     });
   }
 

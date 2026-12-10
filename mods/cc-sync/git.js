@@ -1,6 +1,7 @@
 // Repo facts and the worktree setup command, shared by the fetcher, Start's jobs and the New worktree watcher.
 
 import { exec, appHome, home, readTextFile } from "herdr";
+import { GIT_STATE_SCRIPT, parseGitState } from "./git-state.js";
 
 // In a checkout's git folder once its setup has been started, so no worktree is set up twice.
 export const SETUP_DONE = "cc-setup-done";
@@ -35,6 +36,18 @@ export async function repoOf(cwd, on) {
   const main = common.endsWith("/.git") ? common.slice(0, -5) : common;
   const remotes = await exec("git", ["remote", "-v"], { cwd, on }).catch(() => null);
   return { root, main, name: repoName(main), slugs: remotesOf(remotes?.code === 0 ? remotes.stdout : "").map((r) => r.slug) };
+}
+
+// What a shell prompt would show of a checkout, which the sidebar shows beside its branch: how many files it has
+// changed (untracked included), and how far its branch is from the upstream it tracks, as of the last fetch. null
+// when it couldn't be asked (a machine that didn't answer): the caller then keeps what it last knew. A folder that
+// isn't a checkout answers {} — nothing to show — so its entry doesn't outlive it. git-state.js has the script and
+// the parse.
+export async function gitState(root, on) {
+  const r = await exec("sh", ["-c", GIT_STATE_SCRIPT], { cwd: root, on, timeout: 15_000 }).catch(() => null);
+  if (!r) return null;
+  if (r.code === 3) return {};
+  return r.code === 0 ? parseGitState(r.stdout) : null;
 }
 
 // Where Herdr's own New worktree puts checkouts: settings.json's worktrees.directory, default ~/.herdr/worktrees.
