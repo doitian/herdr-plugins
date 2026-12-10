@@ -85,9 +85,10 @@ const URGENCY = { blocked: 0, done: 1, working: 2, idle: 3 };
 const rank = (task, agents = task.agents) => [Math.min(4, ...agents.map((a) => (a.offline ? 4 : URGENCY[a.status] ?? 3))), task.item ? task.item.priority || 5 : 6, task.item?.dueDate || "9"];
 const byRank = (a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || String(a.rank[2]).localeCompare(String(b.rank[2]));
 
-// data: { linear, jira, github, repos, chosen, ignore, parents } from shared state; live: { agents, panes, spaces, links } from
+// data: { linear, jira, github, repos, git, chosen, ignore, parents } from shared state; live: { agents, panes, spaces, links } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
-// task whatever its branch, or with "none" to no task but its own.
+// task whatever its branch, or with "none" to no task but its own. git: { <repo key>: { branch, upstream, ahead, behind, changed } } as
+// cc-sync reads it, keyed like repos.
 export function buildTasks(data, live) {
   const gh = data.github ?? {};
   // Settings' ignore list names tasks by key, short (fiber#931) or with the owner (nervosnetwork/fiber#931).
@@ -108,12 +109,14 @@ export function buildTasks(data, live) {
     const pane = live.panes.find((p) => p.pane === a.pane);
     if (!space || !tab) continue;
     const repo = pane?.cwd ? data.repos?.[repoKey(pane.cwd, space.machine)] ?? null : null;
+    // What cc-sync last read of its checkout: uncommitted files, and how far its branch is from its upstream.
+    const git = pane?.cwd ? data.git?.[repoKey(pane.cwd, space.machine)] ?? null : null;
     const agent = { address: a.address, status: a.status, since: a.since ?? null, app: a.app ?? a.program?.key, program: a.program?.name,
       space: space.id, spaceName: space.name, tab: tab.id, tabName: tab.name, machine: space.machine ?? null,
       offline: Boolean(space.machine) && (live.offline ?? []).includes(space.machine),
       // What tells it apart in a list: the tab's name, or for a tab nobody named, what the agent calls its work.
       label: tab.named ? tab.name : clean(a.title) || a.program?.name || tab.name,
-      cwd: pane?.cwd ?? null, branch: pane?.branch ?? null, repo, link: String(live.links?.[a.address] ?? "").trim().toLowerCase() || null };
+      cwd: pane?.cwd ?? null, branch: pane?.branch ?? null, repo, git, link: String(live.links?.[a.address] ?? "").trim().toLowerCase() || null };
     // Linked by hand first, else by its branch. An agent on no issue's branch is a task of its own, one per tab: an
     // agent and its helpers in panes beside it.
     let task = (agent.link && tasks.find((t) => named(t.item, agent.link)))

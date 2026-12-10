@@ -113,6 +113,13 @@ test("an agent is called by its tab's name, or by its own title in a tab nobody 
   assert.deepEqual(tasks.map((t) => [t.title, t.agents[0].label]), [["tab 0", "tab 0"], ["Fix the login redirect", "Fix the login redirect"]]);
 });
 
+test("an agent carries what cc-sync last read of its checkout's git", () => {
+  const data = { linear: { issues: [linear("A-1")] }, repos: repos(2),
+    git: { "/code/0": { branch: "a-1-x", upstream: "origin/a-1-x", ahead: 2, behind: 1, changed: 3 } } };
+  const tasks = buildTasks(data, live(["idle", "a-1-x"], ["idle", "a-1-x"]));
+  assert.deepEqual(tasks.find((t) => t.key === "linear:A-1").agents.map((a) => a.git?.changed ?? null), [3, null]);
+});
+
 test("a branch named after an issue that is no longer listed keeps that issue's notes file", () => {
   const [gone, other] = buildTasks({ linear: { issues: [linear("A-9")] }, repos: repos(2) }, live(["idle", "ian/a-7-old-work"], ["idle", "ba-7-unrelated"]))
     .filter((t) => !t.item);
