@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, window as appWindow } from "herdr";
-import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents } from "./tasks.js";
+import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -490,6 +490,9 @@ export default class Tasks extends View {
     // An issue's label as its tracker has it: a dot in its colour (Jira's have none) and its name.
     const tag = (l, n) => h_flex().id(`tag-${n}-${l.name}`).flex_none().max_w(110).h(16).px(5).gap(4).items_center().rounded(8).border_1().border_color(t.border).text_size(10.5).text_color(t.muted)
       .child(div().size(6).flex_none().rounded(3).bg(l.color ?? t.dim)).child(div().min_w(0).truncate().child(l.name));
+    // The other computer an agent runs on, by this Herdr's name for it; never cut short, unlike the text beside it.
+    const host = (name, n) => h_flex().id(`host-${n}-${name}`).flex_none().gap(3).items_center().text_color(t.muted)
+      .tooltip(`Runs on ${name}`).child(svg(ICON("server")).size(10).flex_none()).child(name);
     const badge = (text) => div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.dim).child(String(text));
     const dot = (tone) => div().size(8).flex_none().rounded(4).bg(t[tone] ?? t.dim);
     // The most urgent thing about a task's agents, as its mark: a spinner while one works, else a dot in the colour
@@ -534,7 +537,7 @@ export default class Tasks extends View {
     const root = (...children) => v_flex().id("cc-tasks").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
       .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children);
 
-    if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, key, tag, prBits, gitState, browse, go, stop, starting, at })
+    if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
       : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
     // No pill on shows everything; with some on, only their tasks. A source that is turned off has no pill.
@@ -621,7 +624,8 @@ export default class Tasks extends View {
             .child(String(kids)).child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(10))))
           .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…"))))
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
-          .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.label).join(", ") || who).child(who))
+          .children(hostsOf(task.agents).map((name) => host(name, task.key)))
+          .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.machine ? `${a.label} (on ${a.machine})` : a.label).join(", ") || who).child(who))
           // Up to two of its labels, one fewer for a status the line also has to hold, the rest as a count; all of
           // them are in its details.
           .children(tags.slice(0, room).map((l) => tag(l, task.key)))
@@ -728,7 +732,7 @@ export default class Tasks extends View {
     const agentRows = task.agents.map((a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer()
       .when(a === mine, (el) => el.bg(t.selected)).when(a !== mine, (el) => el.hover((st) => st.bg(t.hover)))
       .on_click((_e, cx) => ui.go(a, cx)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); linkTo(a); })
-      .tooltip([a.label, a.spaceName, a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
+      .tooltip([a.label, placeOf(a), a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
       .child(h_flex().gap(8).items_center()
         .child(div().w(10).flex_none().flex().justify_center().child(a.offline ? ui.dot("unknown")
           : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status)))
@@ -737,6 +741,7 @@ export default class Tasks extends View {
         .child(div().flex_none().text_size(11.5).text_color(a.offline ? t.dim : a.status === "blocked" ? t.blocked : a.status === "done" ? t.done : t.dim)
           .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)))
       .child(h_flex().pl(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .when(Boolean(a.machine), (el) => el.child(ui.host(a.machine, `${task.key}-${a.address}`)))
         .child(div().flex_none().max_w(190).truncate().tooltip(a.branch).child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
         .when(gitBits(a.git).length > 0, (el) => el.child(ui.gitState(a.git, `git-${task.key}-${a.address}`)))
         .child(div().flex_1())));

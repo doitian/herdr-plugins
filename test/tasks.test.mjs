@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, onBranch, sourceOf, nextStage, nextParents } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, onBranch, sourceOf, nextStage, nextParents, placeOf, hostsOf } from "../mods/cc-tasks/tasks.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
 const prOf = (branch, state, repo = "acme/api") => ({ number: 1, title: "pr", url: "", repo, branch, state, ci: "pass", review: null });
@@ -237,4 +237,10 @@ test("No parent is stored as an empty parent with its time; other choices keep t
   const issues = [linear("A-1"), linear("A-2"), linear("A-3", { parent: "A-1" })];
   const of = (p) => Object.fromEntries(buildTasks({ linear: { issues }, parents: p }, live()).map((t) => [t.key.slice(7), t.parent?.key.slice(7) ?? null]));
   assert.deepEqual(of({ "linear:A-2": "", "linear:A-3": "" }), { "A-1": null, "A-3": "A-1", "A-2": null });
+});
+
+test("an agent on another computer says which, one here doesn't", () => {
+  assert.equal(placeOf({ spaceName: "api", machine: null }), "api");
+  assert.equal(placeOf({ spaceName: "api", machine: "d9l" }), "api on d9l");
+  assert.deepEqual(hostsOf([{ machine: "d9l" }, { machine: null }, { machine: "d7l" }, { machine: "d9l" }]), ["d9l", "d7l"]);
 });

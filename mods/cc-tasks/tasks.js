@@ -36,6 +36,11 @@ export const FILTERS = [["linear", "Linear"], ["jira", "Jira"], ["github", "GitH
 export const sourceOf = (task) => task.item ? (task.item.provider === "review" ? "github" : task.item.provider) : task.pr ? "github" : "none";
 
 // A task's key as the sidebar shows it: ENG-412 as it is, a GitHub issue or PR as repo#12.
+// Where an agent runs: its space, and the machine it is on when that isn't this computer, by the name this Herdr
+// gives it (`hc machine ls`), so the same agent reads differently from another computer.
+export const placeOf = (a) => (a.machine ? `${a.spaceName} on ${a.machine}` : a.spaceName);
+// The other computers a task's agents run on, in their order.
+export const hostsOf = (agents) => [...new Set(agents.map((a) => a.machine).filter(Boolean))];
 export const label = (item) => (item.repo ? `${item.repo.split("/").pop()}#${item.number}` : item.identifier);
 
 const PR_ORDER = ["open", "draft", "merged", "closed"];
