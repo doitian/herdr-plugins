@@ -226,7 +226,8 @@ They are in a task's details, in the Notes and Summary sections. A task has them
 computer in a git repo. They live in the repo, in `.agents/tasks/` (added to
 `.git/info/exclude`): `<ISSUE>.md` for a Linear or Jira issue (also once the issue is finished and no longer
 listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHub issue or review, else
-`<space>.md` with a `## <tab>` section.
+`<space>.md` with a `## <tab>` section. The Notes section shows the file's Markdown, and Description the issue's,
+as rich text: headings, lists, checkboxes, code and links.
 
 - **Open notes** opens the file in your editor, in a new tab; quitting the editor closes the tab.
 - **Summarize** reads the transcript of the task's first agent (Claude Code: the session `~/.claude/sessions` names

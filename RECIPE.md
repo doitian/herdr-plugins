@@ -47,7 +47,8 @@ a summary of its agent's work.
     sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
     Agents (**Start work** / **Start another**; a row per agent: its mark, name, space and branch, its PR's number, status), Notes
     (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
-    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right).
+    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right). Notes and
+    Description are `TextView.markdown` (one id per task, selectable, `.scrollable(false)` so the page scrolls).
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
   (28 px tall, 14 px icon, `selected` while the column shows).
 - **Create ticket**, a 640 px dialog: "Create a ticket for <agent>"; chips Linear and Jira (those with a token);
@@ -154,7 +155,8 @@ a summary of its agent's work.
   when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
   is the link popup (`props: { link: {…} }`). Links are read from `terminals()`' `labels`.
-  The stage chosen by hand is shared `cc.stage`.
+  The stage chosen by hand is shared `cc.stage`. Notes and an issue's description go through
+  `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,

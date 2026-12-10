@@ -8,7 +8,7 @@
 // task a parent; with props { create: {…} } the dialog that makes a ticket for an agent that has none.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand } from "herdr";
 import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
@@ -661,6 +661,10 @@ export default class Tasks extends View {
         .when(!closed, (el) => el.child(v_flex().px(flush ? 0 : 12).pb(10).gap(flush ? 0 : 4).children(body)));
     };
     const hint = (text) => div().text_size(11.5).text_color(t.dim).child(text);
+    // Markdown, not lines of text: notes and an issue's description have headings, lists, code and links. The view
+    // scrolls with the details page, not on its own.
+    const markdown = (id, text, color = t.foreground) => TextView.markdown(id, text)
+      .text_size(12).text_color(color).w_full().selectable(true).scrollable(false);
     const sub = (text) => div().pt(4).text_size(10.5).font_medium().text_color(t.dim).child(text);
     const property = (name, value) => h_flex().gap(10).text_size(12).child(div().flex_none().text_color(t.dim).child(name))
       .child(div().flex_1().min_w(0).truncate().text_right().child(value));
@@ -740,7 +744,7 @@ export default class Tasks extends View {
       .child(section("notes", "Notes", null,
         n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", { root: n.root, file: n.file, section: n.section, heading: n.heading }))] : [],
         !n ? [hint("Notes and a summary come with an agent on this computer, in a git repo.")]
-          : files?.notes ? files.notes.split("\n").filter((l) => l.trim()).map((l) => div().text_size(12).text_color(/^#/.test(l) ? t.muted : t.foreground).child(l.replace(/^#+\s*/, "")))
+          : files?.notes ? [markdown(`cc-notes-${task.key}`, files.notes)]
           : [hint("Nothing yet. Open notes to write yours.")]))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !canRead ? null
@@ -762,7 +766,8 @@ export default class Tasks extends View {
           ]),
         ]))
       .when(Boolean(item?.description), (el) => el.child(section("description", "Description", null, [],
-        [div().text_size(12).text_color(t.muted).child(`${item.description.trim()}${item.description.length >= 600 ? "…" : ""}`)])))
+        [markdown(`cc-description-${task.key}`, item.description.trim(), t.muted),
+          ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
       .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value]) => property(name, value)))));
   }
 }
