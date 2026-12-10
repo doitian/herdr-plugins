@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, onBranch, sourceOf } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, onBranch, sourceOf, nextStage, nextParents } from "../mods/cc-tasks/tasks.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
 const prOf = (branch, state, repo = "acme/api") => ({ number: 1, title: "pr", url: "", repo, branch, state, ci: "pass", review: null });
@@ -207,4 +207,27 @@ test("a parent the tracker gives comes before one chosen here, when that parent 
   assert.deepEqual(of({}), { "A-1": [null, false], "A-2": ["A-1", true], "A-3": [null, false], "A-4": [null, false] });
   // Chosen here: A-2 under A-4 loses to the tracker's A-1; A-3, whose tracker parent isn't listed, takes it.
   assert.deepEqual(of({ "linear:A-2": "linear:A-4", "linear:A-3": "linear:A-4" }), { "A-1": [null, false], "A-2": ["A-1", true], "A-4": [null, false], "A-3": ["A-4", false] });
+});
+
+test("In review is stored as a stage of its own, and tasks that are gone drop out", () => {
+  const prev = { "linear:A-1": { stage: "ready", at: 100 }, "linear:A-2": "shipped", "tab:gone": { stage: "ready", at: 50 } };
+  assert.deepEqual(nextStage(prev, "linear:A-1", "review", new Set(["linear:A-1", "linear:A-2"]), 500),
+    { "linear:A-1": { stage: "review", at: 500 }, "linear:A-2": { stage: "shipped", at: 500 } });
+  assert.deepEqual(nextStage(undefined, "linear:A-1", "ready", null, 500), { "linear:A-1": { stage: "ready", at: 500 } });
+  const [task] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: nextStage(prev, "linear:A-1", "review", null, 500) }, live(["idle", "a-1-x"]));
+  assert.deepEqual([task.stage, task.movable], ["review", true]);
+});
+
+test("No parent is stored as an empty parent with its time; other choices keep theirs", () => {
+  const listed = new Set(["linear:A-1", "linear:A-2", "linear:A-3", "linear:A-4"]);
+  const prev = { "linear:A-2": "linear:A-1", "linear:A-3": "linear:A-1", "linear:A-4": "", "linear:A-9": "linear:A-1", "linear:A-5": "linear:A-8" };
+  const { parents, parentsAt } = nextParents(prev, { "linear:A-3": 40, "linear:A-4": 30, "linear:A-9": 20 }, "linear:A-2", "", listed, 500);
+  // A-9 is gone, and so is A-5's parent; A-4's No parent stays while A-4 is listed.
+  assert.deepEqual(parents, { "linear:A-3": "linear:A-1", "linear:A-4": "", "linear:A-2": "" });
+  assert.deepEqual(parentsAt, { "linear:A-3": 40, "linear:A-4": 30, "linear:A-2": 500 });
+  assert.deepEqual(nextParents(undefined, undefined, "linear:A-2", "linear:A-1", null, 7), { parents: { "linear:A-2": "linear:A-1" }, parentsAt: { "linear:A-2": 7 } });
+  // An empty parent gives a task none; the tracker's still comes first.
+  const issues = [linear("A-1"), linear("A-2"), linear("A-3", { parent: "A-1" })];
+  const of = (p) => Object.fromEntries(buildTasks({ linear: { issues }, parents: p }, live()).map((t) => [t.key.slice(7), t.parent?.key.slice(7) ?? null]));
+  assert.deepEqual(of({ "linear:A-2": "", "linear:A-3": "" }), { "A-1": null, "A-3": "A-1", "A-2": null });
 });

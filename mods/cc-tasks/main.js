@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand } from "herdr";
-import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label } from "./tasks.js";
+import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents } from "./tasks.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
@@ -57,15 +57,8 @@ function notesSection(text, section) {
   return (part ? part.slice(`## ${section}`.length) : "").trim();
 }
 
-// Ready and Shipped are kept per task in shared "cc.stage"; In review is the absence of either. With `live` (the keys
-// of the tasks there are), those of tasks that are gone (a closed tab, a finished issue) drop out.
-// Each is kept with the time it was chosen, which is how it ends once an agent works again.
 function setStage(key, stage, live) {
-  const at = Date.now();
-  const chosen = Object.fromEntries(Object.entries(shared("cc.stage") ?? {}).filter(([k]) => k !== key && (!live || live.has(k)))
-    .map(([k, v]) => [k, typeof v === "string" ? { stage: v, at } : v]));
-  if (stage !== "review") chosen[key] = { stage, at };
-  setShared("cc.stage", chosen);
+  setShared("cc.stage", nextStage(shared("cc.stage"), key, stage, live, Date.now()));
 }
 
 // An agent belongs to the task its terminal's `cc.task` label names (a key as the sidebar shows it, or "none"),
@@ -77,12 +70,11 @@ const labelsOf = (item) => (item?.labels ?? []).map((l) => (typeof l === "string
 const linkTo = (agent) => openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330,
   props: { link: { address: agent.address, name: agent.label, current: agent.link } } });
 
-// A task's parent is kept in shared "cc.parents" ({ <child's key>: <parent's key> }); with `live`, the entries of
-// tasks that are gone drop out.
+// Set back to back, nothing awaited between: cc-sync's sync must never read a parent with another one's time.
 function setParent(key, parent, live) {
-  const next = Object.fromEntries(Object.entries(shared("cc.parents") ?? {}).filter(([child, p]) => child !== key && (!live || (live.has(child) && live.has(p)))));
-  if (parent) next[key] = parent;
-  setShared("cc.parents", next);
+  const { parents, parentsAt } = nextParents(shared("cc.parents"), shared("cc.parentsAt"), key, parent, live, Date.now());
+  setShared("cc.parentsAt", parentsAt);
+  setShared("cc.parents", parents);
 }
 // of: { key, title, current }, the task and its parent's key now ("" for none).
 const parentOf = (of) => openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { parent: of } });

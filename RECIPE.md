@@ -64,12 +64,14 @@ a summary of its agent's work.
 
 - Stage: an agent `blocked` → In progress and "needs you", listed first there; else an agent `working` → In
   progress. Otherwise Ready or Shipped when chosen by hand (shared `cc.stage`,
-  `{key: {stage, at}}`), which holds while no agent's `since` is later than `at`: once one has worked again the
+  `{key: {stage, at}}`; In review is kept as `{stage: "review", at}`), which holds while no agent's `since` is
+  later than `at`: once one has worked again the
   task comes back In review. It stays after the agents are gone. Otherwise In review with an agent (`idle` or
   `done`), To do without one. A PR's state moves nothing. A group's heading says in `blocked` how many of its
   tasks need you.
 - Parents: the tracker's first (Linear `parent { identifier }`, Jira `fields.parent.key`, when that issue is
-  listed), else shared `cc.parents` (`{child's key: parent's key}`), set from "Set parent…" (details, right-click
+  listed), else shared `cc.parents` (`{child's key: parent's key}`, "" for No parent, with when each was chosen in
+  `cc.parentsAt`), set from "Set parent…" (details, right-click
   menu) with the link popup listing "No parent" and every task that is nobody's child. A choice between two issues
   of one tracker also goes to shared `cc.parent.jobs`, and `cc-sync` sets it there (Linear `issueUpdate` with
   `parentId`; Jira `PUT /issue` with `fields.parent`, asked only when the parent's `issuetype.hierarchyLevel` is
@@ -131,6 +133,15 @@ a summary of its agent's work.
     local space on a fresh linked checkout under `worktrees.directory` with no `cc-setup-done` marker gets a shell
     split below that runs the setup command and exits on success.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree.
+  - `sync.js`, with settings' `sync` on and not in demo mode: every `everySec`, one round at a time, `state.js`
+    merges shared `cc.stage`, `cc.parents` and `cc.parentsAt` (Linear, Jira, GitHub and review keys only) with the
+    hub's `command-center-state.json` (`{version: 1, updatedAt, stage, parents, parentsAt}`), the later entry per
+    key and on a tie the one whose JSON sorts last; then sets what changed in shared state and writes the file if
+    it changed. On the hub, `fs.readFile` and `writeTextFile` (atomic, and only over what was read: a mirror's
+    write in between is merged next round). Otherwise `cc-state.mjs` (Node): `fs` for a hub `path` outside the app
+    home, else `hc file read|write --on <hub>` and `hc exec --on <hub> -- mv -f` from a temp file named after this
+    computer. A failed round
+    toasts once per distinct error and waits 30 s.
 - `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test test/`); `main.js` draws it.
   `cc-task.mjs` (Node) makes the notes file, summarizes an agent's transcript, drafts a ticket, writes a first
   message and clears a summary. Each AI job is one run without tools of the agent settings' `ai` names for it
@@ -156,6 +167,16 @@ a summary of its agent's work.
 - The first tick must wait for the settings, or every source looks unconfigured.
 - Set a label before closing the popup that asked for it (`await hc(...)` first): closing a copy stops its calls.
 - Keep tokens out of shared state (and `shared.json`): publish only whether a source is ready.
+- Sync one key's choice and its time together: shared state is read after the hub's file and set before writing
+  it, with nothing awaited between, and `cc.parents` and `cc.parentsAt` are set back to back. Every host writes
+  the whole file; one that was written over puts its entries back next round, as they are still in its shared
+  state.
+- Don't delete a synced choice: store In review and No parent (`{stage: "review"}`, `""`), or an older Ready or
+  parent on another host comes back. Sync only tracker keys: a `tab:` key is a core's own id.
+- A state file that doesn't parse or isn't version 1 is an error, not an empty file: merging it as empty would
+  write over every host's choices. Only hc's `not_found` (exit 3) means there is no file yet.
+- `hc file` takes `~` literally and `exec` has no stdin: ask the hub for `$HOME`, and hand the helper what to write
+  in a file under the app home.
 - Match an issue key in a branch as a whole word (`sc-12` is not in `sc-123-…`), and GitHub numbers only in the
   issue's own repo, which for a fork is a remote other than origin.
 - `gh api graphql` exits 1 when one aliased repo can't be seen, with the rest of the answer intact: read the

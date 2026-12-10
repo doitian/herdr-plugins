@@ -173,3 +173,24 @@ export function buildTasks(data, live) {
   }
   return all.filter((task) => !task.parent).sort(byRank).flatMap((task) => [task, ...task.children]);
 }
+
+// Shared "cc.stage" once `key` is put in `stage` at `at`. In review is kept as a stage too, not as no entry: with
+// settings' `sync` it has to beat an older Ready another host still has. With `live` (the keys of the tasks there
+// are), those of tasks that are gone (a closed tab, a finished issue) drop out. A bare stage gets a time, from which
+// an agent's work ends it.
+export function nextStage(prev, key, stage, live, at) {
+  const next = Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => k !== key && (!live || live.has(k)))
+    .map(([k, v]) => [k, typeof v === "string" ? { stage: v, at } : v]));
+  next[key] = { stage, at };
+  return next;
+}
+
+// Shared "cc.parents" ({ <child's key>: <parent's key> }) and "cc.parentsAt" (when each was chosen) once `key` is
+// given `parent`. "No parent" is kept as "", which names no task, for the same reason as In review above. With
+// `live`, the entries of tasks that are gone drop out; the others keep their times.
+export function nextParents(prev, prevAt, key, parent, live, at) {
+  const parents = Object.fromEntries(Object.entries(prev ?? {})
+    .filter(([child, p]) => child !== key && (!live || (live.has(child) && (p === "" || live.has(p))))));
+  parents[key] = parent || "";
+  return { parents, parentsAt: Object.fromEntries(Object.keys(parents).map((k) => [k, k === key ? at : prevAt?.[k] ?? 0])) };
+}

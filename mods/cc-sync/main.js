@@ -1,6 +1,7 @@
 // The layout's background worker, in the 8 px strip under the terminals (always shown, so always running; it draws
 // nothing). It is the only fetcher: Linear, Jira and GitHub go to shared "cc.linear", "cc.jira" and "cc.github",
-// the repos behind the open terminals to "cc.repos". It also runs Start's jobs and sets up new worktrees.
+// the repos behind the open terminals to "cc.repos". It also runs Start's jobs, sets up new worktrees and, with
+// settings' `sync`, keeps Ready, Shipped and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
 import { spaces, panes, terminals, theme, run, exec, shared, setShared, home, appHome, notify, nextCommand, checking, watchFolder } from "herdr";
@@ -13,6 +14,7 @@ import { repoOf, remotesOf } from "./git.js";
 import { WorktreeSetup } from "./setup.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
+import { StateSync } from "./sync.js";
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -39,6 +41,7 @@ export default class Sync extends View {
     this.setup = new WorktreeSetup();
     this.jobs = new StartJobs();
     this.creating = new CreateJobs();
+    this.stateSync = new StateSync({ get: shared, set: setShared });
     if (checking()) return;
     // Settings first, then the first tick: before they load, every source would look unconfigured.
     cx.spawn(async (cx) => {
@@ -61,6 +64,7 @@ export default class Sync extends View {
       this.jobs.check(cx, this);
       if (!this.settings.demo) this.creating.check(cx, this);
       if (!this.settings.demo) this.setup.check(cx, (this.settings.worktree.setup ?? "").trim());
+      if (!this.settings.demo) this.stateSync.check(cx, this.settings.sync);
     });
     // The palette's entries, and the Tasks header's buttons.
     cx.spawn(async (cx) => {

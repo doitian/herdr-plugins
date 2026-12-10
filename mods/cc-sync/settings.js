@@ -28,6 +28,9 @@ export const DEFAULTS = {
   github: { enabled: true, everyMin: 3, reviews: "direct" }, // reviews: "direct" (asked of you) or "all" (your teams too)
   linear: { enabled: true, everyMin: 15, apiKey: "" },
   jira: { enabled: true, everyMin: 15, site: "", email: "", apiToken: "", jql: JIRA_JQL },
+  // Ready, Shipped and Set parent kept the same on every host through one hub's file. On the hub, machine "";
+  // elsewhere, the hub's name in `hc machine ls`. path "": command-center-state.json in the hub's app home.
+  sync: { enabled: false, machine: "", path: "", everySec: 5 },
   demo: false, // sample data and no fetching, for scripts/preview.mjs
 };
 

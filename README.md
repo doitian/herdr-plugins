@@ -143,6 +143,43 @@ The **Tasks** button at the end of the tab row (or ⌘⌥T) shows and hides the 
 Jira and GitHub now, and the gear opens the settings file. The palette has "Tasks:
 show or hide", "Tasks: refresh" and "Tasks: settings".
 
+### Between hosts
+
+With Herdr on two computers, one reaching the other's spaces through `hc machine add`, most of a task already
+follows you: an agent's link to a task is a label on its terminal, kept by the machine it runs on, and a task's PRs
+come from the branches checked out in its agents' folders, wherever they are. What you choose by hand in the sidebar, Ready,
+Shipped, In review and Set parent, is kept by each app on its own. `sync` keeps those the same everywhere,
+through one file on one of the computers, the hub. Turn it on in `command-center.json` on each.
+
+On the hub, say a Mac called `mac-studio` in the other's `hc machine ls`:
+
+```json
+"sync": { "enabled": true, "machine": "", "path": "", "everySec": 5 }
+```
+
+On the other, say a Windows laptop that has added the hub with `hc machine add`:
+
+```json
+"sync": { "enabled": true, "machine": "mac-studio", "path": "", "everySec": 5 }
+```
+
+The file is `~/.config/herdr-app/command-center-state.json` on the hub; `path` puts it elsewhere (an absolute path,
+or one starting `~/`, on the hub). A mirror of a Windows hub needs `path` set, as that hub can't be asked for its
+home folder, and the mirror writes that file in place rather than renaming a temp file over it.
+
+Every few seconds each computer reads the file, takes whatever is newer there, and writes back what is newer here.
+Each task's stage and parent go by the last choice made, on whichever computer, so the computers' clocks should be
+roughly right; a time later than the reader's own clock counts as now. In review and "No parent" are choices too, so
+they win over an older Ready or parent. If the hub can't be reached, the other computer goes on as it was on its
+own, says so once, and merges when the hub is back; so does a choice that two computers made in the same few
+seconds, one of them writing over the other's. A file that isn't one it can read is left alone, and nothing is
+synced until it is fixed or deleted.
+
+Only Linear, Jira and GitHub tasks are synced. An agent on no task is a tab of that computer, so its stage stays
+there; an issue whose parent is such a task has that parent there and none on the other computers. Notes and
+summaries stay in the repo they were written in; the `ignore` list, tokens and what was fetched stay in each
+computer's own settings and state. The file never shrinks: a choice for a task that has since gone stays in it.
+
 ## Start
 
 **Start work** in a task's details (or **Start another** when it has agents) asks for:
@@ -216,6 +253,7 @@ than `cc-sync` see only whether a source is ready.
 | `github` | `{ "enabled": true, "everyMin": 3, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": … }` | an API token from id.atlassian.com → Security |
+| `sync` | `{ "enabled": false, "machine": "", "path": "", "everySec": 5 }` | Ready, Shipped and parents the same on every computer: see Between hosts |
 
 `ai` has one entry per thing written for you, each `{ "agent", "model", "effort" }`:
 
@@ -245,10 +283,11 @@ mentioned there only once the list is two intervals old.
 |---|---|---|
 | `layouts/command-center.json` | | Herdr's `main` (0.1.21) with a `tasks` column in the sheet and `cc-sync` in the strip under it |
 | `cc-tasks` | right sidebar | The task list, its stages, and a task's notes and summary. Reads shared state; fetches nothing |
-| `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees |
+| `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees, and with `sync` on keeps stages and parents the same between hosts |
 | `cc-start` | dialog | Start: repo, agent, model, first message |
 
-`node --test test/` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`).
+`node --test test/` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`) and of how hosts'
+stages and parents are merged (`mods/cc-sync/state.js`).
 
 Neither Linear, Jira nor GitHub reads go through Claude or cost anything. Two things write to a tracker, each only
 when you ask: moving an issue to In Progress (one Linear `issueUpdate`, or the Jira workflow transition to the first
