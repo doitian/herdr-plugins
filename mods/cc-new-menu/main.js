@@ -1,5 +1,5 @@
 // The new-tab menu: the apps in apps.js by their letter, the agents installed here by number, then a new space or
-// worktree. Opens as an overlay when keys.json runs `mod.open:cc-new-menu` (install.mjs binds cmd-shift-t to it).
+// worktree. Opens as an overlay when keys.json runs `mod.open:cc-new-menu` (install.mjs binds cmd-shift-t, or alt-t off macOS).
 // Apps start with `exec`, so quitting one closes its tab instead of leaving a shell behind.
 
 import { View, div, svg, image } from "gpui-kit";
