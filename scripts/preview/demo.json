@@ -18,7 +18,10 @@
               "title": "Retry webhook deliveries",
               "focus": true
             }
-          ]
+          ],
+          "git": {
+            "changed": 2
+          }
         },
         {
           "name": "webhook tests",
@@ -41,7 +44,11 @@
               "screen": "rate-limits.txt",
               "title": "Rate-limit the public API"
             }
-          ]
+          ],
+          "git": {
+            "ahead": 2,
+            "behind": 1
+          }
         }
       ]
     },
@@ -58,7 +65,11 @@
               "screen": "settings-page.txt",
               "title": "Notification settings tab"
             }
-          ]
+          ],
+          "git": {
+            "ahead": 1,
+            "changed": 1
+          }
         },
         {
           "name": "dev server",
@@ -85,7 +96,10 @@
               "screen": "backfill.txt",
               "title": "Resumable backfill"
             }
-          ]
+          ],
+          "git": {
+            "behind": 3
+          }
         }
       ]
     },

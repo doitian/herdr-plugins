@@ -25,27 +25,33 @@ a summary of its agent's work.
     `raised` bar with 8 px corners, 8 px in from the sides: a chevron, a dot in the stage's colour (In progress
     `working`, In review `accent`, Ready `ansi2`, Shipped `ansi5`, Offline `unknown`, To do `dim`), its name and a
     count. Click a heading to fold it. Offline is there only while it has tasks.
-  - A task is two lines, indented so its mark stands under the heading's dot (a child task 18 px more). A 1 px
+  - A task is up to three lines, indented so its mark stands under the heading's dot (a child task 18 px more). A 1 px
     `border` line comes down from a parent's mark and turns, with a 6 px corner, to each child's; it ends at the
     last. A parent has its children's count and a chevron (right while folded, down otherwise) at the end of
     its first line. That and the parent's mark both fold its children when clicked; the mark is a chevron in its own
     colour under the pointer, and the mark otherwise. First its mark (a spinner in `working` while an agent works, else an 8 px dot: `blocked`
     when one needs you, `done` when one finished, else the stage's colour) and its title, 13 px medium. Then in
     `dim` 11.5 px: who is on it (the tab's name or the agent's title, and the space; "3 agents"; for a task without
-    agents its tracker state and project), up to two labels, one fewer for each of a PR and a status on the line (16 px pills: a
-    6 px dot in the label's colour, `dim` for Jira's, and its name; more as `+2`), "needs you" or "finished", `#88` with the PR's state and a ✓ ✗ … (two PRs as `#88 ✓ #91 ✗`, more as `+1`), Urgent
-    / High, the due date, and at the end its key (`ENG-412`, `docs#57`). The task of the pane you are in has a `selected` background with 8 px corners; rows are 8 px in from
-    the sides. The agent text and each PR number show their full names in a tooltip.
+    agents its tracker state and project), up to two labels, one fewer for a status on the line (16 px pills: a
+    6 px dot in the label's colour, `dim` for Jira's, and its name; more as `+2`), "needs you" or "finished",
+    Urgent / High / Medium / Low (`blocked`, `working`, `dim`), the due date, and at the end its key (`ENG-412`, `docs#57`). A third
+    line, for a task with a branch or a PR: a git-branch icon and the branch its first agent is on, what that
+    checkout's git says as a prompt does (`!` in `working` when it has uncommitted files, `↑2` in `done` ahead of its
+    upstream, `↓1` in `working` behind it, with the counts in a tooltip), then its PRs at the end (`#88` with the PR's state and a ✓ ✗ …; two as
+    `#88 ✓ #91 ✗`, more as `+1`). The task of the pane you are in has a `selected` background with 8 px corners; rows are 8 px in from
+    the sides. The agent text, the branch and each PR number show their full names in a tooltip.
   - A task being started says "starting…" at the end of its first line. A right click on a task opens a 190 px
     popup, each part when it applies: Start work… / Start another… and Open in Linear/Jira/GitHub (or, for an
     agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages In review, Ready and
     Shipped (a dot, the name, a tick on the current one).
   - **The details**: the mark, the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
     its source and project; all its labels as pills; a `raised` box with the stage, priority and due date, a line per PR (`PR #88`, Open /
-    Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title) and "Move
-    to" with In review, Ready, Shipped (the current one in `accent`) unless it is In progress or To do. Then
+    Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title), a line
+    with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
+    list), and "Move to" with In review, Ready, Shipped (the current one in `accent`) unless it is In progress or To do. Then
     sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
-    Agents (**Start work** / **Start another**; a row per agent: its mark, name, space and branch, its PR's number, status), Notes
+    Agents (**Start work** / **Start another**; a row per agent in two lines: its mark, name, its PR's number and status,
+    then its space, its branch and what that checkout's git says), Notes
     (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
     DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right; Jira's
     custom fields too, a URL value in `accent` and clickable). Notes and Description are `TextView.markdown` (one id
@@ -137,7 +143,8 @@ a summary of its agent's work.
     search, and puts their values in each issue's `custom`.
   - `git.js`: per terminal folder, `git rev-parse` and `git remote -v` → shared `cc.repos.byCwd`
     (`{root, main, name, slugs}`, every GitHub remote, origin first); a `find` under the repo folders →
-    `cc.repos.list` for Start.
+    `cc.repos.list` for Start. Every 15 s, that folder's checkout → shared `cc.git` (`{branch, upstream, ahead,
+    behind, changed}`: what a prompt shows), read once per checkout however many terminals are in it.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done. `setup.js`: every 2 s, a new
     local space on a fresh linked checkout under `worktrees.directory` with no `cc-setup-done` marker gets a shell
     split below that runs the setup command and exits on success.

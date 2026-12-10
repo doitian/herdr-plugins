@@ -51,7 +51,8 @@ function prepare() {
 }
 
 // One git repo per space on its branch, with a GitHub remote so its PR is found; a tab on another branch gets a
-// worktree beside it. Returns each tab's folder.
+// worktree beside it, and a tab with `git` gets uncommitted files or commits to stand apart from its upstream.
+// Returns each tab's folder.
 function repos() {
   const folders = {};
   for (const space of DEMO.spaces) {
@@ -69,14 +70,32 @@ function repos() {
       write(join(dir, ".agents/tasks", `${key}.md`), `# ${key}: ${s.title}\n\n${(notes ?? []).map((n) => `- ${n}\n`).join("")}`);
     }
     for (const tab of space.tabs) {
-      folders[`${space.name}/${tab.name}`] = dir;
-      if (!tab.branch) continue;
-      const wt = join(home, "code", `${space.name}-${tab.branch}`);
-      git(dir, "worktree", "add", "-q", "-b", tab.branch, wt);
+      const wt = tab.branch ? join(home, "code", `${space.name}-${tab.branch}`) : dir;
+      if (tab.branch) git(dir, "worktree", "add", "-q", "-b", tab.branch, wt);
       folders[`${space.name}/${tab.name}`] = wt;
+      if (tab.git) stand(wt, tab.branch ?? space.branch, tab.git);
     }
   }
   return folders;
+}
+
+// A checkout a prompt would mark: an upstream it is `behind` commits it hasn't got, `ahead` commits of its own, and
+// `changed` files it hasn't committed.
+function stand(dir, branch, { changed = 0, ahead = 0, behind = 0 }) {
+  if (branch !== "main") {
+    if (behind) {
+      git(dir, "checkout", "-q", "-b", "upstream-work");
+      for (let i = 1; i <= behind; i++) git(dir, "commit", "-q", "--allow-empty", "-m", `Upstream ${i}`);
+    }
+    git(dir, "update-ref", `refs/remotes/origin/${branch}`, "HEAD");
+    if (behind) {
+      git(dir, "checkout", "-q", branch);
+      git(dir, "branch", "-q", "-D", "upstream-work");
+    }
+    git(dir, "branch", `--set-upstream-to=origin/${branch}`);
+  }
+  for (let i = 1; i <= ahead; i++) git(dir, "commit", "-q", "--allow-empty", "-m", `Work ${i}`);
+  for (let i = 1; i <= changed; i++) write(join(dir, "src", `note-${i}.md`), `- one more thing, ${i}\n`);
 }
 
 function start() {
@@ -137,8 +156,10 @@ try {
   if (focus) herdr("pane.focus", { terminal: focus });
   sleep(5000); // cc-sync loads the demo data and finds each terminal's repo
   shot(join(ROOT, "preview.png"));
-  herdr("cc-tasks.details");
-  sleep(1500);
+  // The details view is asked for more than once: a render can come before Herdr has a focused pane or cc-sync has
+  // found the repos, and it shows a task only from the render after that; its notes and summary are read from there.
+  for (let i = 0; i < 4; i++) { herdr("cc-tasks.details"); sleep(1500); }
+  sleep(2000);
   shot(join(ROOT, "docs/details.png"));
   if (keep) { console.log("The window stays open; press Ctrl-C to close it and clean up."); setInterval(() => {}, 1 << 30); }
   else stop();

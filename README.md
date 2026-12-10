@@ -86,15 +86,19 @@ Merged, checks, and review state.
 
 The sidebar shows one view at a time, picked in its header:
 
-- **Tasks**, the list. Each task is two lines: its title, then who is on it, up to two of its labels, what needs you
-  ("needs you", "finished"), its PR, priority and due date, and its key. The task of the pane you are in is highlighted, and
+- **Tasks**, the list. Each task is two or three lines: its title, then who is on it, up to two of its labels, what
+  needs you ("needs you", "finished"), its priority and due date, and its key; then, for a task with a branch or a
+  PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
+  upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
   or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
   A right click on a task opens a menu: the stages to move it to (for one In review, Ready or Shipped), Set
   parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create
   a ticket.
-- **Details**, one task: its labels, where it stands and its PR (click it to open it), then sections you can fold: Agents
-  (click one to go to its terminal; **Start work** is here), Notes, Summary, Description and Properties (including
+- **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
+  checkout's git state), then sections you can fold: Agents
+  (click one to go to its terminal; **Start work** is here; each in two lines, its name, PR and status, then its
+  space, branch and git state), Notes, Summary, Description and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click). It shows
   the task you clicked, and when you move to another pane, that pane's task. Opening a task's details brings its
   first agent's pane forward, unless you are already in a pane of one of its agents; when a task has several
