@@ -9,7 +9,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
-import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand } from "herdr";
+import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, window as appWindow } from "herdr";
 import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 
@@ -120,6 +120,13 @@ const createFor = (task) => {
   const agent = task.notes?.agent ?? task.agents[0];
   return { address: agent.address, name: agent.label, app: agent.app, cwd: agent.cwd, title: task.title, root: task.notes?.root ?? null, key: task.notes?.key ?? null };
 };
+// rundll32 hands the URL to the default browser without cmd's `start`, which would read `&` in a query as its own.
+const OPENER = { macos: ["open"], windows: ["rundll32", "url.dll,FileProtocolHandler"], linux: ["xdg-open"] };
+const browse = (url) => {
+  const [program, ...args] = OPENER[appWindow()?.platform] ?? OPENER.linux;
+  return exec(program, [...args, url]).catch(() => null);
+};
+
 const createTicket = (create) => openOverlay({ mod: "cc-tasks", kind: "dialog", width: 640, props: { create } });
 const TYPES = ["Story", "Task", "Bug", "Chore"];
 
@@ -426,7 +433,7 @@ export default class Tasks extends View {
     ] : [];
     if (m.parent) actions.push(row("parent", svg(ICON("layers")).size(13).text_color(t.muted), m.parent.current ? "Change parent…" : "Set parent…", () => parentOf(m.parent)));
     // Opening it in the browser comes after what acts on the task.
-    if (m.item) actions.push(row("browse", svg("mods/cc-tasks/open.svg").size(13).text_color(t.muted), `Open in ${SOURCE[m.item.provider]}`, () => exec("open", [m.item.url])));
+    if (m.item) actions.push(row("browse", svg("mods/cc-tasks/open.svg").size(13).text_color(t.muted), `Open in ${SOURCE[m.item.provider]}`, () => browse(m.item.url)));
     const stages = !m.movable ? [] : STAGES.filter(([id]) => MANUAL.includes(id))
       .map(([id, name]) => row(`move-${id}`, div().size(8).rounded(4).bg(t[STAGE_TONE[id]]), name, () => setStage(m.key, id), id === m.stage));
     return v_flex().w_full().p(5).bg(t.popover).text_color(t.foreground).text_size(12.5)
@@ -461,7 +468,6 @@ export default class Tasks extends View {
     const open = (this.picked && tasks.find((x) => x.key === this.picked)) || active;
     const starting = new Set((shared("cc.start.jobs") ?? []).map((j) => `${j.item.provider}:${j.item.identifier}`));
     const stop = (_e, cx) => cx.stop_propagation();
-    const browse = (url) => exec("open", [url]);
     const focus = (a) => { run("space.select", { id: a.space }); run("tab.select", { id: a.tab }); run("pane.focus", { terminal: a.address }); };
     // An agent row is a request to see that terminal, which the zoom is hiding: leave the zoom first.
     const go = (a, cx) => { if (isZoomed(layout())) toggleZoom(cx); focus(a); };
