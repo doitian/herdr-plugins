@@ -666,8 +666,11 @@ export default class Tasks extends View {
     const markdown = (id, text, color = t.foreground) => TextView.markdown(id, text)
       .text_size(12).text_color(color).w_full().selectable(true).scrollable(false);
     const sub = (text) => div().pt(4).text_size(10.5).font_medium().text_color(t.dim).child(text);
-    const property = (name, value) => h_flex().gap(10).text_size(12).child(div().flex_none().text_color(t.dim).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_right().child(value));
+    const property = (name, value, href) => h_flex().gap(10).text_size(12).child(div().flex_none().text_color(t.dim).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_right()
+        .when(Boolean(href), (el) => el.text_color(t.accent).cursor_pointer().tooltip(href).hover((s) => s.opacity(0.75))
+          .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
+        .child(value));
 
     // With one agent, linking it to a task is offered in the heading; with several, by a right click on one.
     const start = [
@@ -692,6 +695,7 @@ export default class Tasks extends View {
         .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)));
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
+      ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
       item?.repo && ["Repo", item.repo], item?.author && ["Author", item.author],
       task.agents[0]?.branch && ["Branch", task.agents[0].branch], n && ["Notes", `.agents/tasks/${n.file}`],
     ].filter(Boolean);
@@ -768,6 +772,6 @@ export default class Tasks extends View {
       .when(Boolean(item?.description), (el) => el.child(section("description", "Description", null, [],
         [markdown(`cc-description-${task.key}`, item.description.trim(), t.muted),
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
-      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value]) => property(name, value)))));
+      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href]) => property(name, value, href)))));
   }
 }

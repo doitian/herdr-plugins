@@ -6,6 +6,9 @@ import { JIRA_JQL } from "./settings.js";
 const CATEGORY = { new: "unstarted", indeterminate: "started", done: "completed" };
 const PRIORITY = { highest: 1, urgent: 1, blocker: 1, critical: 1, high: 2, major: 2, medium: 3, low: 4, lowest: 4, minor: 4, trivial: 4 };
 const FIELDS = ["summary", "status", "priority", "project", "description", "labels", "duedate", "parent", "issuetype"];
+// A site's PRD and Tech Design are its own customfield_… ids; settings' jira.customFields names them instead.
+const CUSTOM = ["PRD", "Tech Design"];
+const fieldCache = new Map();
 
 export function siteUrl(s) {
   let url = (s ?? "").trim().replace(/\/+$/, "");
@@ -30,6 +33,41 @@ function base64(s) {
 }
 
 const configured = (cfg) => Boolean(siteUrl(cfg?.site) && cfg?.email && cfg?.apiToken);
+
+function customNames(cfg) {
+  return (Array.isArray(cfg?.customFields) ? cfg.customFields : CUSTOM).map((n) => String(n ?? "").trim()).filter(Boolean);
+}
+
+// The custom fields by their Jira names, so their ids stay out of this file. A failed lookup leaves them out for
+// now and is not cached, so the next read tries again.
+async function customFields(cfg) {
+  const names = customNames(cfg);
+  if (!names.length) return [];
+  const key = `${siteUrl(cfg.site)}|${names.join("|").toLowerCase()}`;
+  if (fieldCache.has(key)) return fieldCache.get(key);
+  let found = [];
+  try {
+    const all = await call(cfg, "/rest/api/3/field");
+    const byName = new Map();
+    for (const f of all) {
+      const name = String(f?.name ?? "").trim(), lower = name.toLowerCase();
+      if (f?.id && names.some((n) => n.toLowerCase() === lower) && !byName.has(lower)) byName.set(lower, { name, id: f.id });
+    }
+    found = [...byName.values()];
+  } catch { return []; }
+  fieldCache.set(key, found);
+  return found;
+}
+
+// A custom field's value as text, whatever its type: a string (PRD and Tech Design are URLs), a select option, a
+// user, or several of them.
+function customValue(v) {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string") return v.trim();
+  if (Array.isArray(v)) return v.map(customValue).filter(Boolean).join(", ");
+  if (typeof v === "object") return customValue(v.value ?? v.name ?? v.displayName ?? v.key ?? "");
+  return String(v).trim();
+}
 
 // A read that never got an answer ("error sending request") is sent once more; an answer, even an error status, is
 // not, and neither is a write, which may have landed.
@@ -79,7 +117,7 @@ export function adfText(node) {
   }
 }
 
-function shape(cfg, issue) {
+function shape(cfg, issue, custom = []) {
   const f = issue.fields ?? {};
   const key = issue.key;
   const base = siteUrl(cfg.site);
@@ -101,6 +139,10 @@ function shape(cfg, issue) {
     parent: f.parent?.key ?? "",
     // Jira takes a parent only one level up: an Epic (1) for a Story or Task (0), one of those for a Sub-task (-1).
     level: f.issuetype?.hierarchyLevel ?? 0,
+    custom: custom.map(({ name, id }) => {
+      const value = customValue(f[id]);
+      return value ? { name, value, url: /^https?:\/\//i.test(value) ? value : "" } : null;
+    }).filter(Boolean),
   };
 }
 
@@ -117,18 +159,19 @@ export async function sprintIssues(cfg, linked = []) {
 
 async function search(cfg, jql) {
   const issues = [];
+  const custom = await customFields(cfg), fields = [...FIELDS, ...custom.map((f) => f.id)];
   let token = null;
   for (let page = 0; page < 5; page++) {
     let data;
     try {
       data = await call(cfg, "/rest/api/3/search/jql", {
         method: "POST",
-        body: JSON.stringify({ jql, maxResults: 100, fields: FIELDS, ...(token ? { nextPageToken: token } : {}) }),
+        body: JSON.stringify({ jql, maxResults: 100, fields, ...(token ? { nextPageToken: token } : {}) }),
       });
     } catch (e) {
       // Jira Cloud moved search to /search/jql; a 404/405 means an older deployment, so try the old endpoint once.
       if (page === 0 && /answered (404|405)\b/.test(e.message)) {
-        const q = `jql=${encodeURIComponent(jql)}&maxResults=100&fields=${encodeURIComponent(FIELDS.join(","))}`;
+        const q = `jql=${encodeURIComponent(jql)}&maxResults=100&fields=${encodeURIComponent(fields.join(","))}`;
         const old = await call(cfg, `/rest/api/3/search?${q}`);
         issues.push(...(old.issues ?? []));
         break;
@@ -139,7 +182,7 @@ async function search(cfg, jql) {
     if (data.isLast || !data.nextPageToken) break;
     token = data.nextPageToken;
   }
-  return issues.map((i) => shape(cfg, i));
+  return issues.map((i) => shape(cfg, i, custom));
 }
 
 export async function fullIssue(cfg, key) {

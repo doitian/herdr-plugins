@@ -47,8 +47,9 @@ a summary of its agent's work.
     sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
     Agents (**Start work** / **Start another**; a row per agent: its mark, name, space and branch, its PR's number, status), Notes
     (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
-    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right). Notes and
-    Description are `TextView.markdown` (one id per task, selectable, `.scrollable(false)` so the page scrolls).
+    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right; Jira's
+    custom fields too, a URL value in `accent` and clickable). Notes and Description are `TextView.markdown` (one id
+    per task, selectable, `.scrollable(false)` so the page scrolls).
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
   (28 px tall, 14 px icon, `selected` while the column shows).
 - **Create ticket**, a 640 px dialog: "Create a ticket for <agent>"; chips Linear and Jira (those with a token);
@@ -131,7 +132,9 @@ a summary of its agent's work.
   - `linear.js`, `jira.js`, `github.js` → shared `cc.linear`, `cc.jira` (`{issues, at, running, error}`) and
     `cc.github` (`{issues, reviews, prs, …}`, one `gh api graphql` request: three searches, and the newest PR of
     every branch checked out in a terminal, per GitHub remote), each on its `everyMin`, or at once on
-    `cc-sync.refresh` / shared `cc.refresh`. A failed read is tried again a minute later.
+    `cc-sync.refresh` / shared `cc.refresh`. A failed read is tried again a minute later. `jira.js` resolves
+    settings' `jira.customFields` names (PRD and Tech Design) through `/rest/api/3/field`, adds their ids to the
+    search, and puts their values in each issue's `custom`.
   - `git.js`: per terminal folder, `git rev-parse` and `git remote -v` → shared `cc.repos.byCwd`
     (`{root, main, name, slugs}`, every GitHub remote, origin first); a `find` under the repo folders →
     `cc.repos.list` for Start.

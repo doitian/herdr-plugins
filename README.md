@@ -94,7 +94,8 @@ The sidebar shows one view at a time, picked in its header:
   parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create
   a ticket.
 - **Details**, one task: its labels, where it stands and its PR (click it to open it), then sections you can fold: Agents
-  (click one to go to its terminal; **Start work** is here), Notes, Summary, Description and Properties. It shows
+  (click one to go to its terminal; **Start work** is here), Notes, Summary, Description and Properties (including
+  Jira's custom fields: PRD and Tech Design by default, a URL opening on click). It shows
   the task you clicked, and when you move to another pane, that pane's task. Opening a task's details brings its
   first agent's pane forward, unless you are already in a pane of one of its agents; when a task has several
   agents, the one of the pane you are in is marked.
@@ -255,7 +256,7 @@ than `cc-sync` see only whether a source is ready.
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 3, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
-| `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": … }` | an API token from id.atlassian.com → Security |
+| `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |
 | `sync` | `{ "enabled": false, "machine": "", "path": "", "everySec": 5 }` | Ready, Shipped and parents the same on every computer: see Between hosts |
 
 `ai` has one entry per thing written for you, each `{ "agent", "model", "effort" }`:

@@ -27,7 +27,8 @@ export const DEFAULTS = {
   worktree: { setup: 'git-wta --setup "$ROOT_WORKTREE_PATH" .' },
   github: { enabled: true, everyMin: 3, reviews: "direct" }, // reviews: "direct" (asked of you) or "all" (your teams too)
   linear: { enabled: true, everyMin: 15, apiKey: "" },
-  jira: { enabled: true, everyMin: 15, site: "", email: "", apiToken: "", jql: JIRA_JQL },
+  // Jira custom fields to show in a task's Properties, by their Jira name; a URL value opens on click.
+  jira: { enabled: true, everyMin: 15, site: "", email: "", apiToken: "", jql: JIRA_JQL, customFields: ["PRD", "Tech Design"] },
   // Ready, Shipped and Set parent kept the same on every host through one hub's file. On the hub, machine "";
   // elsewhere, the hub's name in `hc machine ls`. path "": command-center-state.json in the hub's app home.
   sync: { enabled: false, machine: "", path: "", everySec: 5 },
