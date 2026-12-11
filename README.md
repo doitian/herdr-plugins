@@ -230,13 +230,16 @@ computer's own settings and state. The files never shrink: a choice for a task t
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
   starts as `opencode mini --model …`;
 - for Claude Code, plan mode, auto mode or ask first;
-- anything to add to the first message;
+- the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, the branch Start will
+  use, then the issue's title, description and comments in tags, then what to do at the end. `cc-sync` reads the issue
+  when the box appears, so keep it as it is, edit it, or keep its first paragraph and write your own;
 - for Linear and Jira, whether to move the issue to In Progress.
 
 The dialog closes at once. In the background, `cc-sync` makes the worktree on that host, where Herdr's own New
 worktree puts them (`<worktrees.directory>/<repo>/<branch>`, default `~/.herdr/worktrees`; a branch that already has a
-checkout opens that one), reads the whole issue (description and comments), and opens a space there without taking the
-keyboard. A toast says when it is ready; click it to go there. A review gets a worktree on the PR's branch (fetched
+checkout opens that one), and opens a space there without taking the keyboard; its terminal runs the setup command
+and then the agent with the message as you left it (one you emptied has `cc-sync` read the issue when it starts). A
+toast says when it is ready; click it to go there. A review gets a worktree on the PR's branch (fetched
 from `refs/pull/<number>/head`, fast-forward only, so a local branch of that name with commits of its own is opened as
 it is) and a first message asking for a review. A shell gets the prompt on the clipboard.
 
@@ -319,8 +322,8 @@ is ready.
 ```
 
 `summary` is a task's summary, `ticket` the title and description Create ticket drafts, and `prompt` the first
-message of an agent you Start. `prompt` has no agent at first, and then the issue is sent as it is; name one and
-that agent writes the message from the issue instead (10–30 s more before the space opens). `agent` is `claude`,
+message Start's box shows. `prompt` has no agent at first, and then the message is the issue in tags; name one and
+that agent writes the message from the issue instead (10–30 s more before the box fills). `agent` is `claude`,
 `pi` or `opencode`, run once without tools; `model` and `effort` are as that agent names them (`--model` and
 `--effort` for Claude Code, `--model` and `--thinking` for pi, `provider/model#variant` for OpenCode), empty for
 its default.

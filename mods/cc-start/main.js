@@ -1,5 +1,7 @@
 // Start work on a task: pick the host, the repo, the agent and its model, and cc-sync does the rest in the background
 // (a worktree on the task's branch, its setup, the whole issue as the agent's first message). props: { item, overlay }
+// The first message is shown in step 2 as cc-sync builds it — the issue read just now, in Linear's prompt format — so
+// that you can edit it before Start: the job carries what you leave in the box.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
@@ -82,7 +84,11 @@ export default class Start extends View {
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value().trim().toLowerCase(); cx.notify(); });
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
-    this.extra = TextareaState.new({ rows: 3, placeholder: "Anything to add to the issue (optional)" });
+    this.message = TextareaState.new({ rows: 12, placeholder: "Reading the issue…" });
+    // Whether the box holds cc-sync's answer yet: "asking", "done" or "failed" (Start reads the issue itself then).
+    this.messageState = "asking";
+    this.messageError = "";
+    this.reqId = "";
     // Scrolling needs a height and the content-sized box never scrolls, so the fields measure themselves: laid out to
     // their content at first (a short step keeps the dialog small), and once they fill the room the window leaves they
     // take exactly that and scroll. They measure when their box is laid out or changes size (fit()).
@@ -133,6 +139,39 @@ export default class Start extends View {
     this.model.set_value(this.models[agent] ?? "");
   }
 
+  // The message is built where the tokens are (cc-sync): the dialog asks for it when step 2 opens and polls for the
+  // answer, since a dialog's own tasks run only while it is open. A read that fails, or an agent settings' ai.prompt
+  // names that takes its time, leaves the box as it is and Start leaves cc-sync to read the issue when it starts.
+  ask(cx) {
+    if (this.reqId) return;
+    const item = props().item, id = `${Date.now()}-${item.identifier}`, writer = shared("cc.settings")?.ai?.prompt?.agent;
+    this.reqId = id;
+    setShared("cc.start.ask", { id, at: Date.now(), item, branch: this.where === "worktree" ? branchOf(item) : "" });
+    cx.spawn(async (cx) => {
+      for (let waited = 0; waited < (writer ? 300_000 : 60_000); waited += 250) {
+        const answer = shared("cc.start.message");
+        if (answer?.id === id) {
+          this.messageState = answer.message ? "done" : "failed";
+          this.messageError = answer.error ?? "";
+          if (answer.message) this.message.set_value(answer.message);
+          return cx.notify();
+        }
+        await cx.sleep(250);
+      }
+      this.messageState = "failed";
+      cx.notify();
+    });
+  }
+
+  // What the box holds, said under it.
+  messageNote(item) {
+    const what = item.provider === "review" ? "pull request" : "issue";
+    if (this.messageState === "asking") return `Reading the ${what}…`;
+    if (this.messageError) return `Couldn't read the ${what}: ${this.messageError}`;
+    if (this.messageState === "failed") return `Couldn't read the ${what} here; Start reads it again.`;
+    return this.agent === "shell" ? "Copied to the clipboard when the shell opens; edit it as you like." : "The message as the agent gets it; edit it as you like.";
+  }
+
   start(repo) {
     const item = props().item, key = `${item.provider}:${item.identifier}`;
     const jobs = shared("cc.start.jobs") ?? [];
@@ -143,7 +182,7 @@ export default class Start extends View {
     localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode, host: repo.machine ?? "" }));
     localStorage.setItem("models", JSON.stringify(this.models));
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
-      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, extra: this.extra.value().trim(), move: this.move }]);
+      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, message: this.message.value().trim(), move: this.move }]);
     const host = repo.machine ? ` on ${repo.machine}` : "";
     notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branchOf(item)}${host}` : `A tab in ${repo.name}${host}`, level: "info", timeout: 5000 });
   }
@@ -186,7 +225,7 @@ export default class Start extends View {
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
       .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled && action(cx)).child(text);
     // A step's content is laid out afresh: it fits again until it says otherwise.
-    const go = (step, cx) => { this.step = step; this.fieldsFit = true; cx.notify(); };
+    const go = (step, cx) => { this.step = step; this.fieldsFit = true; if (step === 2) this.ask(cx); cx.notify(); };
 
     return v_flex().id("cc-start").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
@@ -239,8 +278,9 @@ export default class Start extends View {
               .children(offered.map((m, n) => div().id(`model-${n}`).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
                 .border_color(model === m ? t.accent : t.border).text_color(model === m ? t.accent : t.muted).hover((s) => s.bg(t.hover))
                 .on_click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); }).child(m))))))
-          .child(heading(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS: THE WHOLE ISSUE, THEN" : "FIRST MESSAGE: THE WHOLE ISSUE, THEN"))
-          .child(div().h(76).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.extra).size_full().text_size(12.5)))
+          .child(heading(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS" : "FIRST MESSAGE"))
+          .child(div().h(240).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.message).size_full().text_size(12.5)))
+          .child(div().pt(6).text_size(11.5).text_color(this.messageError || this.messageState === "failed" ? t.blocked : t.dim).child(this.messageNote(item)))
           .when(item.provider === "linear" || item.provider === "jira", (el) => el.child(h_flex().id("move").pt(14).gap(8).items_center().cursor_pointer()
             .on_click((_e, cx) => { this.move = !this.move; cx.notify(); })
             .child(div().size(14).rounded(3).border_1().border_color(this.move ? t.accent : t.input).bg(this.move ? t.accent : t.background)
