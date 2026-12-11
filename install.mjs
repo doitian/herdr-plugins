@@ -87,7 +87,14 @@ function fixCursor(add) {
   try { if (existsSync(file)) table = JSON.parse(readFileSync(file, "utf8")); } catch { return; }
   const run = table.programs?.cursor?.run;
   if (add) {
-    const real = (name) => { try { return realpathSync(execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim()); } catch { return null; } };
+    const real = (name) => {
+      try {
+        const found = process.platform === "win32"
+          ? execFileSync("where.exe", [name], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")[0].trim()
+          : execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim();
+        return realpathSync(found);
+      } catch { return null; }
+    };
     if (run || !real("agent") || real("agent") !== real("grok")) return;
     table.programs = { ...table.programs, cursor: { ...table.programs?.cursor, run: CURSOR_RUN } };
     console.log("  programs.json: Cursor runs cursor-agent, since `agent` here is Grok");
@@ -101,10 +108,11 @@ function fixCursor(add) {
   writeFileSync(file, JSON.stringify(table, null, 2) + "\n");
 }
 
-// Herdr's new-tab menu and this layout's own list every programs.json entry with a `run`. The apps in apps.js get
-// one where the executable is installed (`command -v` in the login shell programs start in), so neither menu offers
-// what isn't there. What we wrote is kept in PROGRAMS_STATE: a later install can update it, and --uninstall take it
-// back, while an entry you wrote yourself is never touched.
+// Herdr's new-tab menu and this layout's own list every programs.json entry with a `run`. The apps in apps.js all
+// get one: knownAgents() asks each host's own shell (PowerShell on Windows, the login shell on Unix), so a menu
+// offers only what the space's host has installed, a remote space's apps included. What we wrote is kept in
+// PROGRAMS_STATE: a later install can update it, and --uninstall take it back, while an entry you wrote yourself is
+// never touched.
 function editPrograms(add) {
   const file = join(app, "programs.json");
   const before = existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -113,11 +121,10 @@ function editPrograms(add) {
   let state = { apps: [], programs: {} };
   try { state = { apps: [], programs: {}, ...JSON.parse(readFileSync(PROGRAMS_STATE, "utf8")) }; } catch {}
   const wrote = state.programs ?? {}, programs = { ...table.programs }, kept = { ...wrote };
-  const installed = add ? executables(Object.values(APPS).map((a) => a.run[0])) : new Set();
   // What an earlier version wrote for an app we no longer list goes too.
   for (const key of new Set([...Object.keys(APPS), ...Object.keys(wrote)])) {
     const app = APPS[key], current = programs[key], ours = key in wrote && same(current, wrote[key]);
-    if (app && installed.has(app.run[0])) {
+    if (add && app) {
       if (current && !ours) { delete kept[key]; continue; }
       const entry = programEntry(app);
       if (!same(current, entry)) { programs[key] = entry; console.log(`  programs.json: ${entry.name ?? key}, in the new tab menu`); }
@@ -125,7 +132,7 @@ function editPrograms(add) {
     } else if (ours) {
       delete programs[key];
       delete kept[key];
-      if (add) console.log(`  programs.json: ${key} removed, ${app ? "not installed" : "no longer an app"}`);
+      if (add) console.log(`  programs.json: ${key} removed, no longer an app`);
     } else {
       delete kept[key];
     }
@@ -142,22 +149,6 @@ function editPrograms(add) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const programEntry = (app) => Object.assign({}, ...["name", "icon", "tint", "tile", "color"].filter((k) => app[k] !== undefined).map((k) => ({ [k]: app[k] })), { run: app.run });
-
-// Programs start in your login shell, so its PATH is the one to ask. Only an absolute path counts: aliases and
-// functions don't survive the launcher, which runs the program itself.
-function executables(names) {
-  const script = names.map((n) => `printf '%s=%s\\n' '${n}' "$(command -v ${n} 2>/dev/null)"`).join("; ");
-  let out = "";
-  try { out = execFileSync(process.env.SHELL || "/bin/sh", ["-ilc", script], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); } catch { return new Set(); }
-  const found = new Set();
-  for (const line of out.split("\n")) {
-    const at = line.indexOf("=");
-    if (at < 0) continue;
-    const name = line.slice(0, at).trim(), path = line.slice(at + 1).trim();
-    if (names.includes(name) && path.startsWith("/")) found.add(name);
-  }
-  return found;
-}
 
 const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((found, c) => found ?? findNode(c, id), null);
 
