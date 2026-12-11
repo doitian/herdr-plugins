@@ -258,7 +258,8 @@ a summary of its agent's work.
   Open notes and the settings file run `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A mod may not
   import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike). A remote host's
   OS is asked once with `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped
-  the same way.
+  the same way. The settings file gets its tab in a space here, not the shown space when that is another machine's
+  (`open.js`), or the editor would run there with the wrong file and shell.
 - Linear's personal API key goes in `Authorization` with no `Bearer`; GraphQL errors can come with HTTP 200.
   Jira Cloud search is `POST /rest/api/3/search/jql`; `openSprints()` errors on boards without sprints.
 - `user-review-requested:@me` is direct requests; `review-requested:@me` includes teams (often dozens).
