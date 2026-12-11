@@ -744,7 +744,19 @@ export default class Tasks extends View {
         .when(Boolean(a.machine), (el) => el.child(ui.host(a.machine, `${task.key}-${a.address}`)))
         .child(div().flex_none().max_w(190).truncate().tooltip(a.branch).child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
         .when(gitBits(a.git).length > 0, (el) => el.child(ui.gitState(a.git, `git-${task.key}-${a.address}`)))
-        .child(div().flex_1())));
+        .child(div().flex_1())
+        // Its terminal's address as hc takes it from this computer (t42, or d9l/t42 on another one); a click copies it.
+        .child(div().id(`addr-${task.key}-${a.address}`).flex_none().px(4).rounded(4).text_size(11).cursor_pointer()
+          .text_color(this.copied === a.address ? t.done : t.dim).hover((st) => st.bg(t.raised).text_color(t.foreground))
+          .tooltip(`Copy ${a.address}`).on_mouse_down("left", ui.stop)
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            cx.write_to_clipboard(a.address);
+            this.copied = a.address;
+            cx.notify();
+            cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === a.address) { this.copied = null; cx.notify(); } });
+          })
+          .child(this.copied === a.address ? "copied" : a.address))));
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
