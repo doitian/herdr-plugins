@@ -286,15 +286,22 @@ test("the stages you can move a task to are settings' own, in their order", () =
 
 test("a stage settings no longer have takes its tasks to the first one; a renamed one keeps them", () => {
   const stages = [{ id: "review", name: "Reviewing" }, { id: "qa", name: "QA" }];
-  const of = (chosen, status = "idle", since = 100) => {
-    const l = live([status, "a-1-x"]);
-    l.agents[0].since = since;
-    return buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: { "linear:A-1": chosen }, stages }, l)[0].stage;
+  // of: the chosen stage, then its agent's state, when that agent last changed, and the machine it is on.
+  const of = (chosen, status = "idle", since = 100, machine = null) => {
+    const l = status ? live([status, "a-1-x"]) : live();
+    if (status) l.agents[0].since = since;
+    if (machine) l.spaces[0].machine = machine;
+    const [task] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: { "linear:A-1": chosen }, stages },
+      { ...l, offline: machine ? [machine] : [] });
+    return [task.stage, task.movable];
   };
-  assert.equal(of({ stage: "qa", at: 200 }), "qa"); // its id is still there
-  assert.equal(of({ stage: "ready", at: 200 }), "review"); // Ready is gone
-  assert.equal(of({ stage: "shipped", at: 200 }, "idle", 100), "review");
-  assert.equal(of("ready", "idle", 100), "review"); // stored before stages had a time
+  assert.deepEqual(of({ stage: "qa", at: 200 }), ["qa", true]); // its id is still there
+  assert.deepEqual(of({ stage: "ready", at: 200 }), ["review", true]); // Ready is gone: the first one, as one you put it in
+  assert.deepEqual(of({ stage: "shipped", at: 200 }, "idle", 100), ["review", true]);
+  assert.deepEqual(of("ready", "idle", 100), ["review", true]); // stored before stages had a time
+  // Also without an agent, and with all of them on a machine that can't be reached.
+  assert.deepEqual(of({ stage: "ready", at: 200 }, null), ["review", true]);
+  assert.deepEqual(of({ stage: "ready", at: 200 }, "idle", 100, "d9l"), ["review", true]);
 });
 
 test("a child whose agents stopped stands in its parent's stage, whatever the manual stages are", () => {

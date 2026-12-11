@@ -83,8 +83,9 @@ const finished = (item) => item?.stateType === "completed" || item?.stateType ==
 // review, so the task comes back to the first one. Without agents it stays where you put it. Otherwise the first with
 // an agent (idle, or finished), To do without one.
 // manual: the manual stages' ids, in order. chosen: { stage, at }; an agent whose state changed after `at` has worked
-// since. A bare stage (how it was first stored) has no time and holds. A chosen stage the settings no longer have is
-// the first one, which is where a task whose stage you took away comes back to.
+// since. A bare stage (how it was first stored) has no time and holds. A stage the settings no longer have is the first
+// one, and the task is movable there as in any stage you put it in: a task whose stage was taken away comes back to
+// it, with or without agents.
 function stageOf(agents, chosen, manual) {
   const at = (stage, movable = false, needsYou = false) => ({ stage, movable, needsYou });
   // An agent on a machine that is offline says nothing now: what Herdr last heard of it doesn't count.
@@ -92,7 +93,8 @@ function stageOf(agents, chosen, manual) {
   if (here.some((a) => a.status === "blocked")) return at("progress", false, true);
   if (here.some((a) => a.status === "working")) return at("progress");
   const [picked, since] = typeof chosen === "string" ? [chosen, Infinity] : [chosen?.stage, chosen?.at ?? 0];
-  const stage = manual.includes(picked) ? picked : manual[0];
+  if (picked && !manual.includes(picked)) return at(manual[0], true);
+  const stage = picked ?? manual[0];
   if (manual.indexOf(stage) > 0 && agents.every((a) => (a.since ?? 0) <= since)) return at(stage, true);
   if (agents.length && !here.length) return at("offline");
   return here.length ? at(manual[0], true) : at("todo");

@@ -831,7 +831,7 @@ export default class Tasks extends View {
             .child(div().flex_none().max_w(200).truncate().text_color(t.muted).child(task.agents[0].branch))
             .when(gitBits(task.agents[0].git).length > 0, (el) => el.child(ui.gitState(task.agents[0].git, `git-${task.key}`)))))
           .when(Boolean(task.parent), (el) => el.child(div().text_color(t.dim).child("It stands where its parent does.")))
-          .when(Boolean(task.movable), (el) => el.child(h_flex().gap(6).items_center().text_color(t.dim).child("Move to")
+          .when(Boolean(task.movable), (el) => el.child(h_flex().gap(6).flex_wrap().items_center().text_color(t.dim).child("Move to")
             .children(stages.map(({ id, name }) => {
               const on = task.stage === id;
               return div().id(`mv-${task.key}-${id}`).px(7).py(2).rounded(5).border_1().border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted)
