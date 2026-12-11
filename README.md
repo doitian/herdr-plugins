@@ -3,7 +3,8 @@
 [Herdr](https://herdr.dev)'s own layout with one thing added: a **Tasks** sidebar on the right. It lists your Linear
 and Jira issues, the GitHub issues assigned to you, the pull requests that ask for your review and every agent that
 works on none of those, as one list in stages: **In progress**, **In review**, **Ready**, **Shipped** and
-**To do**, plus **Offline** while a machine with agents can't be reached. The task of the pane you are in is marked and scrolled to. Click a task for its details: its agents,
+**To do**, plus **Offline** while a machine with agents can't be reached. The stages you move a task to by hand, their
+names and their colours, are yours to set in the settings file. The task of the pane you are in is marked and scrolled to. Click a task for its details: its agents,
 its branch's pull request, your notes and a summary of the agent's work.
 
 ![Command Center: the task list](preview.png)
@@ -102,7 +103,7 @@ The sidebar shows one view at a time, picked in its header:
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
   or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
-  A right click on a task opens a menu: the stages to move it to (for one In review, Ready or Shipped), Set
+  A right click on a task opens a menu: the stages to move it to (In review, Ready and Shipped as they come), Set
   parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create
   a ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
@@ -121,21 +122,40 @@ branch has a PR) and **No task** (agents with neither an issue nor a PR), each w
 everything shows; a source that is turned off has no pill.
 
 The workflow the stages follow: start a task with an agent, review what it did, mark it ready, get it shipped.
+In progress, Offline and To do are the sidebar's own; the stages you move a task to by hand are settings' `stages`.
 
 | Stage | A task is there when |
 |---|---|
 | In progress | one of its agents needs you (those come first, marked "needs you") or is working |
-| In review | it has agents, and they are idle or have finished |
+| In review | it has agents, and they are idle or have finished: the first of your stages, where a task is without a choice |
 | Ready | you put it there |
 | Shipped | you put it there |
 | Offline | all its agents are on a machine that can't be reached now (shown only then, before To do) |
 | To do | it has no agent |
 
 Open the details of a task that isn't In progress or To do and pick **In review**, **Ready** or **Shipped** under
-"Move to". Ready
-and Shipped hold until one of the task's agents works again: the task is then In progress, and when the agent
-stops it is back In review, since there is something new to review. A task stays where you put it after its agents'
-tabs are closed. A PR's state moves nothing by itself; it is shown on the task for you to act on.
+"Move to". Every stage but the first holds until one of the task's agents works again: the task is then In progress,
+and when the agent stops it is back In review, since there is something new to review. A task stays where you put it
+after its agents' tabs are closed. A PR's state moves nothing by itself; it is shown on the task for you to act on.
+
+`stages` is a list, in the order the stages follow, of `{ "id", "name", "color" }`:
+
+```json
+"stages": [
+  { "id": "review", "name": "In review", "color": "accent" },
+  { "id": "ready", "name": "Ready", "color": "ansi2" },
+  { "id": "shipped", "name": "Shipped", "color": "ansi5" }
+]
+```
+
+The first one is where a task is without a choice: its agents have stopped, or one of them worked since you moved
+it. Any task whose stage you later take away comes back there too, so there is always one. `color` is any theme tone
+(`accent`, `working`, `done`, `blocked`, `dim`, `muted`, `foreground`, or `ansi0`…`ansi15`) and is the dot of its list
+heading and of its row in the menus; a name with no colour is `dim`. Add a stage, rename one, take one out: the list,
+the right-click menu and "Move to" follow as soon as the file is saved, and every Herdr app uses its own file's
+stages. A task keeps its stage by `id`, so to rename a stage keep its id and change its name; a stage whose id is gone
+from the list takes its tasks to the first stage. (In progress, Offline and To do are the sidebar's own: an entry with
+one of their ids is ignored, and a file with no `stages`, or nothing usable in it, uses the three above.)
 
 A task's parent is the one its tracker gives it, when that one is in the list too: Linear's parent issue, or
 Jira's parent (an Epic for a Story, a Story for a Sub-task). Otherwise it is the one you set: **Set parent…** in its
@@ -146,7 +166,7 @@ the tracker's too. There are two levels at most, so a task with children can't h
 one. Children are listed under their parent, indented, and stand in the stage it is in; each child's dot still shows
 its own state, from its own agents: working, needs you, to do. A child whose agents have stopped shows its parent's
 In review, Ready or Shipped. The parent's stage comes
-from the agents of the whole family, its own and its children's, and Ready or Shipped is set on the parent. A line
+from the agents of the whole family, its own and its children's, and a stage you move a task to is set on the parent. A line
 runs from a parent's row down to each child. The count at the end of a parent's row says how many children it has, with a chevron that
 shows whether they are folded. Click the count to fold and unfold them. A parent's details list them under Subtasks, and a
 child's details name its parent.
@@ -165,8 +185,8 @@ zoom", "Tasks: show or hide", "Tasks: refresh" and "Tasks: settings".
 
 With Herdr on two computers, one reaching the other's spaces through `hc machine add`, most of a task already
 follows you: an agent's link to a task is a label on its terminal, kept by the machine it runs on, and a task's PRs
-come from the branches checked out in its agents' folders, wherever they are. What you choose by hand in the sidebar, Ready,
-Shipped, In review and Set parent, is kept the same in every Herdr app, with nothing to set up: there is no hub, and
+come from the branches checked out in its agents' folders, wherever they are. What you choose by hand in the sidebar,
+the stage a task is in and its parent, is kept the same in every Herdr app, with nothing to set up: there is no hub, and
 each app syncs with every computer in its `hc machine ls` that can be reached.
 
 Each app keeps what it knows in its own `command-center-state.json`, in its app home (`~/.config/herdr-app`, or
@@ -178,8 +198,10 @@ which never added the laptop, still gets its choices. Two computers that can't r
 through a third running Herdr that both can reach. Every file has one writer, so two apps never write over each other.
 
 Each task's stage and parent go by the last choice made, on whichever computer, so the computers' clocks should be
-roughly right; a time later than the reader's own clock counts as now. In review and "No parent" are choices too, so
-they win over an older Ready or parent. A computer that can't be reached is skipped, says so once, and is merged
+roughly right; a time later than the reader's own clock counts as now. The first stage and "No parent" are choices
+too, so they win over an older later stage or parent. A stage's id is kept, not its name, so a stage another computer has and this
+one doesn't shows here in this one's first stage (and is back where it was once this computer's `stages` has it). A
+computer that can't be reached is skipped, says so once, and is merged
 with when it is back. Another app's file that doesn't parse is left out until it does. `"sync": { "enabled": false }`
 in `command-center.json` turns it off on that computer. A round that brought something new (a choice from another
 computer, or one made here to pass on) is followed by another a minute later; each round in a row that failed or
@@ -278,7 +300,8 @@ than `cc-sync` see only whether a source is ready.
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |
-| `sync` | `{ "enabled": true, "everyMin": 15 }` | Ready, Shipped and parents the same in every connected Herdr app; `everyMin` is the longest wait between rounds: see Between hosts |
+| `sync` | `{ "enabled": true, "everyMin": 15 }` | the stages chosen by hand and parents the same in every connected Herdr app; `everyMin` is the longest wait between rounds: see Between hosts |
+| `stages` | In review, Ready and Shipped, with their colours | the stages you can move a task to by hand, in their order: see Tasks |
 
 `ai` has one entry per thing written for you, each `{ "agent", "model", "effort" }`:
 

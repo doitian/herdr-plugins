@@ -1,7 +1,7 @@
 // The layout's background worker, in the 8 px strip under the terminals (always shown, so always running; it draws
 // nothing). It is the only fetcher: Linear, Jira and GitHub go to shared "cc.linear", "cc.jira" and "cc.github",
 // the repos behind the open terminals to "cc.repos". It also runs Start's jobs and, with settings' `sync`, keeps
-// Ready, Shipped and Set parent the same on every host.
+// the stages chosen by hand and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
 import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines, window as appWindow } from "herdr";
@@ -102,7 +102,7 @@ export default class Sync extends View {
     const { settings, error } = await loadSettings(this.settingsPath);
     if (settings) this.settings = settings;
     const s = this.settings;
-    const next = { file: this.settingsPath, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models, create: s.create, ai: s.ai,
+    const next = { file: this.settingsPath, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models, create: s.create, ai: s.ai, stages: s.stages,
       ...Object.fromEntries(Object.entries(SOURCES).map(([name, src]) => [name, { enabled: s[name].enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name].everyMin }])) };
     if (!same(next, shared("cc.settings"))) setShared("cc.settings", next);
   }

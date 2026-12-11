@@ -10,7 +10,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, window as appWindow } from "herdr";
-import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -42,7 +42,12 @@ const gitTip = (g) => [
     ? [g.ahead ? `${g.ahead} ahead` : null, g.behind ? `${g.behind} behind` : null].filter(Boolean).join(", ") + ` of ${g.upstream}`
     : `level with ${g.upstream}`,
 ].filter(Boolean).join(" · ");
-const STAGE_TONE = { progress: "working", review: "accent", ready: "ansi2", shipped: "ansi5", offline: "unknown", todo: "dim" };
+// In progress, Offline and To do's own colours; a stage you can move a task to brings its own from settings' `stages`,
+// and one the theme doesn't know is `dim`.
+const STAGE_TONE = { progress: "working", offline: "unknown", todo: "dim" };
+const stageColor = (stages, id) => stages.find((s) => s.id === id)?.color ?? STAGE_TONE[id] ?? "dim";
+// The stages a task can be moved to, in their order: settings' own, or cc-tasks' defaults until they load.
+const manual = () => manualStages(shared("cc.settings")?.stages);
 const URGENT = ["blocked", "done", "working"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -145,7 +150,7 @@ function allTasks() {
   const settings = shared("cc.settings") ?? {};
   const links = Object.fromEntries(terminals().filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
   return buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
-    repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents") },
+    repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages },
     { agents: agents(), panes: panes(), spaces: spaces(), links, offline: machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name) });
 }
 
@@ -440,7 +445,7 @@ export default class Tasks extends View {
   // one and making it a ticket; a parent to set; the stages it can be moved to, the current one ticked.
   // menu: { key, stage, movable, item, agents, agent, create, parent }.
   menu(t) {
-    const m = props().menu;
+    const m = props().menu, stages = manual();
     // The action first: closing the popup stops what this copy has under way.
     const row = (id, mark, name, action, ticked) => h_flex().id(`menu-${id}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
       .hover((st) => st.bg(t.selected)).on_click(() => { action(); closeOverlay(props().overlay); })
@@ -456,10 +461,10 @@ export default class Tasks extends View {
     if (m.parent) actions.push(row("parent", svg(ICON("layers")).size(13).text_color(t.muted), m.parent.current ? "Change parent…" : "Set parent…", () => parentOf(m.parent)));
     // Opening it in the browser comes after what acts on the task.
     if (m.item) actions.push(row("browse", svg("mods/cc-tasks/open.svg").size(13).text_color(t.muted), `Open in ${SOURCE[m.item.provider]}`, () => browse(m.item.url)));
-    const stages = !m.movable ? [] : STAGES.filter(([id]) => MANUAL.includes(id))
-      .map(([id, name]) => row(`move-${id}`, div().size(8).rounded(4).bg(t[STAGE_TONE[id]]), name, () => setStage(m.key, id), id === m.stage));
+    const moves = !m.movable ? [] : stages.map(({ id, name }) =>
+      row(`move-${id}`, div().size(8).rounded(4).bg(t[stageColor(stages, id)] ?? t.dim), name, () => setStage(m.key, id), id === m.stage));
     return v_flex().w_full().p(5).bg(t.popover).text_color(t.foreground).text_size(12.5)
-      .children(actions).when(actions.length > 0 && stages.length > 0, (el) => el.child(div().h(1).mx(4).my(4).flex_none().bg(t.border))).children(stages);
+      .children(actions).when(actions.length > 0 && moves.length > 0, (el) => el.child(div().h(1).mx(4).my(4).flex_none().bg(t.border))).children(moves);
   }
 
   // Sits where sheet-tabs' own Files and Changes buttons end, and looks like them. Where Herdr draws the window's
@@ -492,6 +497,7 @@ export default class Tasks extends View {
     if (this.role === "pick") return this.picker(t);
     if (this.role === "create") return this.creator(t);
     const settings = shared("cc.settings") ?? {};
+    const stages = manualStages(settings.stages);
     const sources = ["linear", "jira", "github"].map((name) => ({ name, ...(settings[name] ?? {}), ...(shared(`cc.${name}`) ?? {}) }));
     const tasks = allTasks();
     // The active task is the one of the pane you are in. Moving to another pane makes the list scroll to its task,
@@ -522,7 +528,7 @@ export default class Tasks extends View {
     // whatever stage its parent has taken it to.
     // A parent's is its whole family's: its own agents and its children's.
     const state = (task) => URGENT.find((status) => (task.family ?? task.agents).some((a) => !a.offline && a.status === status)) ?? null;
-    const tone = (task) => state(task) ?? STAGE_TONE[task.own ?? task.stage];
+    const tone = (task) => state(task) ?? stageColor(stages, task.own ?? task.stage);
     const mark = (task) => state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900) : dot(tone(task));
     // A task's key (ENG-412, docs#57), which opens the issue or PR in the browser.
     const key = (item, tone) => div().id(`key-${item.provider}-${item.identifier}`).flex_none().text_size(11).text_color(t[tone]).cursor_pointer()
@@ -605,7 +611,7 @@ export default class Tasks extends View {
         const movable = Boolean(task.movable), agent = item ? null : first;
         // A task with children of its own can't be given a parent: two levels at most.
         const parent = kids ? null : { key: task.key, title: task.title, current: task.parent?.key ?? "" };
-        const above = (item || agent ? 2 : 0) + (parent ? 1 : 0), rows = above + (movable ? 3 : 0);
+        const above = (item || agent ? 2 : 0) + (parent ? 1 : 0), rows = above + (movable ? manual().length : 0);
         if (rows) openOverlay({ mod: "cc-tasks", kind: "popup", width: 190, height: rows * 30 + 10 + (above && movable ? 9 : 0),
           props: { menu: { key: task.key, stage: task.stage, movable, item, agents: task.agents.length, parent,
             agent: agent && { address: agent.address, label: agent.label, link: agent.link }, create: agent && createFor(task) } } });
@@ -668,7 +674,7 @@ export default class Tasks extends View {
     // The active task's stage is opened if it was folded, so the list can show it.
     if (this.reveal && active && this.folded[active.stage]) { this.folded[active.stage] = false; localStorage.setItem("folded", JSON.stringify(this.folded)); }
     const rows = [];
-    STAGES.forEach(([id, name], n) => {
+    stageList(stages).forEach(([id, name], n) => {
       const list = shown.filter((x) => x.stage === id), folded = Boolean(this.folded[id]);
       // How many of its tasks have an agent of their own waiting for you (a parent is not counted for its children).
       const waiting = list.filter((x) => x.agents.some((a) => a.status === "blocked")).length;
@@ -677,7 +683,7 @@ export default class Tasks extends View {
       rows.push({ el: h_flex().id(`stage-${id}`).flex_none().h(32).mx(8).mt(n > 0 ? 6 : 8).mb(2).px(8).gap(7).items_center().rounded(8).text_size(12.5).cursor_pointer().bg(t.raised)
         .on_click((_e, cx) => { this.folded[id] = !folded; localStorage.setItem("folded", JSON.stringify(this.folded)); cx.notify(); })
         .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
-        .child(dot(STAGE_TONE[id])).child(div().font_medium().child(name)).child(div().text_color(t.dim).child(String(list.length)))
+        .child(dot(stageColor(stages, id))).child(div().font_medium().child(name)).child(div().text_color(t.dim).child(String(list.length)))
         .when(waiting > 0, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`${waiting} need${waiting === 1 ? "s" : ""} you`))) });
       if (!folded) list.forEach((task, i) => {
         if (task.parent && this.closedParents.has(task.parent.key)) return;
@@ -711,7 +717,7 @@ export default class Tasks extends View {
       this.leftOut = Object.fromEntries(Object.entries({ ...this.leftOut, [task.key]: next }).filter(([k, v]) => keys.has(k) && v.length));
       localStorage.setItem("leftOut", JSON.stringify(this.leftOut));
     };
-    const pri = PRIORITY[item?.priority], when = due(item), stage = STAGES.find(([id]) => id === task.stage);
+    const pri = PRIORITY[item?.priority], when = due(item), stages = manual(), stage = stageList(stages).find(([id]) => id === task.stage);
 
     // A small text button at the end of a section's heading.
     const action = (id, text, run) => div().id(`${id}-${task.key}`).flex_none().text_size(11.5)
@@ -810,7 +816,7 @@ export default class Tasks extends View {
           .child(action("parent", task.parent ? "Change parent…" : "Set parent…", () => parentOf({ key: task.key, title: task.title, current: task.parent?.key ?? "" })))))
         .child(v_flex().px(10).py(8).gap(7).rounded(8).bg(t.raised).text_size(12)
           .child(h_flex().gap(8).items_center()
-            .child(ui.dot(STAGE_TONE[task.stage])).child(div().font_medium().child(stage?.[1] ?? task.stage))
+            .child(ui.dot(stageColor(stages, task.stage))).child(div().font_medium().child(stage?.[1] ?? task.stage))
             .when(Boolean(task.needsYou), (el) => el.child(div().text_color(t.blocked).child("needs you")))
             .when(Boolean(pri), (el) => el.child(div().text_color(t[pri[1]]).child(pri[0])))
             .when(Boolean(when), (el) => el.child(div().text_color(t[when.tone]).child(when.label))))
@@ -826,7 +832,7 @@ export default class Tasks extends View {
             .when(gitBits(task.agents[0].git).length > 0, (el) => el.child(ui.gitState(task.agents[0].git, `git-${task.key}`)))))
           .when(Boolean(task.parent), (el) => el.child(div().text_color(t.dim).child("It stands where its parent does.")))
           .when(Boolean(task.movable), (el) => el.child(h_flex().gap(6).items_center().text_color(t.dim).child("Move to")
-            .children(STAGES.filter(([id]) => MANUAL.includes(id)).map(([id, name]) => {
+            .children(stages.map(({ id, name }) => {
               const on = task.stage === id;
               return div().id(`mv-${task.key}-${id}`).px(7).py(2).rounded(5).border_1().border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted)
                 .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { setStage(task.key, id, new Set(tasks.map((x) => x.key))); cx.notify(); }).child(name);

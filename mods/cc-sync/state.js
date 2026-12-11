@@ -1,21 +1,23 @@
-// Ready, Shipped and Set parent between hosts: shared "cc.stage", "cc.parents" and "cc.parentsAt" merged with what
-// the other Herdr apps have, newest entry per task. Each app keeps its own file, which only it writes, and reads the
-// files of the others (see sync.js). No Herdr imports: sync.js gives syncPeers its files and shared state, and
-// test/state.test.mjs runs it under Node.
+// The stages chosen by hand and Set parent between hosts: shared "cc.stage", "cc.parents" and "cc.parentsAt" merged
+// with what the other Herdr apps have, newest entry per task. Each app keeps its own file, which only it writes, and
+// reads the files of the others (see sync.js). No Herdr imports: sync.js gives syncPeers its files and shared state,
+// and test/state.test.mjs runs it under Node.
 //
 // The file: { version: 1, updatedAt, stage: { <key>: { stage, at } }, parents: { <child>: <parent> | "" },
-// parentsAt: { <child>: at } }. A stage of "review" and a parent of "" are kept, not deleted: they are how
-// "Move to In review" and "No parent" win over an older Ready or parent another host still has.
+// parentsAt: { <child>: at } }. A stage in the first one you can move a task to, and a parent of "", are kept, not
+// deleted: they are how "Move to In review" and "No parent" win over an older later stage or parent another host has.
 
 export const VERSION = 1;
 // Tracker tasks only. A tab: key is a core's own tab id, which on another host is some other tab or none.
 const SYNCED = /^(linear|jira|github|review):/;
 export const synced = (key) => SYNCED.test(key);
-const STAGES = new Set(["ready", "shipped", "review"]);
+// The settings give the manual stages their ids, and another host may have stages this one doesn't, so any slug is a
+// stage here: cc-tasks puts a task whose stage this host has no stage for in its first one. Anything else is not one.
+const STAGE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 const isObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 // A time from another host's clock is never later than now here: one in the future would win every merge until it
-// passed, and stageOf wouldn't end Ready or Shipped when an agent worked meanwhile.
+// passed, and stageOf wouldn't end a stage chosen by hand when an agent worked meanwhile.
 const time = (v, now) => (Number.isFinite(v) && v > 0 ? Math.min(v, now) : 0);
 const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 const canon = (v) => JSON.stringify(v);
@@ -23,7 +25,7 @@ const canon = (v) => JSON.stringify(v);
 // A stage as { stage, at }, or null. A bare "ready" was stored before stages had a time: any dated one beats it.
 export function stageEntry(v, now) {
   const [stage, at] = typeof v === "string" ? [v, 0] : isObject(v) ? [v.stage, v.at] : [];
-  return STAGES.has(stage) ? { stage, at: time(at, now) } : null;
+  return typeof stage === "string" && STAGE.test(stage) ? { stage, at: time(at, now) } : null;
 }
 
 // A parent as sync sees it: a tab: parent exists only here, so to other hosts the child has none.

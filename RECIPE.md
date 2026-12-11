@@ -1,8 +1,8 @@
 # Command Center
 
 Herdr's own layout with a Tasks sidebar on the right: Linear and Jira issues, GitHub issues, PRs that ask for your
-review and every other agent, as one list in the stages In progress, In review, Ready, Shipped, Offline and To do.
-Each task
+review and every other agent, as one list in the stages In progress, the ones settings name by hand (In review, Ready
+and Shipped, each with a colour), Offline and To do. Each task
 shows its agents and its branch's pull request; under the list, the task of the tab you are in shows your notes and
 a summary of its agent's work.
 
@@ -23,7 +23,8 @@ a summary of its agent's work.
   - **The list**: a search box (30 px, `raised`), then filter pills with counts (24 px, fully rounded, filled
     `selected` when on): Linear, Jira, GitHub, No task. Then the groups, as Linear draws them: each under a 32 px
     `raised` bar with 8 px corners, 8 px in from the sides: a chevron, a dot in the stage's colour (In progress
-    `working`, In review `accent`, Ready `ansi2`, Shipped `ansi5`, Offline `unknown`, To do `dim`), its name and a
+    `working`, Offline `unknown`, To do `dim`, each stage you move a task to the colour settings give it: In review
+    `accent`, Ready `ansi2` and Shipped `ansi5` by default), its name and a
     count. Click a heading to fold it. Offline is there only while it has tasks.
   - A task is up to three lines; a child task is indented 18 px more. A 1 px
     `border` line comes down from a parent's row and turns, with a 6 px corner, to each child's; it ends at the
@@ -44,13 +45,14 @@ a summary of its agent's work.
     the sides. The agent text, the branch and each PR number show their full names in a tooltip.
   - A task being started says "starting…" at the end of its first line. A right click on a task opens a 190 px
     popup, each part when it applies: Start work… / Start another… and Open in Linear/Jira/GitHub (or, for an
-    agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages In review, Ready and
-    Shipped (a dot, the name, a tick on the current one).
+    agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages you can move it to, as
+    settings have them (a dot in its colour, the name, a tick on the current one).
   - **The details**: the mark, the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
     its source and project; all its labels as pills; a `raised` box with the stage, priority and due date, a line per PR (`PR #88`, Open /
     Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title), a line
     with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
-    list), and "Move to" with In review, Ready, Shipped (the current one in `accent`) unless it is In progress or To do. Then
+    list), and "Move to" with the stages settings name, in their order (the current one in `accent`) unless it is In
+    progress or To do. Then
     sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
     Agents (**Start work** / **Start another**; a row per agent in two lines: its app icon, its name and its PR's
     number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
@@ -81,11 +83,13 @@ a summary of its agent's work.
 ## How it behaves
 
 - Stage: an agent `blocked` → In progress and "needs you", listed first there; else an agent `working` → In
-  progress. Otherwise Ready or Shipped when chosen by hand (shared `cc.stage`,
-  `{key: {stage, at}}`; In review is kept as `{stage: "review", at}`), which holds while no agent's `since` is
+  progress. Otherwise any stage you put it in by hand but the first (`cc.stage`, `{key: {stage, at}}`, the stage `id`
+  from settings' `stages`; the first is kept as `{stage: <its id>, at}`, `"review"` by default) holds while no
+  agent's `since` is
   later than `at`: once one has worked again the
-  task comes back In review. It stays after the agents are gone. Otherwise In review with an agent (`idle` or
-  `done`), To do without one. A PR's state moves nothing. A group's heading says in `blocked` how many of its
+  task comes back to the first stage. It stays after the agents are gone. Otherwise the first stage with an agent
+  (`idle` or `done`), To do without one. A stage the settings no longer list puts the task in the first. A PR's state
+  moves nothing. A group's heading says in `blocked` how many of its
   tasks need you.
 - Parents: the tracker's first (Linear `parent { identifier }`, Jira `fields.parent.key`, when that issue is
   listed), else shared `cc.parents` (`{child's key: parent's key}`, "" for No parent, with when each was chosen in
@@ -95,12 +99,12 @@ a summary of its agent's work.
   `parentId`; Jira `PUT /issue` with `fields.parent`, asked only when the parent's `issuetype.hierarchyLevel` is
   one above the child's), toasting how it went. Two levels: a task that is a
   parent is nobody's child. A parent's stage, mark and "needs you" come from its family's agents with its own
-  Ready or Shipped; children take the parent's stage and can't be moved, but keep their own mark (by their own agents: To do's
-  colour without any; with idle ones the parent's In review, Ready or Shipped). A folded parent (kept in `localStorage`)
+  stage chosen by hand; children take the parent's stage and can't be moved, but keep their own mark (by their own agents: To do's
+  colour without any; with idle ones the parent's stage). A folded parent (kept in `localStorage`)
   is marked as the active task when the active one is among its children. Details: Subtasks on a parent, "Part of"
   on a child.
 - Offline: an agent in a space whose machine's `machines()` layout is `unavailable` has no state; a task whose
-  agents are all such is Offline, unless you put it in Ready or Shipped.
+  agents are all such is Offline, unless you put it in a stage after the first one.
 - Create ticket: `cc-task.mjs draft` (one Haiku run over the transcript) fills the title and description; Create
   posts a job to shared `cc.create.jobs`; `cc-sync` creates the issue assigned to you (Linear `issueCreate`, Jira
   `POST /rest/api/3/issue` with the description as ADF), labels the terminal `cc.task=<key>`, reads the source again
@@ -204,7 +208,8 @@ a summary of its agent's work.
   when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
   is the link popup (`props: { link: {…} }`). Links are read from `terminals()`' `labels`.
-  The stage chosen by hand is shared `cc.stage`. Notes and an issue's description go through
+  The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it. Notes and an
+  issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
@@ -227,8 +232,12 @@ a summary of its agent's work.
   nothing awaited between, and `cc.parents` and `cc.parentsAt` are set back to back. Give every file one writer
   (an app's own file, and one file per peer in `command-center-peers/`): pull alone misses a computer that never
   added this one as a machine, and pushing into a shared file loses writes.
-- Don't delete a synced choice: store In review and No parent (`{stage: "review"}`, `""`), or an older Ready or
-  parent on another host comes back. Sync only tracker keys: a `tab:` key is a core's own id.
+- Don't delete a synced choice: store the first stage you can move a task to and No parent (`{stage: "review"}`,
+  `""`), or a later stage or parent on another host comes back. Sync only tracker keys: a `tab:` key is a core's own id.
+- A stage is an `id`, not a name: `cc.stage` and the synced files keep it, and each app's `stages` gives it a name and
+  a colour. Another app may have stages this one doesn't, so a stage's id is kept through a merge and cc-tasks puts a
+  task in a stage it doesn't know in the first one (which is what a stage taken out of `stages` does, without writing
+  over a choice another app still has).
 - Another app's file that doesn't parse or isn't version 1 is left out, never merged as empty; an app's own file
   only it writes, so one that doesn't parse is written over.
 - `hc file` takes `~` literally, a Windows app home isn't under `~`, and `exec` has no stdin: ask each machine for

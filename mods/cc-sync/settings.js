@@ -9,6 +9,16 @@ export const JIRA_JQL = "assignee = currentUser() AND sprint in openSprints() OR
 export const DEFAULTS = {
   repoRoots: null, // folders Start lists repos from, here and on each machine (its own file's when it has one); null: the parent folders of the repos open in Herdr
   ignore: [], // tasks to leave out, by key as the sidebar shows it: "SC-1234", "fiber#931"
+  // The stages you can move a task to by hand, in the order they follow, each { id, name, color }: the first is where a
+  // task goes when its work comes back to be reviewed, and the others hold until one of its agents works again. `id` is
+  // what shared state keeps, so edit the name and keep the id to rename a stage, and take a stage out to move its tasks
+  // to the first. `color` is a theme colour: accent, working, done, blocked, dim, muted, foreground, or ansi0-ansi15.
+  // cc-tasks has the same three as its defaults until this file is read.
+  stages: [
+    { id: "review", name: "In review", color: "accent" },
+    { id: "ready", name: "Ready", color: "ansi2" },
+    { id: "shipped", name: "Shipped", color: "ansi5" },
+  ],
   notes: { editor: "nvim" }, // the command and arguments for Open notes and for this file; the file goes last
   // The models Start offers for an agent, by the agent's name as the dialog shows it ("Claude Code", "pi") or its
   // key in Herdr's programs table ("claude"); any other model can still be typed there.
@@ -30,9 +40,9 @@ export const DEFAULTS = {
   linear: { enabled: true, everyMin: 15, apiKey: "" },
   // Jira custom fields to show in a task's Properties, by their Jira name; a URL value opens on click.
   jira: { enabled: true, everyMin: 15, site: "", email: "", apiToken: "", jql: JIRA_JQL, customFields: ["PRD", "Tech Design"] },
-  // Ready, Shipped and Set parent kept the same in every Herdr app this one is connected to (`hc machine ls`) or that
-  // is connected to it: a minute after a round that brought something new, doubling while nothing changes up to
-  // everyMin, and when the Tasks header's refresh is clicked. On unless enabled is false.
+  // The stages chosen by hand and Set parent kept the same in every Herdr app this one is connected to (`hc machine
+  // ls`) or that is connected to it: a minute after a round that brought something new, doubling while nothing changes
+  // up to everyMin, and when the Tasks header's refresh is clicked. On unless enabled is false.
   sync: { enabled: true, everyMin: 15 },
   demo: false, // sample data and no fetching, for scripts/preview.mjs
 };
