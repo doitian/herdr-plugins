@@ -146,9 +146,11 @@ a summary of its agent's work.
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
   (`{id, item, branch, at}`) for that message: `cc-sync` reads the whole issue, or has the agent settings' `ai.prompt`
   names write the message from the issue, and answers in `cc.start.message` (`{id, message, error}`), which the box shows
-  and you edit. Coming back to the step with the other destination asks again (and so does coming back after a read
-  that failed), refilling the box only if you haven't edited it; a build a newer ask overtook is dropped, so the answer
-  kept is the newest one's. A tab job's fallback
+  and you edit. Coming back to the step with the other destination asks again (so does coming back after a read that
+  failed, which is also what an answer with a fallback message and an error counts as); the generated text goes while
+  the new one is read, so a Start before it arrives sends no message rather than the other destination's, and the box
+  is refilled only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest
+  one's. A tab job's fallback
   message suggests no branch: it starts on the one the repo has checked out. Toasts: "Starting …", "… is ready"
   (click to go there), "… didn't start".
 - ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).

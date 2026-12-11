@@ -151,6 +151,12 @@ export default class Start extends View {
     // are the message then.
     const asked = this.reqId && this.askedWhere === this.where && this.messageState !== "failed";
     if (asked || !this.untouched()) return;
+    // What the last draft wrote goes (your own words stay, above), so a Start before this answer arrives sends nothing
+    // rather than the other destination's message.
+    if (this.drafted) {
+      this.message.set_value("");
+      this.drafted = "";
+    }
     const item = props().item, id = `${Date.now()}-${item.identifier}`, writer = shared("cc.settings")?.ai?.prompt?.agent;
     this.reqId = id;
     this.askedWhere = this.where;
@@ -162,7 +168,8 @@ export default class Start extends View {
         if (this.reqId !== id) return;
         const answer = shared("cc.start.message");
         if (answer?.id === id) {
-          this.messageState = answer.message ? "done" : "failed";
+          // An answer with a fallback message shows it, but counts as a failed read: going back asks again.
+          this.messageState = answer.message && !answer.error ? "done" : "failed";
           this.messageError = answer.error ?? "";
           // Anything typed while the issue was being read stays: it is the message now.
           if (answer.message && this.untouched()) {
