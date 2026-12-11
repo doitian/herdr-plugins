@@ -157,18 +157,24 @@ export class StartJobs {
     });
   }
 
-  // The answer to the ask a job names: its build while that runs, the message it published after, or the one still to
-  // come while the ask waits in the queue behind another build. It waits as long as that ask's dialog does (`until`),
-  // and drops an ask it gives up on, which `draft()` wouldn't build past its deadline either: so the fallback this job
-  // makes instead is never doubled by the queued ask.
+  // The answer to the ask a job names: its build while that runs, the message it published, or the one still to come
+  // while the ask waits in the queue behind another build. An answer already had comes first: a build that finishes
+  // during the checkout publishes and clears the ask, so the answer can be there with no ask left to name it. Waiting
+  // is all the deadline limits, and an ask it gives up on is dropped, so the fallback the job makes instead is never
+  // doubled by the queued ask.
   async answerOf(id, cx) {
+    const started = this.builds.get(id);
+    if (started) return started;
+    const answer = shared("cc.start.message");
+    if (answer?.id === id) return answer;
     const ask = shared("cc.start.ask");
-    const deadline = ask?.id === id ? (ask.until ?? Date.now() + ASK_TTL) : Date.now();
+    if (ask?.id !== id) return null;
+    const deadline = ask.until ?? Date.now() + ASK_TTL;
     while (Date.now() < deadline) {
       const build = this.builds.get(id);
       if (build) return build;
-      const answer = shared("cc.start.message");
-      if (answer?.id === id) return answer;
+      const sent = shared("cc.start.message");
+      if (sent?.id === id) return sent;
       if (shared("cc.start.ask")?.id !== id) return null;
       await cx.sleep(250);
     }
