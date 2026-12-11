@@ -204,7 +204,9 @@ a summary of its agent's work.
   from its first line. An agent that can't be read, or whose run fails, keeps its last part and is named.
   The terminal id there is the address after its last `/`. `notesOf` takes a remote agent only when no agent here
   is in a repo, and only while its machine is reachable; its files are read with `readTextFile(path, {on})` each
-  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space. Each AI job is one run without tools of the agent settings' `ai` names for it
+  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space; here it is `terminal.open`
+  with `launch.js`, `exec` on a Unix shell and the editor in a shell that exits after it on Windows. Each AI job is
+  one run without tools of the agent settings' `ai` names for it
   (`claude -p --json-schema`, `pi -p --no-session --no-tools`, or `opencode run --archived`), Claude Code with Haiku
   when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
@@ -252,9 +254,11 @@ a summary of its agent's work.
   `--prompt <message>` with a model only under `opencode mini`. Check `--help` before adding one.
 - `exec` has no env option: pass variables with `env NAME=value sh -c …`. The setup's `sh` doesn't know shell
   functions or aliases, so the agent's command must be a program on the PATH.
-- Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu
-  runs `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A remote host's OS is asked once with
-  `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped the same way.
+- Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu,
+  Open notes and the settings file run `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A mod may not
+  import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike). A remote host's
+  OS is asked once with `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped
+  the same way.
 - Linear's personal API key goes in `Authorization` with no `Bearer`; GraphQL errors can come with HTTP 200.
   Jira Cloud search is `POST /rest/api/3/search/jql`; `openSprints()` errors on boards without sprints.
 - `user-review-requested:@me` is direct requests; `review-requested:@me` includes teams (often dozens).

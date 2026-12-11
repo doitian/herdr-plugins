@@ -10,12 +10,13 @@ import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
 import { github } from "./github.js";
 import { DEFAULTS, withDefaults, loadSettings } from "./settings.js";
-import { repoOf, remotesOf, gitState } from "./git.js";
+import { repoOf, remotesOf, gitState, windowsHost } from "./git.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
 import { StateSync } from "./sync.js";
 import { backoff } from "./backoff.js";
 import { hostInfo, hostSettings } from "./hosts.js";
+import { launchArgv } from "./launch.js";
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -107,9 +108,11 @@ export default class Sync extends View {
     if (!same(next, shared("cc.settings"))) setShared("cc.settings", next);
   }
 
+  // `exec` closes the tab when the editor quits; on Windows, where PowerShell has none, the editor runs in the shell.
   openSettings() {
     const editor = (this.settings.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
-    run("terminal.open", { argv: ["exec", ...(editor.length ? editor : ["nvim"]), this.settingsPath], place: "tab", name: "Command Center settings" });
+    const argv = [...(editor.length ? editor : ["nvim"]), this.settingsPath];
+    run("terminal.open", { argv: launchArgv(argv, windowsHost()), place: "tab", name: "Command Center settings" });
   }
 
   // Demo mode (settings "demo": true, used by scripts/preview.mjs): no fetching; the shared state comes from
