@@ -191,10 +191,10 @@ a summary of its agent's work.
     (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`); the job's `message`
     is the box's text, and a job without one gets an issue read then (with a branch only when it makes a worktree) —
     unless the dialog was still reading it or its ask still waited behind another build, which its `askId` names: then
-    the job waits for that answer (a minute at most, and not at all once the ask is gone) instead of reading the issue
-    and running an AI prompt writer a second time. It also answers `cc.start.ask` as `cc.start.message`,
-    `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL, the suggested
-    branch, the issue in tags, the note and the tail.
+    the job waits for that answer as long as the ask's own deadline allows, and drops the ask if that passes, so the
+    queued one can't be built on top of the message the job makes instead. It also answers `cc.start.ask` as
+    `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL,
+    the suggested branch, the issue in tags, the note and the tail.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
@@ -236,8 +236,9 @@ a summary of its agent's work.
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the box's
-  text as `message` and the ask's id as `askId`; step 2 asks `cc.start.ask` and polls `cc.start.message` for its id,
-  fills the box with it if it is as it left it, and asks again when the step comes back with the other destination.
+  text as `message`, and the ask's id as `askId` only while it is still being read and the box is as it left it; step 2
+  asks `cc.start.ask` and polls `cc.start.message` for its id, fills the box with it if it is as it left it, and asks
+  again when the step comes back with the other destination.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,
   `worktree`, `menu`, `new-menu`; icons from `workspace-chrome`.

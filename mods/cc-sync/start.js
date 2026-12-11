@@ -158,10 +158,13 @@ export class StartJobs {
   }
 
   // The answer to the ask a job names: its build while that runs, the message it published after, or the one still to
-  // come while the ask waits in the queue behind another build. Null when nothing is coming, so a Start after the ask
-  // was dropped reads the issue itself rather than waiting.
+  // come while the ask waits in the queue behind another build. It waits as long as that ask's dialog does (`until`),
+  // and drops an ask it gives up on, which `draft()` wouldn't build past its deadline either: so the fallback this job
+  // makes instead is never doubled by the queued ask.
   async answerOf(id, cx) {
-    for (let i = 0; i < 240; i++) {
+    const ask = shared("cc.start.ask");
+    const deadline = ask?.id === id ? (ask.until ?? Date.now() + ASK_TTL) : Date.now();
+    while (Date.now() < deadline) {
       const build = this.builds.get(id);
       if (build) return build;
       const answer = shared("cc.start.message");
@@ -169,6 +172,7 @@ export class StartJobs {
       if (shared("cc.start.ask")?.id !== id) return null;
       await cx.sleep(250);
     }
+    if (shared("cc.start.ask")?.id === id) setShared("cc.start.ask", null);
     return null;
   }
 
