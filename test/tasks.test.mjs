@@ -1,4 +1,4 @@
-// node --test test/
+// node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildTasks, onBranch, sourceOf, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";

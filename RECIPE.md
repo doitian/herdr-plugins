@@ -122,7 +122,7 @@ a summary of its agent's work.
   `cc-tasks.list` and `cc-tasks.details` switch the view from a key. `cc-tasks.zoom`, or the header's expand
   button, hides `main` and gives `tasks` weight 1 with no max, so the sidebar takes the terminal area; the size to go
   back to is in localStorage because `layout.set` writes the installed layout and an install replaces it. `zoom.js`
-  (tree edits, tested by `node --test test/`) does that and the reverse; the tab row's button and `cc-tasks.toggle`
+  (tree edits, tested by `node --test`) does that and the reverse; the tab row's button and `cc-tasks.toggle`
   hide the column while zoomed by restoring `main` first. An agent row in Details leaves the zoom before focusing its
   terminal. The keys are `cc-tasks.toggle` now, and the installer updates the earlier `layout.toggle:tasks` binding.
 - Within a stage: tasks with a blocked agent first, then finished, working, idle; then by priority and due date.
@@ -192,7 +192,7 @@ a summary of its agent's work.
     with `hc file write --on` to a temp file and `hc exec --on -- mv -f` (in place where there is no `mv`). A
     machine's app home is `hosts.js`'s, asked once, with `node -e` there (`HERDR_APP_HOME`, else `~/.config/herdr-app`),
     then `sh`. Failures toast once per distinct error and machine, and count as rounds with nothing new.
-- `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test test/`); `main.js` draws it.
+- `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test`); `main.js` draws it.
   `cc-task.mjs` (Node) makes the notes file, summarizes an agent's transcript, drafts a ticket, writes a first
   message and clears a summary. It always runs here; `on` names the machine a repo or agent is on. Its `read`
   (an agent's transcript digest from given cursors), `context` (last summary and notes) and `store` run there by
@@ -270,7 +270,7 @@ a summary of its agent's work.
 ## Done when
 
 - `node install.mjs` prints `ok` for `cc-start`, `cc-sync` and `cc-tasks`, and `herdr-app status` shows no errors.
-- `node --test test/` passes.
+- `node --test` passes.
 - `node scripts/preview.mjs` saves `.preview/preview.png` (the list: the active task highlighted In progress, two In
   review, one Ready, one Shipped, six To do) and `.preview/details.png` (ENG-412: its PR, two agents with the focused
   one marked, two notes, its

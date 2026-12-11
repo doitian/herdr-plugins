@@ -1,4 +1,4 @@
-// node --test test/
+// node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { findNode, isZoomed, zoomTree, restoreTree } from "../mods/cc-tasks/zoom.js";
