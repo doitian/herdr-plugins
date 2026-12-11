@@ -78,8 +78,12 @@ a summary of its agent's work.
   repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
   host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell), for
   Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models` lists for that agent
-  (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a three-row box for anything to add to the first message;
-  "Move … to In Progress" for Linear and Jira; and the branch line again. A step's fields scroll when the window is too
+  (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a 240 px box holding the whole first message, in
+  Linear's prompt format (`Work on Linear issue SOL-8: <url>`, then the issue's title, description and comments in tags,
+  a line on where it was copied from, and the tail asking for notes and a PR — no branch, which the job makes before the
+  agent starts), filled from `cc.start.ask` when the step opens, with a line under it saying whether it is read yet, and
+  a tick that adds the tail's PR sentence to the box or drops it;
+  "Move … to In Progress" for Linear and Jira. A step's fields scroll when the window is too
   short to hold them, so the buttons stay in reach on a small screen.
 
 ## How it behaves
@@ -138,9 +142,18 @@ a summary of its agent's work.
 - A task's filter is its tracker; GitHub for a GitHub issue, a review, or an agent with a PR on its branch; No task
   for an agent with neither.
 - Start posts a job and closes. `cc-sync` makes the worktree on the host the job names (or reuses the branch's
-  checkout), marks it set up, reads the whole issue, and opens a space with `focus: false`, whose terminal runs the
-  setup command and then the agent with the issue as its argument; a space on another machine is `space.new`'s
-  `machine`. Toasts: "Starting …", "… is ready" (click to go there), "… didn't start".
+  checkout), marks it set up, and opens a space with `focus: false`, whose terminal runs the setup command and then the
+  agent with the job's `message` as its argument (a box you emptied has the issue read when it starts); a space on
+  another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
+  (`{id, item, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
+  `ai.prompt` names write the message from the issue, and answers in `cc.start.message` (`{id, message, error, pr}`),
+  which the box shows and you edit, `pr` being the sentence the tick adds or drops. `until` is how long the dialog keeps
+  waiting (a minute; five with an AI prompt writer), so
+  an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step after a read that
+  failed asks again (which is also what an answer with a fallback message and an error counts as); the generated text
+  goes while the new one is read, so a Start before it arrives leaves cc-sync to read the issue, and the box is refilled
+  only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Toasts:
+  "Starting …", "… is ready" (click to go there), "… didn't start".
 - ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).
 
 ## Built from
@@ -174,7 +187,15 @@ a summary of its agent's work.
     computer when `watchFolder` on the checkout (and a linked worktree's git folder) reports a change, at most every
     15 s, and every 5 minutes all the same; another machine's every 15 s; none while the window isn't shown.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
-    (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`).
+    (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`); the job's `message`
+    is the box's text, and a job without one gets an issue read then —
+    unless the dialog was still reading it or its ask still waited behind another build, which its `askId` names: then
+    the job waits for that answer as long as the ask's own deadline allows, and drops the ask if that passes, so the
+    queued one can't be built on top of the message the job makes instead (a finished answer is also kept by its id for
+    ten minutes, since another dialog's can replace the shared one first). It also answers `cc.start.ask` as
+    `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL,
+    the issue in tags, the note and the tail. `prSentence` there is the tail's delivery sentence on
+    its own, which the answer carries as `pr` for Start's tick.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
@@ -215,7 +236,9 @@ a summary of its agent's work.
   The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it. Notes and an
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
-- `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`.
+- `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the box's
+  text as `message`, and the ask's id as `askId` only while it is still being read and the box is as it left it; step 2
+  asks `cc.start.ask` once and polls `cc.start.message` for its id, filling the box with it if it is as it left it.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,
   `worktree`, `menu`, `new-menu`; icons from `workspace-chrome`.
@@ -225,7 +248,11 @@ a summary of its agent's work.
 - A mod copy starts the first time its block shows. The fetcher and the job runner are in the strip, not the Tasks
   column, so hiding the column stops nothing.
 - A dialog's tasks die with it: work that must outlive Start runs in `cc-sync`, asked through shared state, and is
-  taken off the queue only when done.
+  taken off the queue only when done. The first message is built when Start's second step opens, not when it starts: an
+  ask whose dialog closed first is dropped after a minute, `cc.start.message` keeps the last answer (a dialog takes
+  only the one with its own id, a build a newer ask overtook isn't published, and one build runs at a time, so the
+  tracker and an AI prompt writer are never asked twice at once), and a dialog that waits a minute for it (five, with
+  an AI prompt writer) leaves the box empty, which has Start read the issue itself.
 - Shipped `sheet-tabs` draws buttons only for Files and Changes and hides the panel on a space switch when its
   child isn't one of them: Tasks is a column of its own, not a child of `panel-body`.
 - `setShared` works in a `cx.spawn` task or a handler; spread the previous value first when publishing.
@@ -252,7 +279,8 @@ a summary of its agent's work.
   answer, not the exit code. Fetch a PR's head without `+`, or a local branch of the same name loses its commits.
 - Compare queued jobs by id: two reads of shared state are not the same objects.
 - Agents differ in how they take a model and a first message: most `--model <model> <message>`, OpenCode 2.4
-  `--prompt <message>` with a model only under `opencode mini`. Check `--help` before adding one.
+  `--prompt <message>` with a model only under `opencode mini`, and Claude Code's message after `--` (it is yours to
+  edit, and one that starts with a dash mustn't turn into a flag). Check `--help` before adding one.
 - `exec` has no env option: pass variables with `env NAME=value sh -c …`. The setup's `sh` doesn't know shell
   functions or aliases, so the agent's command must be a program on the PATH.
 - Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu,
