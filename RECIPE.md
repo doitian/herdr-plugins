@@ -25,12 +25,14 @@ a summary of its agent's work.
     `raised` bar with 8 px corners, 8 px in from the sides: a chevron, a dot in the stage's colour (In progress
     `working`, In review `accent`, Ready `ansi2`, Shipped `ansi5`, Offline `unknown`, To do `dim`), its name and a
     count. Click a heading to fold it. Offline is there only while it has tasks.
-  - A task is up to three lines, indented so its mark stands under the heading's dot (a child task 18 px more). A 1 px
-    `border` line comes down from a parent's mark and turns, with a 6 px corner, to each child's; it ends at the
+  - A task is up to three lines; a child task is indented 18 px more. A 1 px
+    `border` line comes down from a parent's row and turns, with a 6 px corner, to each child's; it ends at the
     last. A parent has its children's count and a chevron (right while folded, down otherwise) at the end of
-    its first line. That and the parent's mark both fold its children when clicked; the mark is a chevron in its own
-    colour under the pointer, and the mark otherwise. First its mark (a spinner in `working` while an agent works, else an 8 px dot: `blocked`
-    when one needs you, `done` when one finished, else the stage's colour) and its title, 13 px medium. Then in
+    its first line, and that count folds its children when clicked. First its agent's app icon from the program
+    table (14 px in an 18 px slot, as the builtin Agents panel leads a row; a task with no agent keeps the slot
+    empty) and its title, 13 px medium, with its mark at the end of the line: a spinner in `working` while an
+    agent works, else an 8 px dot, `blocked`
+    when one needs you, `done` when one finished, else the stage's colour. Then in
     `dim` 11.5 px: who is on it (the tab's name or the agent's title, and the space; "3 agents"; for a task without
     agents its tracker state and project), up to two labels, one fewer for a status on the line (16 px pills: a
     6 px dot in the label's colour, `dim` for Jira's, and its name; more as `+2`), "needs you" or "finished",
@@ -50,8 +52,9 @@ a summary of its agent's work.
     with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
     list), and "Move to" with In review, Ready, Shipped (the current one in `accent`) unless it is In progress or To do. Then
     sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
-    Agents (**Start work** / **Start another**; a row per agent in two lines: its mark, name, its PR's number and status,
-    then its space, its branch and what that checkout's git says), Notes
+    Agents (**Start work** / **Start another**; a row per agent in two lines: its app icon, its name and its PR's
+    number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
+    checkout's git says), Notes
     (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
     DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right; Jira's
     custom fields too, a URL value in `accent` and clickable). Notes and Description are `TextView.markdown` (one id

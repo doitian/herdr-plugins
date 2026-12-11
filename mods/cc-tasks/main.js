@@ -25,7 +25,7 @@ const STEP = { done: ["✓", "done"], now: ["◐", "working"], todo: ["○", "di
 const KIND = { decision: ["DECISION", "accent"], assumption: ["ASSUMPTION", "working"], you_said: ["YOU SAID", "done"] };
 // Linear's and Jira's priorities on one scale, as both trackers name them; 0 is none.
 const PRIORITY = { 1: ["Urgent", "blocked"], 2: ["High", "working"], 3: ["Medium", "dim"], 4: ["Low", "dim"] };
-const AGENT = { working: "working", blocked: "needs you", done: "finished", idle: "idle", offline: "offline" };
+const AGENT = { blocked: "needs you", done: "finished" };
 const PR_STATE = { open: ["Open", "accent"], draft: ["Draft", "dim"], merged: ["Merged", "done"], closed: ["Closed", "dim"] };
 const PR_CI = { pass: ["checks ✓", "done"], fail: ["checks ✗", "blocked"], pending: ["checks …", "working"] };
 const PR_REVIEW = { approved: ["approved", "done"], changes: ["changes requested", "blocked"], required: ["review required", "dim"] };
@@ -137,7 +137,7 @@ const browse = (url) => {
 const createTicket = (create) => openOverlay({ mod: "cc-tasks", kind: "dialog", width: 640, props: { create } });
 // The agent's icon from the app's program table: a one-color glyph in `color`, or a picture as it is.
 const pic = (a, size, color) => !a?.icon ? null
-  : div().flex_none().tooltip(a.program ?? a.app)
+  : div().flex_none().when(Boolean(a.program ?? a.app), (el) => el.tooltip(a.program ?? a.app))
     .child(a.tint ? svg(a.icon).size(size).text_color(color) : image(a.icon).w(size).h(size));
 const TYPES = ["Story", "Task", "Bug", "Chore"];
 
@@ -586,10 +586,6 @@ export default class Tasks extends View {
     const row = (task, last) => {
       // A folded parent stands in for its children: it is marked when the active task is one of them.
       const kids = task.children.length, folded = this.closedParents.has(task.key);
-      // A parent's mark folds and unfolds its children, as the count at the end of its row does: under the pointer it
-      // is a chevron in the mark's own colour (pointing right while they are folded away), and the mark again once
-      // the pointer leaves.
-      const chevron = kids > 0 && this.overMark === task.key;
       const fold = (_e, cx) => {
         cx.stop_propagation();
         if (folded) this.closedParents.delete(task.key); else this.closedParents.add(task.key);
@@ -614,8 +610,8 @@ export default class Tasks extends View {
           props: { menu: { key: task.key, stage: task.stage, movable, item, agents: task.agents.length, parent,
             agent: agent && { address: agent.address, label: agent.label, link: agent.link }, create: agent && createFor(task) } } });
       };
-      // Its mark stands under the dot of its stage's heading (past the chevron); a child's a step further in, at
-      // the end of a line that comes down from its parent's mark and turns to it.
+      // Its agent's app icon leads the row; a child's stands a step further in, at the end of a line that comes down
+      // from its parent's and turns to it.
       return v_flex().id(`task-${task.key}`).relative().flex_none().mx(8).pl(task.parent ? 39 : 21).pr(8).py(6).gap(2).rounded(8).cursor_pointer()
         .when(kids > 0 && !folded && task.children.some((child) => shown.includes(child)), (el) => el.child(guide().top(27).bottom(0)))
         .when(Boolean(task.parent), (el) => el
@@ -631,22 +627,18 @@ export default class Tasks extends View {
           cx.notify();
         })
         .child(h_flex().h(22).gap(4).items_center()
-          .child(div().id(`mark-${task.key}`).w(18).h(22).flex_none().flex().items_center().justify_center()
-            .when(kids > 0, (el) => el.cursor_pointer().tooltip(folded ? `Show its ${kids} subtask${kids === 1 ? "" : "s"}` : "Hide its subtasks")
-              .on_hover((over, cx) => {
-                if (over) this.overMark = task.key; else if (this.overMark === task.key) this.overMark = null;
-                cx.notify();
-              })
-              .on_mouse_down("left", stop).on_click(fold))
-            .child(chevron ? svg(ICON(folded ? "chevron-right" : "chevron-down")).size(12).text_color(t[tone(task)] ?? t.dim) : mark(task)))
+          // The app its agent runs, leading the row in a slot of its own as the builtin Agents panel leads an agent's;
+          // a task with no agent, or one whose app has no icon, keeps the slot empty so titles line up.
+          .child(div().w(18).h(22).flex_none().flex().items_center().justify_center().children([pic(first, 14, t.foreground)].filter(Boolean)))
           .child(div().id(`title-${task.key}`).flex_1().min_w(0).truncate().text_size(13).font_medium().tooltip(task.title).child(task.title))
-          // The icons of the agent apps on it, one per app, before how many subtasks it has.
-          .children([...new Map(task.agents.map((a) => [a.app ?? a.icon, a])).values()].map((a) => pic(a, 12, t.muted)).filter(Boolean).slice(0, 3))
-          // How many children it has, with a chevron that says whether they are shown; it folds them as the mark does.
+          // How many children it has, with a chevron that says whether they are shown.
           .when(kids > 0, (el) => el.child(h_flex().id(`fold-${task.key}`).flex_none().h(20).px(5).gap(3).items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
             .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(folded ? "Show its subtasks" : "Hide its subtasks").on_mouse_down("left", stop).on_click(fold)
             .child(String(kids)).child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(10))))
-          .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…"))))
+          .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…")))
+          // Where it stands for you, at the end of the line as the builtin panel puts it: a dot, or a spinner while
+          // it works. It is no target: the count's chevron is what folds a parent's children.
+          .child(div().id(`mark-${task.key}`).w(10).flex_none().flex().items_center().justify_center().child(mark(task))))
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .children(hostsOf(task.agents).map((name) => host(name, task.key)))
           .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.machine ? `${a.label} (on ${a.machine})` : a.label).join(", ") || who).child(who))
@@ -766,14 +758,13 @@ export default class Tasks extends View {
       .on_click((_e, cx) => ui.go(a, cx)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); linkTo(a); })
       .tooltip([a.label, placeOf(a), a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
       .child(h_flex().gap(8).items_center()
-        .child(div().w(10).flex_none().flex().justify_center().child(a.offline ? ui.dot("unknown")
-          : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status)))
-        .child(div().w(13).flex_none().flex().items_center().justify_center().when(Boolean(a.icon), (el) => el.child(pic(a, 13, t.foreground))))
+        .child(div().w(14).flex_none().flex().items_center().justify_center().children([pic(a, 14, t.foreground)].filter(Boolean)))
         .child(div().flex_1().min_w(0).truncate().child(a.label))
         .when(Boolean(a.pr), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`#${a.pr.number}`)))
-        .child(div().flex_none().text_size(11.5).text_color(a.offline ? t.dim : a.status === "blocked" ? t.blocked : a.status === "done" ? t.done : t.dim)
-          .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)))
-      .child(h_flex().pl(39).gap(8).items_center().text_size(11.5).text_color(t.dim)
+        // How it is doing, as the builtin Agents panel shows it: a dot or a spinner, no word for it beside.
+        .child(div().w(10).flex_none().flex().items_center().justify_center().child(a.offline ? ui.dot("unknown")
+          : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status))))
+      .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
         .when(Boolean(a.machine), (el) => el.child(ui.host(a.machine, `${task.key}-${a.address}`)))
         .child(div().flex_none().max_w(190).truncate()
           .when(typeof a.branch === "string" && Boolean(a.branch), (el) => el.tooltip(a.branch))

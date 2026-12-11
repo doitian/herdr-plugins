@@ -94,9 +94,9 @@ Merged, checks, and review state.
 
 The sidebar shows one view at a time, picked in its header:
 
-- **Tasks**, the list. Each task is two or three lines: its title, with the icons of the agent apps on it at the
-  end, then who is on it (and, for agents on another computer, that computer's name as this Herdr knows it in
-  `hc machine ls`), up to two of its labels, what
+- **Tasks**, the list. Each task is two or three lines: its agent's app icon, then its title, with the dot of where
+  it stands for you at the end of that line; then who is on it (and, for agents on another computer, that
+  computer's name as this Herdr knows it in `hc machine ls`), up to two of its labels, what
   needs you ("needs you", "finished"), its priority and due date, and its key; then, for a task with a branch or a
   PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
@@ -107,8 +107,8 @@ The sidebar shows one view at a time, picked in its header:
   a ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
-  (click one to go to its terminal; **Start work** is here; each in two lines, its mark with the app's icon, its
-  name, PR and status, then the
+  (click one to go to its terminal; **Start work** is here; each in two lines, its app's icon, its name and PR, with
+  the dot of how it is doing at the end of the line, then the
   other computer it runs on, if any, its space, branch and git state, and its terminal's id as `hc` takes it from
   here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click). It shows
@@ -147,9 +147,8 @@ one. Children are listed under their parent, indented, and stand in the stage it
 its own state, from its own agents: working, needs you, to do. A child whose agents have stopped shows its parent's
 In review, Ready or Shipped. The parent's stage comes
 from the agents of the whole family, its own and its children's, and Ready or Shipped is set on the parent. A line
-runs from a parent's dot down to each child. The count at the end of a parent's row says how many children it has, with a chevron that
-shows whether they are folded. Click the count or the parent's dot to fold and unfold them; the dot turns into a
-chevron under the pointer. A parent's details list them under Subtasks, and a
+runs from a parent's row down to each child. The count at the end of a parent's row says how many children it has, with a chevron that
+shows whether they are folded. Click the count to fold and unfold them. A parent's details list them under Subtasks, and a
 child's details name its parent.
 
 A task its tracker calls done (or cancelled) is not listed, nor are the agents on its branch; the same goes for a
