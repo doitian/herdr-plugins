@@ -34,7 +34,7 @@ export async function repoOf(cwd, on) {
   if (!root || !common) return null;
   const main = common.endsWith("/.git") ? common.slice(0, -5) : common;
   const remotes = await exec("git", ["remote", "-v"], { cwd, on }).catch(() => null);
-  return { root, main, name: repoName(main), slugs: remotesOf(remotes?.code === 0 ? remotes.stdout : "").map((r) => r.slug) };
+  return { root, main, common, name: repoName(main), slugs: remotesOf(remotes?.code === 0 ? remotes.stdout : "").map((r) => r.slug) };
 }
 
 // What a shell prompt would show of a checkout, which the sidebar shows beside its branch: how many files it has

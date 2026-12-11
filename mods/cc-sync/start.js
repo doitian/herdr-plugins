@@ -97,7 +97,7 @@ function agentArgv({ key, run }, { mode, model, message }) {
 export class StartJobs {
   constructor() { this.running = false; }
 
-  // Call often (every few seconds). `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
+  // Call when shared state changes. `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
   check(cx, host) {
     if (this.running) return;
     const stale = jobs().filter((j) => Date.now() - (j.at ?? 0) > JOB_TTL);

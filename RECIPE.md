@@ -156,14 +156,17 @@ a summary of its agent's work.
     (`backoff.js`): a minute after a read whose result differs from the last, doubling with each read in a row that
     failed or came back the same, up to its `everyMin` (8). Every interval (these,
     git state, the repo scan, the settings, sync) counts from when the run before finished, not from when it
-    started; a 2 s heartbeat looks at what is due. `jira.js` resolves
+    started. Nothing polls: what is due is looked at when a render (shared state, spaces, panes), a finished job or
+    read, or a watched checkout says something changed, and on one timer set for the soonest wait. `jira.js` resolves
     settings' `jira.customFields` names (PRD and Tech Design) through `/rest/api/3/field`, adds their ids to the
     search, and puts their values in each issue's `custom`.
   - `git.js`: per terminal folder, `git rev-parse` and `git remote -v` → shared `cc.repos.byCwd`
-    (`{root, main, name, slugs}`, every GitHub remote, origin first); a `find` under the repo folders, here and on each
+    (`{root, main, common, name, slugs}`, every GitHub remote, origin first); a `find` under the repo folders, here and on each
     machine whose layout is ready → `cc.repos.list` for Start (`{root, name, slugs, machine}`), and those machines'
-    own `worktree.setup` → `cc.hosts`. Every 15 s, that folder's checkout → shared `cc.git` (`{branch, upstream, ahead,
-    behind, changed}`: what a prompt shows), read once per checkout however many terminals are in it.
+    own `worktree.setup` → `cc.hosts`. That folder's checkout → shared `cc.git` (`{branch, upstream, ahead,
+    behind, changed}`: what a prompt shows), read once per checkout however many terminals are in it: on this
+    computer when `watchFolder` on the checkout (and a linked worktree's git folder) reports a change, at most every
+    15 s, and every 5 minutes all the same; another machine's every 15 s; none while the window isn't shown.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
     (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`).
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as

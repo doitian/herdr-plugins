@@ -38,11 +38,14 @@ export class StateSync {
     this.again = false;
   }
 
+  // Starts a round if one is due. Returns how long until the next is; a round that ends redraws cx's view, whose
+  // render asks again.
   check(cx, cfg) {
-    if (cfg?.enabled === false || this.busy || Date.now() < this.next) return;
+    if (cfg?.enabled === false || this.busy) return Infinity;
+    if (Date.now() < this.next) return this.next - Date.now();
     this.busy = true;
     this.failed = false;
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       let news = false;
       try { news = await this.round(); } catch (e) { this.warn("this computer", e); } finally {
         this.quiet = news && !this.failed ? 0 : this.quiet + 1;
@@ -50,8 +53,10 @@ export class StateSync {
         this.next = this.again ? 0 : Date.now() + backoff(this.quiet, Math.min(FIRST, every), every);
         this.again = false;
         this.busy = false;
+        cx.notify();
       }
     });
+    return Infinity;
   }
 
   // A round now, or right after the one under way: it may have read the files before the choice it is asked for.

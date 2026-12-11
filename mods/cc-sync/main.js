@@ -4,7 +4,7 @@
 // Ready, Shipped and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
-import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines } from "herdr";
+import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines, window as appWindow } from "herdr";
 import * as fs from "fs/promises";
 import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
@@ -28,8 +28,13 @@ const DEFAULT_BRANCHES = new Set(["main", "master", "develop", "trunk"]);
 const SETTINGS_EVERY = 60_000;
 // The repos Start lists, scanned again this long after the last scan.
 const RESCAN = 10 * 60_000;
-// A checkout's changes are the point of showing them: read them again this often, not with the sources.
+// A checkout's changes are the point of showing them, so they are read apart from the sources: one on this computer
+// when its files or its git folder change, at most this often; another machine's this often.
 const GIT_EVERY = 15_000;
+// A watched checkout is read again this long after the last read all the same, for a change its watch missed.
+const GIT_IDLE = 5 * 60_000;
+// Every mod shares 64 folder watches: past this many of this one's, a checkout is read every GIT_EVERY instead.
+const GIT_WATCHES = 24;
 // A source that has a new branch or link to ask about is read again this long after; so is one whose read failed.
 const SOON = 60_000;
 // These are read SOON after a read that brought something new, then twice as long after each one in a row that
@@ -49,6 +54,9 @@ export default class Sync extends View {
     this.doneAt = {};
     this.quiet = {};
     this.folders = new Map();
+    this.gitAt = new Map();
+    this.gitDirty = new Set();
+    this.watches = new Map();
     this.refreshed = shared("cc.refresh") ?? 0;
     this.scanAsked = shared("cc.repos.scan") ?? 0;
     this.jobs = new StartJobs();
@@ -60,6 +68,7 @@ export default class Sync extends View {
       await this.readSettings();
       this.loaded = true;
       if (this.settings.demo) await this.loadDemo();
+      this.due(cx);
       for (;;) {
         // One that fails mustn't end the loop: the next is a minute away all the same.
         await this.tick().catch(() => null);
@@ -74,15 +83,6 @@ export default class Sync extends View {
         if (!changed) { await cx.sleep(30_000); continue; }
         if (this.loaded && changed.some((path) => path === appHome() || path.endsWith("/command-center.json"))) { await this.readSettings(); cx.notify(); }
       }
-    });
-    // What is due, looked at every 2 s; each job keeps its own time and runs one at a time.
-    cx.timer.every(2000, (cx) => {
-      if (!this.loaded) return;
-      if (!this.settings.demo) this.fetchDue(cx);
-      this.jobs.check(cx, this);
-      if (!this.settings.demo) this.creating.check(cx, this);
-      if (!this.settings.demo) this.stateSync.check(cx, this.settings.sync);
-      this.refreshGit(cx);
     });
     // The palette's entries, and the Tasks header's buttons.
     cx.spawn(async (cx) => {
@@ -134,13 +134,38 @@ export default class Sync extends View {
     if (Date.now() - (this.scannedAt ?? 0) >= RESCAN) await this.scanRepos(true);
   }
 
+  // Starts what is due; each job keeps its own time and runs one at a time. Nothing polls: this runs when something
+  // it depends on may have changed (a render, which shared state, spaces and panes cause; a job or read finishing; a
+  // watched checkout changing) and when the earliest wait it found ends.
+  due(cx) {
+    if (!this.loaded) return;
+    const waits = [this.refreshGit(cx)];
+    this.jobs.check(cx, this);
+    if (!this.settings.demo) {
+      waits.push(this.fetchDue(cx), this.stateSync.check(cx, this.settings.sync));
+      this.creating.check(cx, this);
+    }
+    this.wakeIn(cx, Math.min(...waits));
+  }
+
+  // One timer, for the soonest wait: a new wait replaces it only by being sooner.
+  wakeIn(cx, ms) {
+    if (!Number.isFinite(ms)) return;
+    const at = Date.now() + Math.max(1000, ms);
+    if (this.wake && this.wakeAt <= at) return;
+    this.wake?.cancel();
+    this.wakeAt = at;
+    this.wake = cx.timer.after(at - Date.now(), (cx) => { this.wake = null; this.due(cx); });
+  }
+
   // A source is read its everyMin after its last read finished. One whose read failed is tried again a minute after
   // that, not an interval after; so is GitHub once a terminal is on a branch it hasn't been asked about, and Jira once
   // an agent is linked to a key it hasn't read. GitHub instead waits 1, 2, 4, then every 8 minutes (its everyMin)
   // while its reads fail or bring nothing new, and 1 minute again after one that does. After a restart, the last read
-  // is the one shared state remembers.
+  // is the one shared state remembers. Returns how long until the next one is due.
   fetchDue(cx) {
     const now = Date.now();
+    let next = Infinity;
     for (const name of Object.keys(SOURCES)) {
       const cfg = this.settings[name], state = shared(`cc.${name}`) ?? {};
       // A source turned off, or without its token, shows nothing rather than its last list.
@@ -153,7 +178,9 @@ export default class Sync extends View {
         : state.error ? Math.min(SOON, every) : every;
       const last = this.doneAt[name] ?? (state.error ? state.failedAt : state.at) ?? 0;
       if (now - last >= wait) this.fetch(cx, name);
+      else next = Math.min(next, last + wait - now);
     }
+    return next;
   }
 
   // The Tasks header's refresh: every source, and stages and parents with the other Herdr apps, now.
@@ -250,10 +277,10 @@ export default class Sync extends View {
 
   // The git state of the checkouts the open terminals are in, as shared "cc.git" keyed like "cc.repos".byCwd: what a
   // shell prompt would show (uncommitted files, commits ahead of and behind the upstream). A checkout is read once
-  // however many panes are in it, in parallel so one slow machine holds no other back, and only the panes still open
-  // are kept.
+  // however many panes are in it, the due ones together and in parallel so one slow machine holds no other back, and
+  // only the panes still open are kept. Nothing is read while the window isn't shown. Returns how long until the next
+  // read is due.
   refreshGit(cx) {
-    if (!this.loaded || this.gitBusy || Date.now() - (this.gitAt ?? 0) < GIT_EVERY) return;
     const checkouts = new Map();
     for (const s of spaces()) {
       const tabs = new Set(s.tabs.map((t) => t.id));
@@ -262,27 +289,79 @@ export default class Sync extends View {
         const repo = key && this.folders.get(key);
         if (!repo?.root) continue;
         const at = `${s.machine ?? ""}:${repo.root}`;
-        if (!checkouts.has(at)) checkouts.set(at, { root: repo.root, on: s.machine, keys: [] });
+        // A linked worktree's commits, staging and fetches change only its git folder, which is outside it.
+        const folders = s.machine ? [] : [repo.root, ...(repo.common && !repo.common.startsWith(`${repo.root}/`) ? [repo.common] : [])];
+        if (!checkouts.has(at)) checkouts.set(at, { root: repo.root, on: s.machine, keys: [], folders });
         checkouts.get(at).keys.push(key);
       }
     }
-    if (!checkouts.size) return;
-    this.gitAt = Date.now();
+    this.watchGit(cx, checkouts);
+    if (!checkouts.size || this.gitBusy) return Infinity;
+    if (appWindow()?.visible === false) return 60_000;
+    const now = Date.now(), due = [];
+    let next = Infinity;
+    for (const [at, c] of checkouts) {
+      const watched = c.folders.length > 0 && c.folders.every((f) => this.watches.get(f)?.ok);
+      const dueAt = (this.gitAt.get(at) ?? 0) + (!watched || this.gitDirty.has(at) ? GIT_EVERY : GIT_IDLE);
+      if (dueAt <= now) due.push([at, c]);
+      else next = Math.min(next, dueAt - now);
+    }
+    for (const at of this.gitAt.keys()) if (!checkouts.has(at)) { this.gitAt.delete(at); this.gitDirty.delete(at); }
+    if (!due.length) return next;
     this.gitBusy = true;
-    const prev = shared("cc.git") ?? {};
-    cx.spawn(async () => {
-      const found = {};
+    for (const [at] of due) this.gitDirty.delete(at);
+    cx.spawn(async (cx) => {
+      const prev = shared("cc.git") ?? {}, read = {};
       try {
-        await Promise.all([...checkouts.values()].map(async ({ root, on, keys }) => {
+        await Promise.all(due.map(async ([at, { root, on, keys }]) => {
           const state = await gitState(root, on);
-          // A read that failed keeps what was last known of that checkout rather than blinking it out.
-          for (const key of keys) if (state ?? prev[key]) found[key] = state ?? prev[key];
+          this.gitAt.set(at, Date.now());
+          for (const key of keys) read[key] = state;
         }));
-      } finally { this.gitAt = Date.now(); this.gitBusy = false; }
+      } finally { this.gitBusy = false; }
+      // A read that failed keeps what was last known of that checkout rather than blinking it out; so does one not
+      // read this time.
+      const found = {};
+      for (const { keys } of checkouts.values()) for (const key of keys) if (read[key] ?? prev[key]) found[key] = read[key] ?? prev[key];
       // Sorted, so that reads finishing in another order publish the same thing and the sidebar isn't redrawn for it.
       const next = Object.fromEntries(Object.keys(found).sort().map((key) => [key, found[key]]));
       if (!same(next, prev)) setShared("cc.git", next);
+      this.due(cx);
     });
+    return Infinity;
+  }
+
+  // A watch on each folder of the open checkouts on this computer, which marks them for reading when it changes. A
+  // folder that can't be watched (too big, gone) is left to the clock; so is one whose watch was taken back to make
+  // room, for a while before it is watched again.
+  watchGit(cx, checkouts) {
+    const wanted = new Map();
+    for (const [at, c] of checkouts) for (const f of c.folders) wanted.set(f, [...(wanted.get(f) ?? []), at]);
+    for (const [f, w] of this.watches) if (!wanted.has(f)) { this.watches.delete(f); w.handle?.cancel(); }
+    for (const [f, ats] of wanted) {
+      const had = this.watches.get(f);
+      if (had) { had.ats = ats; continue; }
+      if (this.watches.size >= GIT_WATCHES) continue;
+      const w = { ats, ok: true, handle: null };
+      this.watches.set(f, w);
+      cx.spawn(async (cx) => {
+        while (this.watches.get(f) === w) {
+          w.handle = watchFolder(f);
+          const changed = await w.handle.catch(() => null);
+          if (this.watches.get(f) !== w) return;
+          if (!changed) { w.ok = false; return; }
+          // A build writes in bursts: only what marks a checkout anew needs a look, the rest is already waited for.
+          const fresh = w.ats.filter((at) => !this.gitDirty.has(at));
+          for (const at of w.ats) this.gitDirty.add(at);
+          if (!changed.length) {
+            w.ok = false;
+            await cx.sleep(GIT_EVERY);
+            w.ok = true;
+          } else if (!fresh.length) continue;
+          this.due(cx);
+        }
+      });
+    }
   }
 
   // Every repo Start can pick, on this computer and on each machine Herdr reaches: main checkouts up to three levels
@@ -332,6 +411,11 @@ export default class Sync extends View {
       const asked = shared("cc.refresh") ?? 0, scan = shared("cc.repos.scan") ?? 0;
       if (asked > this.refreshed) { this.refreshed = asked; this.refresh(cx); }
       if (scan > this.scanAsked) { this.scanAsked = scan; cx.spawn(() => this.scanRepos(true)); }
+      // What changed may be a job posted, a branch checked out or a checkout opened; one look however many renders.
+      if (!this.dueAsked) {
+        this.dueAsked = true;
+        cx.spawn(async (cx) => { this.dueAsked = false; this.due(cx); });
+      }
     }
     return div().size_full().bg(theme().chrome);
   }

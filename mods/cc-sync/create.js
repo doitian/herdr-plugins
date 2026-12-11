@@ -11,7 +11,7 @@ const JOBS = "cc.create.jobs";
 export class CreateJobs {
   constructor() { this.running = false; this.metaAsked = shared("cc.create.meta.request")?.at ?? 0; }
 
-  // Call often. `host` is cc-sync: its settings, and fetch to read the source again once the ticket exists.
+  // Call when shared state changes. `host` is cc-sync: its settings, and fetch to read the source again once the ticket exists.
   check(cx, host) {
     this.meta(cx, host);
     this.parents(cx, host);

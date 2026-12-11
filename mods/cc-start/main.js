@@ -85,7 +85,7 @@ export default class Start extends View {
     this.extra = TextareaState.new({ rows: 3, placeholder: "Anything to add to the issue (optional)" });
     // Scrolling needs a height and the content-sized box never scrolls, so the fields measure themselves: laid out to
     // their content at first (a short step keeps the dialog small), and once they fill the room the window leaves they
-    // take exactly that and scroll.
+    // take exactly that and scroll. They measure when their box is laid out or changes size (fit()).
     this.fields = ScrollHandle.new();
     this.fieldsFit = true;
     this.handle = cx.focus_handle();
@@ -95,13 +95,14 @@ export default class Start extends View {
       await this.loadAgents(this.host);
       cx.notify();
     });
-    cx.timer.every(150, (cx) => {
-      if (!this.fieldsFit) return;
-      const measured = Math.round(this.fields.content_size().height);
-      if (measured < 1 || measured < this.cap() - 1) return;
-      this.fieldsFit = false;
-      cx.notify();
-    });
+  }
+
+  fit(cx) {
+    if (!this.fieldsFit) return;
+    const measured = Math.round(this.fields.content_size().height);
+    if (measured < 1 || measured < this.cap() - 1) return;
+    this.fieldsFit = false;
+    cx.notify();
   }
 
   // The tallest the fields may be: Herdr stops a dialog 8% short of the window's top and bottom, and the title and
@@ -196,7 +197,9 @@ export default class Start extends View {
         .child(div().flex_1()).child(div().text_size(11).text_color(t.dim).child(`Step ${this.step} of 2`))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().pt(6).text_size(16).font_semibold().child(item.title))
-      .child((this.fieldsFit ? v_flex().id("cc-start-fields").max_h(cap) : v_flex().id("cc-start-fields").h(cap)).pr(9).overflow_y_scrollbar().track_scroll(this.fields)
+      // One id per step: a step's box reports its first size, even when it is the size the last step's was.
+      .child((this.fieldsFit ? v_flex().max_h(cap) : v_flex().h(cap)).id(`cc-start-fields-${this.step}`).on_size_change((_size, cx) => this.fit(cx))
+        .pr(9).overflow_y_scrollbar().track_scroll(this.fields)
         .when(this.step === 1, (el) => el
           .child(heading("WHERE"))
           .child(seg("where", [{ id: "worktree", label: "New worktree" }, { id: "tab", label: "New tab in the repo" }], this.where, (v) => { this.where = v; }))
