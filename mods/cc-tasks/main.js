@@ -9,9 +9,10 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
-import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, window as appWindow } from "herdr";
+import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
 import { manualStages, stageList, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
+import { launchArgv } from "./launch.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
@@ -138,6 +139,8 @@ const browse = (url) => {
   const [program, ...args] = OPENER[appWindow()?.platform] ?? OPENER.linux;
   return exec(program, [...args, url]).catch(() => null);
 };
+// This computer's launcher shell is PowerShell on Windows outside WSL, so a tab there starts an editor without `exec`.
+const windowsHost = () => appWindow()?.platform === "windows" && !appSettings().wsl;
 
 const createTicket = (create) => openOverlay({ mod: "cc-tasks", kind: "dialog", width: 640, props: { create } });
 // The agent's icon from the app's program table: a one-color glyph in `color`, or a picture as it is.
@@ -264,14 +267,14 @@ export default class Tasks extends View {
     });
   }
 
-  // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab. A file on another
-  // computer opens in a tab of `space`, one of that computer's, without `exec`: its shell may be PowerShell, which
-  // has none, so the tab stays as a shell after.
+  // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab; Windows' PowerShell
+  // has none, so the editor runs in the shell and that exits with it. A file on another computer opens in a tab of
+  // `space`, one of that computer's, without `exec`: its shell may be PowerShell, so the tab stays as a shell after.
   edit(file, folder, name, space) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
     const argv = [...(editor.length ? editor : ["nvim"]), file];
     if (space) run("tab.new", { space, folder, argv, name });
-    else run("terminal.open", { argv: ["exec", ...argv], folder, place: "tab", name });
+    else run("terminal.open", { argv: launchArgv(argv, windowsHost()), folder, place: "tab", name });
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the
