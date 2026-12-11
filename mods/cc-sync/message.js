@@ -32,8 +32,8 @@ export function composeMessage(item, branch, full, written = "") {
   const branchLine = branch ? `Suggested branch name: ${branch}` : "";
   const tail = `Keep notes on your plan, decisions and assumptions as you go. When done, open a PR ${item.provider === "github" ? `that closes #${item.number}` : `titled "${item.identifier}: …"`} and stop.`;
   if (!full) {
-    const start = (item.description ?? "").trim();
-    return [head, branchLine, `The full issue couldn't be loaded from ${source} when this started. Read it there first (description, comments, attachments); if you can't, stop and say so.`,
+    const start = (item.description ?? "").trim(), title = oneLine(item.title);
+    return [head, branchLine, `The full issue couldn't be loaded from ${source} when this started${title ? `: "${title}"` : ""}. Read it at its URL first (description, comments, attachments); if you can't, stop and say so.`,
       start && `All that is copied here is the start of its description:\n\n${start}…`, tail].filter(Boolean).join("\n\n");
   }
   if (written) {

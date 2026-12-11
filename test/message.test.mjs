@@ -60,10 +60,10 @@ test("comments that were cut short say so", () => {
   assert.ok(composeMessage(sol, "b", read({ partial: true })).includes("Some comments may be missing here."));
 });
 
-test("an issue that couldn't be read starts with what the list had of it", () => {
+test("an issue that couldn't be read starts with its title and what the list had of it", () => {
   const said = paragraphs(composeMessage(sol, "b", null));
   assert.equal(said[0], "Work on Linear issue SOL-8: https://linear.app/solopreneur/issue/SOL-8/switch-from-aliyun-bailian");
-  assert.ok(said[2].startsWith("The full issue couldn't be loaded from Linear when this started."));
+  assert.equal(said[2], `The full issue couldn't be loaded from Linear when this started: "Switch from Aliyun Bailian 节省计划 to OpenCode Go". Read it at its URL first (description, comments, attachments); if you can't, stop and say so.`);
   assert.ok(said.slice(3).join("\n\n").includes("All that is copied here is the start of its description:\n\nstart of it…"));
   assert.equal(said.at(-1), tail);
 });
