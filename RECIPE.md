@@ -214,6 +214,9 @@ a summary of its agent's work.
   `--prompt <message>` with a model only under `opencode mini`. Check `--help` before adding one.
 - `exec` has no env option: pass variables with `env NAME=value sh -c …`. The setup's `sh` doesn't know shell
   functions or aliases, so the agent's command must be a program on the PATH.
+- Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu
+  runs `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A remote host's OS is asked once with
+  `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped the same way.
 - Linear's personal API key goes in `Authorization` with no `Bearer`; GraphQL errors can come with HTTP 200.
   Jira Cloud search is `POST /rest/api/3/search/jql`; `openSprints()` errors on boards without sprints.
 - `user-review-requested:@me` is direct requests; `review-requested:@me` includes teams (often dozens).
