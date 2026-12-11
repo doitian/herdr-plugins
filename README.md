@@ -229,18 +229,26 @@ that closes when the setup succeeds. `"setup": ""` turns it off.
 
 ## Notes and summary
 
-They are in a task's details, in the Notes and Summary sections. A task has them when it has an agent on this
-computer in a git repo. They live in the repo, in `.agents/tasks/` (added to
+They are in a task's details, in the Notes and Summary sections. A task has them when it has an agent in a git
+repo: on this computer, else on another one that can be reached, where they then live. They live
+in the repo, in `.agents/tasks/` (added to
 `.git/info/exclude`): `<ISSUE>.md` for a Linear or Jira issue (also once the issue is finished and no longer
 listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHub issue or review, else
 `<space>.md` with a `## <tab>` section. The Notes section shows the file's Markdown, and Description the issue's,
 as rich text: headings, lists, checkboxes, code and links.
 
-- **Open notes** opens the file in your editor, in a new tab; quitting the editor closes the tab.
-- **Summarize** reads the transcript of the task's first agent (Claude Code: the session `~/.claude/sessions` names
+- **Open notes** opens the file in your editor, in a new tab; quitting the editor closes the tab. For notes on
+  another computer the tab opens in the agent's space and stays as a shell after you quit.
+- **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.
-  Pressed again, it reads only what happened since. Other agents aren't read yet.
+  Pressed again, it reads only what happened since. Other agents aren't read yet. With several agents, the **Reads**
+  row lists them: all are read until you click one to leave it out (click again to read it); this panel remembers
+  the choice per task, and an agent that joins later is read. Each agent read is summarized on its own first, all
+  at once, and one more run compiles those into the task's summary; each agent's own is kept with it, so the next
+  press re-summarizes only the agents with something new (one Haiku run each, plus the compile). An agent on another computer is read there over `hc`
+  (that computer needs Node, not this mod); the Haiku run is always on this one. A summary kept on another computer
+  is read from there each minute while it is shown. **Create ticket…** drafts from such an agent the same way.
 - **Clear** deletes the summary; your notes stay.
 
 Nothing in `~/.claude` is changed for this.

@@ -171,7 +171,18 @@ a summary of its agent's work.
     `sh`. Failures toast once per distinct error and machine, and count as rounds with nothing new.
 - `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test test/`); `main.js` draws it.
   `cc-task.mjs` (Node) makes the notes file, summarizes an agent's transcript, drafts a ticket, writes a first
-  message and clears a summary. Each AI job is one run without tools of the agent settings' `ai` names for it
+  message and clears a summary. It always runs here; `on` names the machine a repo or agent is on. Its `read`
+  (an agent's transcript digest from given cursors), `context` (last summary and notes) and `store` run there by
+  `hc exec --on <m> -i -- node --input-type=module - <cmd> <json>` with its own source on stdin; `notes` and `clear`
+  are sent there whole. Summarize reads each chosen agent (all readable ones, minus the addresses in localStorage
+  `leftOut[task key]`), each from where its own last summary stopped, and runs one AI job per agent with new work,
+  in parallel (`ask` spawns without blocking), then with several agents one more that compiles their summaries.
+  It stores the compiled fields plus `parts: {agent address: {…its summary, label, name, branch, transcript,
+  cursor}}`, keeping only agents still on the task; a new session in the same terminal updates that agent's part
+  from its first line. An agent that can't be read, or whose run fails, keeps its last part and is named.
+  The terminal id there is the address after its last `/`. `notesOf` takes a remote agent only when no agent here
+  is in a repo, and only while its machine is reachable; its files are read with `readTextFile(path, {on})` each
+  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space. Each AI job is one run without tools of the agent settings' `ai` names for it
   (`claude -p --json-schema`, `pi -p --no-session --no-tools`, or `opencode run --archived`), Claude Code with Haiku
   when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
