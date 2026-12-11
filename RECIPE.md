@@ -141,7 +141,11 @@ a summary of its agent's work.
   - `linear.js`, `jira.js`, `github.js` → shared `cc.linear`, `cc.jira` (`{issues, at, running, error}`) and
     `cc.github` (`{issues, reviews, prs, …}`, one `gh api graphql` request: three searches, and the newest PR of
     every branch checked out in a terminal, per GitHub remote), each on its `everyMin`, or at once on
-    `cc-sync.refresh` / shared `cc.refresh`. A failed read is tried again a minute later. `jira.js` resolves
+    `cc-sync.refresh` / shared `cc.refresh`. A failed read is tried again a minute later. GitHub instead backs off
+    (`backoff.js`): a minute after a read whose result differs from the last, doubling with each read in a row that
+    failed or came back the same, up to its `everyMin` (8). Every interval (these,
+    git state, the repo scan, the settings, sync) counts from when the run before finished, not from when it
+    started; a 2 s heartbeat looks at what is due. `jira.js` resolves
     settings' `jira.customFields` names (PRD and Tech Design) through `/rest/api/3/field`, adds their ids to the
     search, and puts their values in each issue's `custom`.
   - `git.js`: per terminal folder, `git rev-parse` and `git remote -v` → shared `cc.repos.byCwd`
@@ -152,15 +156,19 @@ a summary of its agent's work.
     local space on a fresh linked checkout under `worktrees.directory` with no `cc-setup-done` marker gets a shell
     split below that runs the setup command and exits on success.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree.
-  - `sync.js`, with settings' `sync` on and not in demo mode: every `everySec`, one round at a time, `state.js`
-    merges shared `cc.stage`, `cc.parents` and `cc.parentsAt` (Linear, Jira, GitHub and review keys only) with the
-    hub's `command-center-state.json` (`{version: 1, updatedAt, stage, parents, parentsAt}`), the later entry per
-    key and on a tie the one whose JSON sorts last; then sets what changed in shared state and writes the file if
-    it changed. On the hub, `fs.readFile` and `writeTextFile` (atomic, and only over what was read: a mirror's
-    write in between is merged next round). Otherwise `cc-state.mjs` (Node): `fs` for a hub `path` outside the app
-    home, else `hc file read|write --on <hub>` and `hc exec --on <hub> -- mv -f` from a temp file named after this
-    computer. A failed round
-    toasts once per distinct error and waits 30 s.
+  - `sync.js`, unless settings' `sync.enabled` is false or in demo mode: backing off like GitHub up to `everyMin`
+    (15), a round that set shared state or wrote its own file counting as one with something new; and at once on
+    `cc-sync.refresh` (right after the round under way, if one is), one round at a time,
+    `state.js`'s `syncPeers` merges shared `cc.stage`, `cc.parents` and `cc.parentsAt` (Linear, Jira, GitHub and
+    review keys only) with this app's own `command-center-state.json` (`{version: 1, updatedAt, stage, parents,
+    parentsAt}`), the same file on every `machines()` entry whose layout is ready (`readTextFile(path, {on})`), and
+    every `*.json` in its own `command-center-peers/` (`fs.readdir`); the later entry per key, on a tie the one
+    whose JSON sorts last. It sets what changed in shared state, writes its own file if it changed (`writeTextFile`,
+    atomic, only over what was read), and pushes it to each of those machines whose copy is out of date:
+    `cc-state.mjs` (Node) writes `<their app home>/command-center-peers/<hostname>-<hash of this app home>.json`
+    with `hc file write --on` to a temp file and `hc exec --on -- mv -f` (in place where there is no `mv`). A
+    machine's app home is asked once, with `node -e` there (`HERDR_APP_HOME`, else `~/.config/herdr-app`), then
+    `sh`. Failures toast once per distinct error and machine, and count as rounds with nothing new.
 - `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test test/`); `main.js` draws it.
   `cc-task.mjs` (Node) makes the notes file, summarizes an agent's transcript, drafts a ticket, writes a first
   message and clears a summary. Each AI job is one run without tools of the agent settings' `ai` names for it
@@ -187,16 +195,16 @@ a summary of its agent's work.
 - The first tick must wait for the settings, or every source looks unconfigured.
 - Set a label before closing the popup that asked for it (`await hc(...)` first): closing a copy stops its calls.
 - Keep tokens out of shared state (and `shared.json`): publish only whether a source is ready.
-- Sync one key's choice and its time together: shared state is read after the hub's file and set before writing
-  it, with nothing awaited between, and `cc.parents` and `cc.parentsAt` are set back to back. Every host writes
-  the whole file; one that was written over puts its entries back next round, as they are still in its shared
-  state.
+- Sync one key's choice and its time together: shared state is read after every file and set before writing, with
+  nothing awaited between, and `cc.parents` and `cc.parentsAt` are set back to back. Give every file one writer
+  (an app's own file, and one file per peer in `command-center-peers/`): pull alone misses a computer that never
+  added this one as a machine, and pushing into a shared file loses writes.
 - Don't delete a synced choice: store In review and No parent (`{stage: "review"}`, `""`), or an older Ready or
   parent on another host comes back. Sync only tracker keys: a `tab:` key is a core's own id.
-- A state file that doesn't parse or isn't version 1 is an error, not an empty file: merging it as empty would
-  write over every host's choices. Only hc's `not_found` (exit 3) means there is no file yet.
-- `hc file` takes `~` literally and `exec` has no stdin: ask the hub for `$HOME`, and hand the helper what to write
-  in a file under the app home.
+- Another app's file that doesn't parse or isn't version 1 is left out, never merged as empty; an app's own file
+  only it writes, so one that doesn't parse is written over.
+- `hc file` takes `~` literally, a Windows app home isn't under `~`, and `exec` has no stdin: ask each machine for
+  its app home, and hand the helper what to write in a file under this app home.
 - Match an issue key in a branch as a whole word (`sc-12` is not in `sc-123-…`), and GitHub numbers only in the
   issue's own repo, which for a fork is a remote other than origin.
 - `gh api graphql` exits 1 when one aliased repo can't be seen, with the rest of the answer intact: read the

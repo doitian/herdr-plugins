@@ -154,7 +154,7 @@ task of its own goes when its tab is closed. To do is shown last, under the work
 The **Tasks** button at the end of the tab row (or ⌘⌥T; Alt+Shift+T on Windows and Linux) shows and hides the sidebar. The expand button in its
 header fills the terminal area with the sidebar, and the same button gives the terminals back; hiding the sidebar
 while zoomed (the Tasks button or ⌘⌥T) does too, and an agent row in Details leaves the zoom to show its terminal.
-The header's ↻ checks Linear, Jira and GitHub now, and the gear opens the settings file. The palette has "Tasks:
+The header's ↻ checks Linear, Jira and GitHub now and syncs stages and parents with the other Herdr apps, and the gear opens the settings file. The palette has "Tasks:
 zoom", "Tasks: show or hide", "Tasks: refresh" and "Tasks: settings".
 
 ### Between hosts
@@ -162,37 +162,29 @@ zoom", "Tasks: show or hide", "Tasks: refresh" and "Tasks: settings".
 With Herdr on two computers, one reaching the other's spaces through `hc machine add`, most of a task already
 follows you: an agent's link to a task is a label on its terminal, kept by the machine it runs on, and a task's PRs
 come from the branches checked out in its agents' folders, wherever they are. What you choose by hand in the sidebar, Ready,
-Shipped, In review and Set parent, is kept by each app on its own. `sync` keeps those the same everywhere,
-through one file on one of the computers, the hub. Turn it on in `command-center.json` on each.
+Shipped, In review and Set parent, is kept the same in every Herdr app, with nothing to set up: there is no hub, and
+each app syncs with every computer in its `hc machine ls` that can be reached.
 
-On the hub, say a Mac called `mac-studio` in the other's `hc machine ls`:
+Each app keeps what it knows in its own `command-center-state.json`, in its app home (`~/.config/herdr-app`, or
+`HERDR_APP_HOME`), which only it writes. Every so often (see below), and when you click the Tasks header's ↻, it
+reads that file on each computer it is connected to, and what other apps have put in its own `command-center-peers/`; merges
+all of it with its own choices; and puts the result in each of those computers' `command-center-peers/<its host>.json`. So a link one way is enough: a Windows
+laptop that added a Mac with `hc machine add` reads the Mac's file and writes into the Mac's folder, and the Mac,
+which never added the laptop, still gets its choices. Two computers that can't reach each other stay the same
+through a third running Herdr that both can reach. Every file has one writer, so two apps never write over each other.
 
-```json
-"sync": { "enabled": true, "machine": "", "path": "", "everySec": 5 }
-```
-
-On the other, say a Windows laptop that has added the hub with `hc machine add`:
-
-```json
-"sync": { "enabled": true, "machine": "mac-studio", "path": "", "everySec": 5 }
-```
-
-The file is `~/.config/herdr-app/command-center-state.json` on the hub; `path` puts it elsewhere (an absolute path,
-or one starting `~/`, on the hub). A mirror of a Windows hub needs `path` set, as that hub can't be asked for its
-home folder, and the mirror writes that file in place rather than renaming a temp file over it.
-
-Every few seconds each computer reads the file, takes whatever is newer there, and writes back what is newer here.
 Each task's stage and parent go by the last choice made, on whichever computer, so the computers' clocks should be
 roughly right; a time later than the reader's own clock counts as now. In review and "No parent" are choices too, so
-they win over an older Ready or parent. If the hub can't be reached, the other computer goes on as it was on its
-own, says so once, and merges when the hub is back; so does a choice that two computers made in the same few
-seconds, one of them writing over the other's. A file that isn't one it can read is left alone, and nothing is
-synced until it is fixed or deleted.
+they win over an older Ready or parent. A computer that can't be reached is skipped, says so once, and is merged
+with when it is back. Another app's file that doesn't parse is left out until it does. `"sync": { "enabled": false }`
+in `command-center.json` turns it off on that computer. A round that brought something new (a choice from another
+computer, or one made here to pass on) is followed by another a minute later; each round in a row that failed or
+brought nothing new doubles the wait, up to `everyMin`: 1, 2, 4, 8, then every 15 minutes.
 
 Only Linear, Jira and GitHub tasks are synced. An agent on no task is a tab of that computer, so its stage stays
 there; an issue whose parent is such a task has that parent there and none on the other computers. Notes and
 summaries stay in the repo they were written in; the `ignore` list, tokens and what was fetched stay in each
-computer's own settings and state. The file never shrinks: a choice for a task that has since gone stays in it.
+computer's own settings and state. The files never shrink: a choice for a task that has since gone stays in them.
 
 ## Start
 
@@ -265,10 +257,10 @@ than `cc-sync` see only whether a source is ready.
 | `ai` | see below | which agent writes summaries, ticket drafts and first messages, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
-| `github` | `{ "enabled": true, "everyMin": 3, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests |
+| `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |
-| `sync` | `{ "enabled": false, "machine": "", "path": "", "everySec": 5 }` | Ready, Shipped and parents the same on every computer: see Between hosts |
+| `sync` | `{ "enabled": true, "everyMin": 15 }` | Ready, Shipped and parents the same in every connected Herdr app; `everyMin` is the longest wait between rounds: see Between hosts |
 
 `ai` has one entry per thing written for you, each `{ "agent", "model", "effort" }`:
 
@@ -289,8 +281,24 @@ its default.
 
 Jira's `jql` defaults to `assignee = currentUser() AND sprint in openSprints() ORDER BY rank ASC`; use
 `sprint in openSprints() ORDER BY rank ASC` for the whole team's sprint. A source that is on but has no token says
-so at the top of the sidebar; `"enabled": false` hides it. A read that fails is tried again each minute, and is
+so at the top of the sidebar; `"enabled": false` hides it. A Linear or Jira read that fails is tried again a minute
+later, and is
 mentioned there only once the list is two intervals old.
+
+What runs on its own, and how often. Each wait counts from when the run before it finished, so a slow run (a remote
+that takes its time to answer, say) is never started again on top of itself, and the next one waits its full
+interval after it. GitHub and sync back off while there is nothing new: a minute after a run that brought something
+new, then twice as long after each run in a row that failed or brought nothing new, up to their `everyMin`.
+
+| What | How often | Set by |
+|---|---|---|
+| GitHub: your issues, review requests, PRs of the open branches | 1, 2, 4, then 8 min while nothing changes; 1 min once a terminal is on a branch not yet asked about | `github.everyMin` (the 8) |
+| Linear: your open issues | 15 min; 1 min after a failed read | `linear.everyMin` |
+| Jira: your sprint | 15 min; 1 min after a failed read, or once an agent is linked to a key not yet read | `jira.everyMin` |
+| Stages and parents, with the other Herdr apps | 1, 2, 4, 8, then 15 min while nothing changes, and on ↻ | `sync.everyMin` (the 15) |
+| Git state of the open checkouts | 15 s | |
+| The repos Start lists | 10 min, and when the folders they are in change | |
+| This settings file | 1 min, and at once when it is saved | |
 
 ## What's in it
 
