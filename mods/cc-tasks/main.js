@@ -22,6 +22,7 @@ const taskScript = (command, arg, opts) => exec("node", [SCRIPT(), command, JSON
 const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : agent.address);
 const filesId = (n) => `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.key}`;
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
+const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
 const STEP = { done: ["✓", "done"], now: ["◐", "working"], todo: ["○", "dim"] };
 const KIND = { decision: ["DECISION", "accent"], assumption: ["ASSUMPTION", "working"], you_said: ["YOU SAID", "done"] };
 // Linear's and Jira's priorities on one scale, as both trackers name them; 0 is none.
@@ -619,8 +620,11 @@ export default class Tasks extends View {
           props: { menu: { key: task.key, stage: task.stage, movable, item, agents: task.agents.length, parent,
             agent: agent && { address: agent.address, label: agent.label, link: agent.link }, create: agent && createFor(task) } } });
       };
-      // Its agent's app icon leads the row; a child's stands a step further in, at the end of a line that comes down
-      // from its parent's and turns to it.
+      // Its agent's app icon leads the row, or its ticket provider's while no agent is on it; a child's stands a step
+      // further in, at the end of a line that comes down from its parent's and turns to it.
+      const lead = first ? pic(first, 14, t.foreground)
+        : item && PROVIDER_ICON[item.provider]
+          ? svg(`mods/cc-tasks/${PROVIDER_ICON[item.provider]}.svg`).size(13).flex_none().text_color(t.muted) : null;
       return v_flex().id(`task-${task.key}`).relative().flex_none().mx(8).pl(task.parent ? 39 : 21).pr(8).py(6).gap(2).rounded(8).cursor_pointer()
         .when(kids > 0 && !folded && task.children.some((child) => shown.includes(child)), (el) => el.child(guide().top(27).bottom(0)))
         .when(Boolean(task.parent), (el) => el
@@ -637,8 +641,9 @@ export default class Tasks extends View {
         })
         .child(h_flex().h(22).gap(4).items_center()
           // The app its agent runs, leading the row in a slot of its own as the builtin Agents panel leads an agent's;
-          // a task with no agent, or one whose app has no icon, keeps the slot empty so titles line up.
-          .child(div().w(18).h(22).flex_none().flex().items_center().justify_center().children([pic(first, 14, t.foreground)].filter(Boolean)))
+          // with no agent, the mark of the tracker the ticket is from. A task with neither, or an app with no icon,
+          // keeps the slot empty so titles line up.
+          .child(div().w(18).h(22).flex_none().flex().items_center().justify_center().children([lead].filter(Boolean)))
           .child(div().id(`title-${task.key}`).flex_1().min_w(0).truncate().text_size(13).font_medium().tooltip(task.title).child(task.title))
           // How many children it has, with a chevron that says whether they are shown.
           .when(kids > 0, (el) => el.child(h_flex().id(`fold-${task.key}`).flex_none().h(20).px(5).gap(3).items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer()

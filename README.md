@@ -97,7 +97,8 @@ Merged, checks, and review state.
 
 The sidebar shows one view at a time, picked in its header:
 
-- **Tasks**, the list. Each task is two to four lines: its agent's app icon, then its title, with the dot of where
+- **Tasks**, the list. Each task is two to four lines: its agent's app icon, or its tracker's mark while no agent is
+  on it, then its title, with the dot of where
   it stands for you at the end of that line; then who is on it (and, for agents on another computer, that
   computer's name as this Herdr knows it in `hc machine ls`), what needs you ("needs you", "finished"), its
   priority and due date, and its key; then, when it has any, its labels on a line of their own; then, for a task with
