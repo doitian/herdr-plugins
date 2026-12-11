@@ -180,7 +180,8 @@ task of its own goes when its tab is closed. To do is shown last, under the work
 The **Tasks** button at the end of the tab row (or ⌘⌥T; Alt+Shift+T on Windows and Linux) shows and hides the sidebar. The expand button in its
 header fills the terminal area with the sidebar, and the same button gives the terminals back; hiding the sidebar
 while zoomed (the Tasks button or ⌘⌥T) does too, and an agent row in Details leaves the zoom to show its terminal.
-The header's ↻ checks Linear, Jira and GitHub now and syncs stages and parents with the other Herdr apps, and the gear opens the settings file. The palette has "Tasks:
+The header's ↻ checks Linear, Jira and GitHub now and syncs stages and parents with the other Herdr apps, and the
+gear opens the settings file in a tab on this computer. The palette has "Tasks:
 zoom", "Tasks: show or hide", "Tasks: refresh" and "Tasks: settings".
 
 ### Between hosts
@@ -286,9 +287,10 @@ Nothing in `~/.claude` is changed for this.
 
 ## Settings
 
-`~/.config/herdr-app/command-center.json`, edited by hand (the gear opens it in your notes editor) and applied as
-soon as you save it. The installer writes it, readable only by you, when it's missing. Tokens stay in this file: mods other
-than `cc-sync` see only whether a source is ready.
+`~/.config/herdr-app/command-center.json`, edited by hand (the gear opens it in your notes editor, in a tab on this
+computer even while another machine's space is shown) and applied as soon as you save it. The installer writes it,
+readable only by you, when it's missing. Tokens stay in this file: mods other than `cc-sync` see only whether a source
+is ready.
 
 | Key | Default | |
 |---|---|---|

@@ -17,6 +17,7 @@ import { StateSync } from "./sync.js";
 import { backoff } from "./backoff.js";
 import { hostInfo, hostSettings } from "./hosts.js";
 import { launchArgv } from "./launch.js";
+import { openHere } from "./open.js";
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -109,10 +110,12 @@ export default class Sync extends View {
   }
 
   // `exec` closes the tab when the editor quits; on Windows, where PowerShell has none, the editor runs in the shell.
+  // The file is this computer's, so the tab is too, even while another machine's space is shown.
   openSettings() {
     const editor = (this.settings.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
     const argv = [...(editor.length ? editor : ["nvim"]), this.settingsPath];
-    run("terminal.open", { argv: launchArgv(argv, windowsHost()), place: "tab", name: "Command Center settings" });
+    const [command, args] = openHere(spaces(), launchArgv(argv, windowsHost()), appHome(), "Command Center settings");
+    run(command, args);
   }
 
   // Demo mode (settings "demo": true, used by scripts/preview.mjs): no fetching; the shared state comes from
