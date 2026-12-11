@@ -95,11 +95,11 @@ Merged, checks, and review state.
 
 The sidebar shows one view at a time, picked in its header:
 
-- **Tasks**, the list. Each task is two or three lines: its agent's app icon, then its title, with the dot of where
+- **Tasks**, the list. Each task is two to four lines: its agent's app icon, then its title, with the dot of where
   it stands for you at the end of that line; then who is on it (and, for agents on another computer, that
-  computer's name as this Herdr knows it in `hc machine ls`), up to two of its labels, what
-  needs you ("needs you", "finished"), its priority and due date, and its key; then, for a task with a branch or a
-  PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
+  computer's name as this Herdr knows it in `hc machine ls`), what needs you ("needs you", "finished"), its
+  priority and due date, and its key; then, when it has any, its labels on a line of their own; then, for a task with
+  a branch or a PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
   or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
