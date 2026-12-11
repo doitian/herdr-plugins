@@ -244,8 +244,9 @@ a summary of its agent's work.
 - A dialog's tasks die with it: work that must outlive Start runs in `cc-sync`, asked through shared state, and is
   taken off the queue only when done. The first message is built when Start's second step opens, not when it starts: an
   ask whose dialog closed first is dropped after a minute, `cc.start.message` keeps the last answer (a dialog takes
-  only the one with its own id, and a build a newer ask overtook isn't published), and a dialog that waits a minute for
-  it (five, with an AI prompt writer) leaves the box empty, which has Start read the issue itself.
+  only the one with its own id, a build a newer ask overtook isn't published, and one build runs at a time, so the
+  tracker and an AI prompt writer are never asked twice at once), and a dialog that waits a minute for it (five, with
+  an AI prompt writer) leaves the box empty, which has Start read the issue itself.
 - Shipped `sheet-tabs` draws buttons only for Files and Changes and hides the panel on a space switch when its
   child isn't one of them: Tasks is a column of its own, not a child of `panel-body`.
 - `setShared` works in a `cx.spawn` task or a handler; spread the previous value first when publishing.

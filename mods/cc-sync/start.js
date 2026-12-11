@@ -90,7 +90,7 @@ function agentArgv({ key, run }, { mode, model, message }) {
 
 // One job at a time: the person sees the space when it opens, not before.
 export class StartJobs {
-  constructor() { this.running = false; this.answered = ""; }
+  constructor() { this.running = false; this.answered = ""; this.building = false; }
 
   // Call when shared state changes. `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
   check(cx, host) {
@@ -123,9 +123,12 @@ export class StartJobs {
   // is here because the tokens are, and because a dialog's own tasks stop when it closes.
   draft(cx, host) {
     const ask = shared("cc.start.ask");
-    if (!ask || this.answered === ask.id) return;
+    // One build at a time: an ask that a newer one replaced waits for this read to finish (its answer is dropped), and
+    // the newer one is taken next, so the tracker and an AI prompt writer are never asked twice at once.
+    if (!ask || this.answered === ask.id || this.building) return;
     this.answered = ask.id;
     if (Date.now() - (ask.at ?? 0) > ASK_TTL) return setShared("cc.start.ask", null);
+    this.building = true;
     cx.spawn(async (cx) => {
       let answer;
       try { const m = await firstMessage(ask.item, ask.branch, host.settings); answer = { id: ask.id, message: m.message, error: m.error }; }
@@ -135,6 +138,7 @@ export class StartJobs {
         setShared("cc.start.message", answer);
         if (shared("cc.start.ask")?.id === ask.id) setShared("cc.start.ask", null);
       }
+      this.building = false;
       cx.notify();
     });
   }
