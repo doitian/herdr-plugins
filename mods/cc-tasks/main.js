@@ -601,7 +601,7 @@ export default class Tasks extends View {
       const guide = () => div().absolute().left(30).w(1).bg(t.border);
       const { item, prs } = task, on = active === task || (folded && task.children.includes(active)), status = state(task), pri = PRIORITY[item?.priority], when = due(item);
       const first = task.agents[0];
-      const tags = labelsOf(item), room = 2 - (status === "blocked" || status === "done" ? 1 : 0);
+      const tags = labelsOf(item);
       const who = task.agents.length > 1 ? `${task.agents.length} agents · ${first.spaceName}`
         : first ? [first.label !== task.title && first.label, first.spaceName].filter(Boolean).join(" · ")
         : item.provider === "review" ? `Review asked by ${item.author}` : [item.state, item.project || item.repo].filter(Boolean).join(" · ");
@@ -648,15 +648,12 @@ export default class Tasks extends View {
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .children(hostsOf(task.agents).map((name) => host(name, task.key)))
           .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.machine ? `${a.label} (on ${a.machine})` : a.label).join(", ") || who).child(who))
-          // Up to two of its labels, one fewer for a status the line also has to hold, the rest as a count; all of
-          // them are in its details.
-          .children(tags.slice(0, room).map((l) => tag(l, task.key)))
-          .when(room > 0 && tags.length > room, (el) => el.child(div().id(`tags-${task.key}`).flex_none().tooltip(tags.map((l) => l.name).join(", ")).child(`+${tags.length - room}`)))
           .when(status === "blocked" || status === "done", (el) => el.child(div().flex_none().text_color(t[status]).child(AGENT[status])))
           .when(task.stage === "offline", (el) => el.child(div().flex_none().child(`${task.agents[0].machine} is offline`)))
           .when(Boolean(pri), (el) => el.child(div().flex_none().text_color(t[pri[1]]).child(pri[0])))
           .when(Boolean(when), (el) => el.child(div().flex_none().text_color(t[when.tone]).child(when.label)))
           .when(Boolean(item), (el) => el.child(key(item, "dim"))))
+        .when(tags.length > 0, (el) => el.child(h_flex().pl(22).gap(5).flex_wrap().children(tags.map((l) => tag(l, task.key)))))
         // Where the work stands in git and GitHub: the branch its first agent is on and what its checkout says
         // (uncommitted files, commits ahead of and behind its upstream), then its PRs at the end of the line.
         .when(Boolean(first?.branch) || prs.length > 0, (el) => el.child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)

@@ -26,7 +26,7 @@ a summary of its agent's work.
     `working`, Offline `unknown`, To do `dim`, each stage you move a task to the colour settings give it: In review
     `accent`, Ready `ansi2` and Shipped `ansi5` by default), its name and a
     count. Click a heading to fold it. Offline is there only while it has tasks.
-  - A task is up to three lines; a child task is indented 18 px more. A 1 px
+  - A task is up to four lines; a child task is indented 18 px more. A 1 px
     `border` line comes down from a parent's row and turns, with a 6 px corner, to each child's; it ends at the
     last. A parent has its children's count and a chevron (right while folded, down otherwise) at the end of
     its first line, and that count folds its children when clicked. First its agent's app icon from the program
@@ -35,10 +35,11 @@ a summary of its agent's work.
     agent works, else an 8 px dot, `blocked`
     when one needs you, `done` when one finished, else the stage's colour. Then in
     `dim` 11.5 px: who is on it (the tab's name or the agent's title, and the space; "3 agents"; for a task without
-    agents its tracker state and project), up to two labels, one fewer for a status on the line (16 px pills: a
-    6 px dot in the label's colour, `dim` for Jira's, and its name; more as `+2`), "needs you" or "finished",
-    Urgent / High / Medium / Low (`blocked`, `working`, `dim`), the due date, and at the end its key (`ENG-412`, `docs#57`). A third
-    line, for a task with a branch or a PR: a git-branch icon and the branch its first agent is on, what that
+    agents its tracker state and project), "needs you" or "finished",
+    Urgent / High / Medium / Low (`blocked`, `working`, `dim`), the due date, and at the end its key (`ENG-412`,
+    `docs#57`). A line of its own, when it has any, for its labels: 16 px pills, a 6 px dot in the label's colour
+    (`dim` for Jira's) and its name, as many as it has, wrapping. A line, for a task with a branch or a PR: a
+    git-branch icon and the branch its first agent is on, what that
     checkout's git says as a prompt does (`!` in `working` when it has uncommitted files, `↑2` in `done` ahead of its
     upstream, `↓1` in `working` behind it, with the counts in a tooltip), then its PRs at the end (`#88` with the PR's state and a ✓ ✗ …; two as
     `#88 ✓ #91 ✗`, more as `+1`). The task of the pane you are in has a `selected` background with 8 px corners; rows are 8 px in from
