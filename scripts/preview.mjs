@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Opens Command Center in its own Herdr window filled with scripts/preview/demo.json, saves preview.png (the task
-// list) and docs/details.png (a task's details), then closes the window and deletes everything it made.
+// Opens Command Center in its own Herdr window filled with scripts/preview/demo.json, saves .preview/preview.png (the
+// task list) and .preview/details.png (a task's details), then closes the window and deletes everything it made.
+// The screenshots stay out of git: README shows them from the assets of the `preview` release, which --upload
+// replaces.
 //
 // The window has its own app home, HOME and herdr-core, so it never sees or changes your spaces, logins, caches
 // or agents. Settings "demo": true stops all fetching: no gh, no Claude runs. Modeled on Bettr's scripts/preview.py.
 //   node scripts/preview.mjs           make both screenshots
 //   node scripts/preview.mjs --keep    leave the window open (Ctrl-C to clean up)
+//   node scripts/preview.mjs --upload  then upload both to the `preview` release with gh
 
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -16,7 +19,9 @@ import { DEFAULTS } from "../mods/cc-sync/settings.js";
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DEMO = JSON.parse(readFileSync(join(ROOT, "scripts/preview/demo.json"), "utf8"));
 const FAKE_AGENT = join(ROOT, "scripts/preview/fake-agent.mjs");
-const keep = process.argv.includes("--keep");
+const OUT = join(ROOT, ".preview");
+const RELEASE = { repo: "doitian/herdr-plugins", tag: "preview" };
+const keep = process.argv.includes("--keep"), upload = process.argv.includes("--upload");
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const tool = (name) => realpathSync(execFileSync("/usr/bin/which", [name], { encoding: "utf8" }).trim());
 
@@ -146,6 +151,16 @@ function stop() {
   rmSync(base, { recursive: true, force: true });
 }
 
+// Release assets keep their URL when replaced, so README needs no change after a new screenshot.
+function publish() {
+  const gh = (...args) => execFileSync("gh", [...args, "-R", RELEASE.repo], { stdio: ["ignore", "pipe", "inherit"] });
+  try { gh("release", "view", RELEASE.tag); } catch {
+    gh("release", "create", RELEASE.tag, "--prerelease", "--title", "Screenshots", "--notes", "README's screenshots, made by `node scripts/preview.mjs --upload`.");
+  }
+  gh("release", "upload", RELEASE.tag, join(OUT, "preview.png"), join(OUT, "details.png"), "--clobber");
+  console.log(`uploaded to https://github.com/${RELEASE.repo}/releases/tag/${RELEASE.tag}`);
+}
+
 process.on("SIGINT", () => { stop(); process.exit(130); });
 try {
   prepare();
@@ -155,12 +170,13 @@ try {
   const focus = fill(folders);
   if (focus) herdr("pane.focus", { terminal: focus });
   sleep(5000); // cc-sync loads the demo data and finds each terminal's repo
-  shot(join(ROOT, "preview.png"));
+  shot(join(OUT, "preview.png"));
   // The details view is asked for more than once: a render can come before Herdr has a focused pane or cc-sync has
   // found the repos, and it shows a task only from the render after that; its notes and summary are read from there.
   for (let i = 0; i < 4; i++) { herdr("cc-tasks.details"); sleep(1500); }
   sleep(2000);
-  shot(join(ROOT, "docs/details.png"));
+  shot(join(OUT, "details.png"));
+  if (upload) publish();
   if (keep) { console.log("The window stays open; press Ctrl-C to close it and clean up."); setInterval(() => {}, 1 << 30); }
   else stop();
 } catch (e) {

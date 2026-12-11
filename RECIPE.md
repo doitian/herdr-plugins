@@ -6,7 +6,7 @@ and Shipped, each with a colour), Offline and To do. Each task
 shows its agents and its branch's pull request; under the list, the task of the tab you are in shows your notes and
 a summary of its agent's work.
 
-![Command Center](preview.png)
+![Command Center](https://github.com/doitian/herdr-plugins/releases/download/preview/preview.png)
 
 ## What you see
 
@@ -265,8 +265,8 @@ a summary of its agent's work.
 
 - `node install.mjs` prints `ok` for `cc-start`, `cc-sync` and `cc-tasks`, and `herdr-app status` shows no errors.
 - `node --test test/` passes.
-- `node scripts/preview.mjs` saves `preview.png` (the list: the active task highlighted In progress, two In
-  review, one Ready, one Shipped, six To do) and `docs/details.png` (ENG-412: its PR, two agents with the focused
+- `node scripts/preview.mjs` saves `.preview/preview.png` (the list: the active task highlighted In progress, two In
+  review, one Ready, one Shipped, six To do) and `.preview/details.png` (ENG-412: its PR, two agents with the focused
   one marked, two notes, its
   goal, four plan steps and three decisions).
 - Going to another agent's pane moves the highlight there and scrolls it into view; with Details shown, it shows
