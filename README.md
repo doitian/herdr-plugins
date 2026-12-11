@@ -107,7 +107,8 @@ The sidebar shows one view at a time, picked in its header:
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
   (click one to go to its terminal; **Start work** is here; each in two lines, its name, PR and status, then the
-  other computer it runs on, if any, its space, branch and git state), Notes, Summary, Description and Properties (including
+  other computer it runs on, if any, its space, branch and git state, and its terminal's id as `hc` takes it from
+  here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click). It shows
   the task you clicked, and when you move to another pane, that pane's task. Opening a task's details brings its
   first agent's pane forward, unless you are already in a pane of one of its agents; when a task has several
