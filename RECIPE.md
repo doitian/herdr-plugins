@@ -79,10 +79,11 @@ a summary of its agent's work.
   host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell), for
   Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models` lists for that agent
   (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a 240 px box holding the whole first message, in
-  Linear's prompt format (`Work on Linear issue SOL-8: <url>`, the branch Start will use, then the issue's title,
-  description and comments in tags, a line on where it was copied from, and the tail asking for notes and a PR), filled
-  from `cc.start.ask` when the step opens, with a line under it saying whether it is read yet;
-  "Move … to In Progress" for Linear and Jira; and the branch line again. A step's fields scroll when the window is too
+  Linear's prompt format (`Work on Linear issue SOL-8: <url>`, then the issue's title, description and comments in tags,
+  a line on where it was copied from, and the tail asking for notes and a PR — no branch, which the job makes before the
+  agent starts), filled from `cc.start.ask` when the step opens, with a line under it saying whether it is read yet, and
+  a tick that adds the tail's PR sentence to the box or drops it;
+  "Move … to In Progress" for Linear and Jira. A step's fields scroll when the window is too
   short to hold them, so the buttons stay in reach on a small screen.
 
 ## How it behaves
@@ -144,18 +145,15 @@ a summary of its agent's work.
   checkout), marks it set up, and opens a space with `focus: false`, whose terminal runs the setup command and then the
   agent with the job's `message` as its argument (a box you emptied has the issue read when it starts); a space on
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
-  (`{id, item, branch, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
+  (`{id, item, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
   `ai.prompt` names write the message from the issue, and answers in `cc.start.message` (`{id, message, error, pr}`),
   which the box shows and you edit, `pr` being the sentence the tick adds or drops. `until` is how long the dialog keeps
   waiting (a minute; five with an AI prompt writer), so
-  an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step with the other
-  destination asks again (so does coming back after a read that failed, which is also what an answer with a fallback
-  message and an error counts as); the generated text goes while
-  the new one is read, so a Start before it arrives sends no message rather than the other destination's, and the box
-  is refilled only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest
-  one's. A tab job's fallback
-  message suggests no branch: it starts on the one the repo has checked out. Toasts: "Starting …", "… is ready"
-  (click to go there), "… didn't start".
+  an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step after a read that
+  failed asks again (which is also what an answer with a fallback message and an error counts as); the generated text
+  goes while the new one is read, so a Start before it arrives leaves cc-sync to read the issue, and the box is refilled
+  only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Toasts:
+  "Starting …", "… is ready" (click to go there), "… didn't start".
 - ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).
 
 ## Built from
@@ -190,12 +188,13 @@ a summary of its agent's work.
     15 s, and every 5 minutes all the same; another machine's every 15 s; none while the window isn't shown.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
     (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`); the job's `message`
-    is the box's text, and a job without one gets an issue read then (with a branch only when it makes a worktree) —
+    is the box's text, and a job without one gets an issue read then —
     unless the dialog was still reading it or its ask still waited behind another build, which its `askId` names: then
     the job waits for that answer as long as the ask's own deadline allows, and drops the ask if that passes, so the
-    queued one can't be built on top of the message the job makes instead. It also answers `cc.start.ask` as
+    queued one can't be built on top of the message the job makes instead (a finished answer is also kept by its id for
+    ten minutes, since another dialog's can replace the shared one first). It also answers `cc.start.ask` as
     `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL,
-    the suggested branch, the issue in tags, the note and the tail. `prSentence` there is the tail's delivery sentence on
+    the issue in tags, the note and the tail. `prSentence` there is the tail's delivery sentence on
     its own, which the answer carries as `pr` for Start's tick.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
@@ -239,8 +238,7 @@ a summary of its agent's work.
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the box's
   text as `message`, and the ask's id as `askId` only while it is still being read and the box is as it left it; step 2
-  asks `cc.start.ask` and polls `cc.start.message` for its id, fills the box with it if it is as it left it, and asks
-  again when the step comes back with the other destination.
+  asks `cc.start.ask` once and polls `cc.start.message` for its id, filling the box with it if it is as it left it.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,
   `worktree`, `menu`, `new-menu`; icons from `workspace-chrome`.

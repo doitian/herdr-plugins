@@ -19,6 +19,9 @@ const JOB_TTL = 60 * 60_000;
 // An ask without the dialog's own deadline was meant to be answered within this long: a dialog that closed first
 // leaves it behind.
 const ASK_TTL = 60_000;
+// A finished answer is kept this long, for the job of the dialog that asked: another dialog's answer can replace the
+// shared one before that job looks for it.
+const ANSWER_TTL = 10 * 60_000;
 
 const jobs = () => shared(JOBS) ?? [];
 // Slashes in the branch become dashes, as the shipped worktree mod names its folders.
@@ -55,7 +58,7 @@ async function fetchPr(main, item, on) {
 // The agent's first message: the whole issue, read now, in the format message.js writes, and the sentence that asks for
 // the PR on its own (`pr`), for Start's dialog to toggle. A failed read still starts, saying what's missing; the error
 // is for the dialog to show, and "" when the read worked.
-async function firstMessage(item, branch, settings) {
+async function firstMessage(item, settings) {
   if (item.provider === "review") {
     return { pr: "", error: "", message: [`Review pull request ${item.identifier}: ${item.title}\n${item.url}`,
       `This checkout is on its branch. Read the description and the diff (gh pr view ${item.number}, gh pr diff ${item.number}), then review it for correctness, risks and missing tests. Report what you find here; don't push, comment or approve unless asked.`].join("\n\n") };
@@ -68,7 +71,7 @@ async function firstMessage(item, branch, settings) {
       : item.provider === "github" ? await githubIssue(item)
       : await linearIssue(settings.linear.apiKey, item.identifier);
   } catch (e) { error = String(e?.message ?? e).slice(0, 300); }
-  if (!full) return { message: composeMessage(item, branch, null), error, pr };
+  if (!full) return { message: composeMessage(item, null), error, pr };
   if (!full) return composeMessage(item, branch, null);
   // With settings' ai.prompt naming an agent, that agent writes the message from the issue (cc-tasks' cc-task.mjs
   // prompt); if that fails, the issue goes as it is.
@@ -80,7 +83,7 @@ async function firstMessage(item, branch, settings) {
     const r = await exec("node", [`${appHome()}/mods/cc-tasks/cc-task.mjs`, "prompt", JSON.stringify({ ai, title: `${item.identifier}: ${item.title}`, issue })], { timeout: 240_000 }).catch(() => null);
     try { written = r?.code === 0 ? JSON.parse(r.stdout.trim().split("\n").pop()).prompt : ""; } catch {}
   }
-  return { message: composeMessage(item, branch, full, written), error: "", pr };
+  return { message: composeMessage(item, full, written), error: "", pr };
 }
 
 // An agent's command with its model and first message. Most take `--model <model>` and the message as an argument;
@@ -95,7 +98,7 @@ function agentArgv({ key, run }, { mode, model, message }) {
 
 // One job at a time: the person sees the space when it opens, not before.
 export class StartJobs {
-  constructor() { this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); }
+  constructor() { this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); this.answers = new Map(); }
 
   // Call when shared state changes. `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
   check(cx, host) {
@@ -124,8 +127,8 @@ export class StartJobs {
   }
 
   // The message Start's dialog shows, so that you can edit it before Start: the dialog asks while it is open (shared
-  // "cc.start.ask": {id, item, branch, at}) and reads the answer ("cc.start.message": {id, message, error}). The build
-  // is here because the tokens are, and because a dialog's own tasks stop when it closes.
+  // "cc.start.ask": {id, item, at, until}) and reads the answer ("cc.start.message": {id, message, error, pr}). The
+  // build is here because the tokens are, and because a dialog's own tasks stop when it closes.
   draft(cx, host) {
     const ask = shared("cc.start.ask");
     // One build at a time: an ask that a newer one replaced waits for this read to finish (its answer is dropped), and
@@ -137,7 +140,7 @@ export class StartJobs {
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared("cc.start.ask", null);
     this.building = true;
     const build = (async () => {
-      try { const m = await firstMessage(ask.item, ask.branch, host.settings); return { id: ask.id, message: m.message, error: m.error, pr: m.pr }; }
+      try { const m = await firstMessage(ask.item, host.settings); return { id: ask.id, message: m.message, error: m.error, pr: m.pr }; }
       catch (e) { return { id: ask.id, error: String(e?.message ?? e).slice(0, 300) }; }
     })();
     // Kept where a job can find it: Start before the answer arrives waits for this build instead of reading (and, with
@@ -151,6 +154,9 @@ export class StartJobs {
           setShared("cc.start.message", answer);
           if (shared("cc.start.ask")?.id === ask.id) setShared("cc.start.ask", null);
         }
+        // Another answer may replace it while the job that asked is still on its way: this one is kept for it, a while.
+        this.answers.set(ask.id, { at: Date.now(), ...answer });
+        for (const [id, kept] of this.answers) if (Date.now() - kept.at > ANSWER_TTL) this.answers.delete(id);
       } finally {
         if (this.builds.get(ask.id) === build) this.builds.delete(ask.id);
         this.building = false;
@@ -165,7 +171,7 @@ export class StartJobs {
   // is all the deadline limits, and an ask it gives up on is dropped, so the fallback the job makes instead is never
   // doubled by the queued ask.
   async answerOf(id, cx) {
-    const started = this.builds.get(id);
+    const started = this.builds.get(id) ?? this.answers.get(id);
     if (started) return started;
     const answer = shared("cc.start.message");
     if (answer?.id === id) return answer;
@@ -173,7 +179,7 @@ export class StartJobs {
     if (ask?.id !== id) return null;
     const deadline = ask.until ?? Date.now() + ASK_TTL;
     while (Date.now() < deadline) {
-      const build = this.builds.get(id);
+      const build = this.builds.get(id) ?? this.answers.get(id);
       if (build) return build;
       const sent = shared("cc.start.message");
       if (sent?.id === id) return sent;
@@ -204,12 +210,11 @@ export class StartJobs {
         setup = String((own ?? settings).worktree.setup ?? "").trim();
       }
     }
-    // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts, with no
-    // branch suggested for a tab, which starts on the branch the repo has checked out. A dialog still reading it, or
-    // waiting in the queue with its ask, hands that over by id (`askId`), so an early Start doesn't read the issue — and
-    // run an AI prompt writer — a second time.
+    // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts. A dialog
+    // still reading it, or waiting in the queue with its ask, hands that over by id (`askId`), so an early Start doesn't
+    // read the issue — and run an AI prompt writer — a second time.
     const message = job.message?.trim() || (job.askId && (await this.answerOf(job.askId, cx))?.message)
-      || (await firstMessage(item, job.where === "worktree" ? job.branch : "", settings)).message;
+      || (await firstMessage(item, settings)).message;
     let argv, copied = "";
     if (job.agent) {
       const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, message });

@@ -93,7 +93,6 @@ export default class Start extends View {
     this.messageError = "";
     this.reqId = "";
     this.drafted = ""; // the text the last answer wrote, so what you typed is told apart
-    this.askedWhere = ""; // the destination that draft was built for
     // Scrolling needs a height and the content-sized box never scrolls, so the fields measure themselves: laid out to
     // their content at first (a short step keeps the dialog small), and once they fill the room the window leaves they
     // take exactly that and scroll. They measure when their box is laid out or changes size (fit()).
@@ -145,17 +144,14 @@ export default class Start extends View {
   }
 
   // The message is built where the tokens are (cc-sync): the dialog asks for it when step 2 opens and polls for the
-  // answer, since a dialog's own tasks run only while it is open. Coming back to the step after a change of
-  // destination asks again, unless you have edited the box: then your words are the message. A read that fails, or an
-  // agent settings' ai.prompt names that takes its time, leaves the box as it is and Start leaves cc-sync to read the
-  // issue when it starts.
+  // answer, since a dialog's own tasks run only while it is open. One ask, and one more after a read that failed; none
+  // once you have edited the box: your words are the message then. A read that fails, or an agent settings' ai.prompt
+  // names that takes its time, leaves the box as it is and Start leaves cc-sync to read the issue when it starts.
   ask(cx) {
-    // One ask per destination, and one more after a read that failed; none once you have edited the box: your words
-    // are the message then.
-    const asked = this.reqId && this.askedWhere === this.where && this.messageState !== "failed";
+    const asked = this.reqId && this.messageState !== "failed";
     if (asked || !this.untouched()) return;
-    // What the last draft wrote goes (your own words stay, above), so a Start before this answer arrives sends nothing
-    // rather than the other destination's message.
+    // What the last draft wrote goes (your own words stay, above), so a Start before this answer arrives leaves cc-sync to
+    // read the issue rather than sending the text of a read that failed.
     if (this.drafted) {
       this.message.set_value("");
       this.drafted = "";
@@ -163,13 +159,12 @@ export default class Start extends View {
     const item = props().item, writer = shared("cc.settings")?.ai?.prompt?.agent, wait = writer ? 300_000 : 60_000;
     const id = `${Date.now()}-${item.identifier}`;
     this.reqId = id;
-    this.askedWhere = this.where;
     this.messageState = "asking";
     // `until`: how long this dialog waits for it, so that cc-sync keeps an ask that queued behind a slow build.
-    setShared("cc.start.ask", { id, at: Date.now(), until: Date.now() + wait, item, branch: this.where === "worktree" ? branchOf(item) : "" });
+    setShared("cc.start.ask", { id, at: Date.now(), until: Date.now() + wait, item });
     cx.spawn(async (cx) => {
       for (let waited = 0; waited < wait; waited += 250) {
-        // A destination that changed meanwhile has asked again: that answer is the one to show.
+        // A request that was replaced has its own answer to show.
         if (this.reqId !== id) return;
         const answer = shared("cc.start.message");
         if (answer?.id === id) {
@@ -198,14 +193,12 @@ export default class Start extends View {
   }
 
   // The PR sentence in the prompt, on or off: the box is the message, so this changes its text, and a tick drawn from
-  // the text says which it is. A box you edited stays edited, so a change of destination won't refill it over this.
+  // the text says which it is. It counts as your edit, so nothing asked for later replaces it.
   togglePr() {
     if (!this.pr) return;
     const text = this.message.value(), drop = text.includes(this.pr);
-    const next = drop ? text.replace(this.pr, "").replace(/\n{3,}/g, "\n\n").trimEnd()
-      : [text.trimEnd(), this.pr].filter(Boolean).join("\n\n");
-    if (this.untouched()) this.drafted = next;
-    this.message.set_value(next);
+    this.message.set_value(drop ? text.replace(this.pr, "").replace(/\n{3,}/g, "\n\n").trimEnd()
+      : [text.trimEnd(), this.pr].filter(Boolean).join("\n\n"));
   }
 
   // What the box holds, said under it.

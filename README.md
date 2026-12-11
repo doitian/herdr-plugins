@@ -230,11 +230,10 @@ computer's own settings and state. The files never shrink: a choice for a task t
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
   starts as `opencode mini --model …`;
 - for Claude Code, plan mode, auto mode or ask first;
-- the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, the branch Start will
-  use, then the issue's title, description and comments in tags, then what to do at the end. `cc-sync` reads the issue
-  when the box appears, so keep it as it is, edit it, or keep its first paragraph and write your own. Going back for
-  the other destination (a worktree instead of a tab, say) reads it again and refills the box, unless you have edited
-  it;
+- the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then the issue's title,
+  description and comments in tags, then what to do at the end. No branch: the worktree's branch is made before the
+  agent starts. `cc-sync` reads the issue when the box appears, so keep it as it is, edit it, or keep its first
+  paragraph and write your own;
 - the PR the message ends with, as a tick: `When done, open a PR titled "SOL-8: …" and stop.` (`that closes #57` for a
   GitHub issue) is added to or dropped from the box by it, for work that has another delivery;
 - for Linear and Jira, whether to move the issue to In Progress.

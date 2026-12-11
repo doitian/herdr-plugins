@@ -16,14 +16,15 @@ const read = (more = {}) => ({
 const paragraphs = (message) => message.split("\n\n");
 const tail = "Keep notes on your plan, decisions and assumptions as you go. When done, open a PR titled \"SOL-8: …\" and stop.";
 
-test("the first paragraph names the issue at its URL, so it can go on its own", () => {
-  const said = paragraphs(composeMessage(sol, "doitian/sol-8-switch", read()));
+test("the first paragraph names the issue at its URL, so it can go on its own, and the branch is the job's", () => {
+  const said = paragraphs(composeMessage(sol, read()));
   assert.equal(said[0], "Work on Linear issue SOL-8: https://linear.app/solopreneur/issue/SOL-8/switch-from-aliyun-bailian");
-  assert.equal(said[1], "Suggested branch name: doitian/sol-8-switch");
+  assert.ok(!composeMessage(sol, read()).includes("Suggested branch name"));
+  assert.equal(said[1].split("\n")[0], "<issue identifier=\"SOL-8\">");
 });
 
 test("the issue goes in tags: title, description, comments, team", () => {
-  assert.deepEqual(paragraphs(composeMessage(sol, "b", read())).slice(2), [[
+  assert.deepEqual(paragraphs(composeMessage(sol, read())).slice(1), [[
     "<issue identifier=\"SOL-8\">",
     "<title>Switch from Aliyun Bailian 节省计划 to OpenCode Go</title>",
     "<description>",
@@ -40,44 +41,42 @@ test("the issue goes in tags: title, description, comments, team", () => {
   tail]);
 });
 
-test("a tab in the repo has no suggested branch, and an issue without comments has no comments tag", () => {
-  const said = composeMessage(sol, "", read({ comments: [] }));
-  assert.ok(!said.includes("Suggested branch name"));
-  assert.ok(!said.includes("<comments>"));
+test("an issue without comments has no comments tag", () => {
+  assert.ok(!composeMessage(sol, read({ comments: [] })).includes("<comments>"));
 });
 
 test("the PR sentence is the delivery, a sentence of its own after the notes one", () => {
   assert.equal(prSentence(sol), 'When done, open a PR titled "SOL-8: …" and stop.');
   assert.equal(prSentence({ ...sol, provider: "github", number: 57, repo: "acme/api" }), "When done, open a PR that closes #57 and stop.");
-  assert.equal(composeMessage(sol, "b", read()).split("\n\n").at(-1), `${NOTES} ${prSentence(sol)}`);
-  assert.equal(composeMessage(sol, "b", null).split("\n\n").at(-1), `${NOTES} ${prSentence(sol)}`);
+  assert.equal(composeMessage(sol, read()).split("\n\n").at(-1), `${NOTES} ${prSentence(sol)}`);
+  assert.equal(composeMessage(sol, null).split("\n\n").at(-1), `${NOTES} ${prSentence(sol)}`);
 });
 
 test("a Jira ticket names its project, a GitHub issue its repo, and the title stays on one line", () => {
-  const jira = composeMessage({ ...sol, provider: "jira", identifier: "SC-12", title: "Two\nlines", project: "Solo" }, "", read());
+  const jira = composeMessage({ ...sol, provider: "jira", identifier: "SC-12", title: "Two\nlines", project: "Solo" }, read());
   assert.ok(jira.startsWith("Work on Jira issue SC-12: "));
   assert.ok(jira.includes("<title>Two lines</title>"));
   assert.ok(jira.includes("<project name=\"Solo\"/>"));
-  const issue = composeMessage({ ...sol, provider: "github", number: 57, repo: "acme/api" }, "", read());
+  const issue = composeMessage({ ...sol, provider: "github", number: 57, repo: "acme/api" }, read());
   assert.ok(issue.includes("<repo name=\"acme/api\"/>"));
   assert.ok(issue.endsWith("open a PR that closes #57 and stop."));
 });
 
 test("comments that were cut short say so", () => {
-  assert.ok(composeMessage(sol, "b", read({ partial: true })).includes("Some comments may be missing here."));
+  assert.ok(composeMessage(sol, read({ partial: true })).includes("Some comments may be missing here."));
 });
 
 test("an issue that couldn't be read starts with its title and what the list had of it", () => {
-  const said = paragraphs(composeMessage(sol, "b", null));
+  const said = paragraphs(composeMessage(sol, null));
   assert.equal(said[0], "Work on Linear issue SOL-8: https://linear.app/solopreneur/issue/SOL-8/switch-from-aliyun-bailian");
-  assert.equal(said[2], `The full issue couldn't be loaded from Linear when this started: "Switch from Aliyun Bailian 节省计划 to OpenCode Go". Read it at its URL first (description, comments, attachments); if you can't, stop and say so.`);
-  assert.ok(said.slice(3).join("\n\n").includes("All that is copied here is the start of its description:\n\nstart of it…"));
+  assert.equal(said[1], `The full issue couldn't be loaded from Linear when this started: "Switch from Aliyun Bailian 节省计划 to OpenCode Go". Read it at its URL first (description, comments, attachments); if you can't, stop and say so.`);
+  assert.ok(said.slice(2).join("\n\n").includes("All that is copied here is the start of its description:\n\nstart of it…"));
   assert.equal(said.at(-1), tail);
 });
 
 test("a message an agent wrote from the issue replaces the tags with its own words", () => {
-  const said = paragraphs(composeMessage(sol, "b", read(), "Fix the expiry switch."));
-  assert.equal(said[2], "Fix the expiry switch.");
-  assert.ok(said[3].startsWith("This was written from the issue in Linear when this started."));
+  const said = paragraphs(composeMessage(sol, read(), "Fix the expiry switch."));
+  assert.equal(said[1], "Fix the expiry switch.");
+  assert.ok(said[2].startsWith("This was written from the issue in Linear when this started."));
   assert.ok(!said.join("\n\n").includes("<issue"));
 });
