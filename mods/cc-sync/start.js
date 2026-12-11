@@ -134,7 +134,7 @@ export class StartJobs {
       if (co.created) {
         setup = (settings.worktree.setup ?? "").trim();
         const gitDir = (await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: folder }).catch(() => null))?.stdout.trim();
-        if (gitDir) await ok("touch", [`${gitDir}/${SETUP_DONE}`]);
+        if (gitDir) await ok("node", ["-e", "require('fs').closeSync(require('fs').openSync(process.argv[1], 'a'))", `${gitDir}/${SETUP_DONE}`]);
       }
     }
     const message = [await firstMessage(item, settings), job.extra].filter(Boolean).join("\n\n");
