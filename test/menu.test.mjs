@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { APPS, checkLetters, menuAction } from "../mods/cc-new-menu/apps.js";
+import { APPS, checkLetters, menuAction, launchArgv } from "../mods/cc-new-menu/apps.js";
 
 const shown = (...keys) => keys.map((key) => ({ key }));
 
@@ -34,6 +34,16 @@ test("the menu's own keys, and the ones it ignores", () => {
   assert.deepEqual(menuAction("o", [], 0), { worktree: "open" });
   assert.equal(menuAction("Escape", [], 0), null);
   assert.equal(menuAction("g", [], 0), null);
+});
+
+test("a Unix host starts a program with exec, so quitting it closes the tab", () => {
+  assert.deepEqual(launchArgv(["nvim", "file name"], false), ["exec", "nvim", "file name"]);
+});
+
+test("a Windows host runs it in PowerShell and exits after, quoting each argument", () => {
+  assert.deepEqual(launchArgv(["nvim"], true), ["Invoke-Expression", "& 'nvim'; exit $LASTEXITCODE"]);
+  assert.deepEqual(launchArgv(["claude", "--model", "it's a 'test'"], true),
+    ["Invoke-Expression", "& 'claude' '--model' 'it''s a ''test'''; exit $LASTEXITCODE"]);
 });
 
 test("letters must be one per app and not the menu's own keys", () => {

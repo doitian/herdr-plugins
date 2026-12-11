@@ -1,20 +1,26 @@
-// The new-tab menu: the apps in apps.js by their letter, the agents installed here by number, then a new space or
-// worktree. Opens as an overlay when keys.json runs `mod.open:cc-new-menu` (install.mjs binds cmd-shift-t, or alt-t off macOS).
-// Apps start with `exec`, so quitting one closes its tab instead of leaving a shell behind.
+// The new-tab menu: the apps in apps.js by their letter, the agents installed on the space's host by number, then a
+// new space or worktree. Opens as an overlay when keys.json runs `mod.open:cc-new-menu` (install.mjs binds cmd-shift-t,
+// or alt-t off macOS). Apps start so quitting one closes its tab instead of leaving a shell behind: `exec` on a Unix
+// host, PowerShell's Invoke-Expression then exit on a Windows one.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
-import { APPS, menuAction } from "./apps.js";
+import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, window as appWindow, settings } from "herdr";
+import { APPS, menuAction, launchArgv } from "./apps.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "cc-new-menu.known";
+// Whether each remote machine's launcher shell is Windows' PowerShell, asked once with uname -s; a machine that
+// doesn't answer is taken as Unix, like Herdr's own remote checks.
+const OS = "cc-new-menu.os";
 
 export default class NewMenu extends View {
   init(_props, cx) {
     const machine = spaces().find((s) => s.active)?.machine;
     const where = machine ?? "";
     this.known = shared(KNOWN)?.[where] ?? [];
+    // This computer's shell is PowerShell on Windows outside WSL; a remote one is asked below.
+    this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.spawn(async (cx) => {
@@ -22,6 +28,11 @@ export default class NewMenu extends View {
         this.known = await knownAgents({ on: machine });
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.known });
       } catch { this.failed = true; }
+      if (machine && shared(OS)?.[machine] === undefined) {
+        const r = await exec("uname", ["-s"], { on: machine, timeout: 10_000 }).catch(() => null);
+        this.windows = r?.code === 0 && !/^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/.test(r.stdout.trim());
+        setShared(OS, { ...shared(OS), [machine]: this.windows });
+      }
       cx.notify();
     });
   }
@@ -42,7 +53,7 @@ export default class NewMenu extends View {
     const glyph = (a) => !a.icon ? div().w(14) : a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14);
     const start = (argv) => {
       closeOverlay(props().overlay);
-      run("tab.new", { space: space?.id, argv: ["exec", ...argv] });
+      run("tab.new", { space: space?.id, argv: launchArgv(argv, this.windows) });
     };
     const terminal = () => { closeOverlay(props().overlay); run("tab.new", { space: space?.id }); };
     const worktree = (action) => {

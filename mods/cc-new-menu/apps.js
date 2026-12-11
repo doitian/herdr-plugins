@@ -1,6 +1,7 @@
 // The apps in the new-tab menu, in the order they show, by the letter that starts them. `run` is the program the
-// menu launches (with `exec`, so quitting it closes its tab); the rest is the program table entry install.mjs adds to
-// programs.json, and only where the executable is installed. n, w and o are the menu's own keys.
+// menu launches (so quitting it closes its tab); the rest is the program table entry install.mjs adds to
+// programs.json. knownAgents() checks each host's own shell, so a menu shows an app only where its host has it.
+// n, w and o are the menu's own keys.
 export const RESERVED_KEYS = ["n", "w", "o"];
 
 export const APPS = {
@@ -22,6 +23,14 @@ export function menuAction(key, apps, agents) {
   if (lower === "w") return { worktree: "new" };
   if (lower === "o") return { worktree: "open" };
   return null;
+}
+
+// How a program starts so quitting it closes the tab: `exec` replaces the Unix login shell. Windows' PowerShell
+// has no exec, so Invoke-Expression runs the program in the shell itself, then exits with its code.
+export function launchArgv(argv, windows) {
+  if (!windows) return ["exec", ...argv];
+  const quote = (s) => `'${s.replace(/'/g, "''")}'`;
+  return ["Invoke-Expression", `& ${argv.map(quote).join(" ")}; exit $LASTEXITCODE`];
 }
 
 // A letter starts one app; digits are the agents' and n, w, o are the menu's own, so none may repeat.
