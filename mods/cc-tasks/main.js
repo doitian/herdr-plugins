@@ -13,6 +13,7 @@ import { spaces, panes, agents, terminals, machines, focused, shared, setShared,
 import { manualStages, stageList, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { launchArgv } from "./launch.js";
+import { openHere } from "./open.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
@@ -271,11 +272,15 @@ export default class Tasks extends View {
   // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab; Windows' PowerShell
   // has none, so the editor runs in the shell and that exits with it. A file on another computer opens in a tab of
   // `space`, one of that computer's, without `exec`: its shell may be PowerShell, so the tab stays as a shell after.
+  // A file here gets a tab of a space here instead (`open.js`), which may not be the shown space.
   edit(file, folder, name, space) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
     const argv = [...(editor.length ? editor : ["nvim"]), file];
     if (space) run("tab.new", { space, folder, argv, name });
-    else run("terminal.open", { argv: launchArgv(argv, windowsHost()), folder, place: "tab", name });
+    else {
+      const [command, args] = openHere(spaces(), launchArgv(argv, windowsHost()), folder, name);
+      run(command, args);
+    }
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the
