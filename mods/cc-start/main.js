@@ -2,8 +2,8 @@
 // (a worktree on the task's branch, its setup, the whole issue as the agent's first message). props: { item, overlay }
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar } from "gpui-base";
-import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines } from "herdr";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
+import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 const MODES = [{ id: "plan", label: "Plan mode" }, { id: "auto", label: "Auto mode" }, { id: "manual", label: "Ask first" }];
@@ -67,6 +67,7 @@ export default class Start extends View {
     if (!item) return;
     const last = saved("last", {});
     this.where = "worktree";
+    this.step = 1;
     this.agent = last.agent ?? "claude";
     this.mode = last.mode ?? "plan";
     // Start where you are: the space you are in, else the host you started on last.
@@ -82,6 +83,11 @@ export default class Start extends View {
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
     this.extra = TextareaState.new({ rows: 3, placeholder: "Anything to add to the issue (optional)" });
+    // Scrolling needs a height and the content-sized box never scrolls, so the fields measure themselves: laid out to
+    // their content at first (a short step keeps the dialog small), and once they fill the room the window leaves they
+    // take exactly that and scroll.
+    this.fields = ScrollHandle.new();
+    this.fieldsFit = true;
     this.handle = cx.focus_handle();
     this.asked = 0;
     cx.spawn(async (cx) => {
@@ -89,6 +95,20 @@ export default class Start extends View {
       await this.loadAgents(this.host);
       cx.notify();
     });
+    cx.timer.every(150, (cx) => {
+      if (!this.fieldsFit) return;
+      const measured = Math.round(this.fields.content_size().height);
+      if (measured < 1 || measured < this.cap() - 1) return;
+      this.fieldsFit = false;
+      cx.notify();
+    });
+  }
+
+  // The tallest the fields may be: Herdr stops a dialog 8% short of the window's top and bottom, and the title and
+  // the buttons around them take about 180 px. Viewport sizes are at zoom 1.
+  cap() {
+    const room = window.viewport_size().height / (Number(settings()?.zoom) || 1);
+    return Math.max(80, Math.round(room * 0.84) - 180);
   }
 
   // The agents installed on the host the work starts on: knownAgents asks that machine's own shell. A machine that
@@ -149,6 +169,11 @@ export default class Start extends View {
     const setup = String((remote?.setup ?? shared("cc.settings")?.worktree?.setup) ?? "").trim();
     const setupNote = remote?.error ? "; its settings can't be read there" : setup ? `; set up with ${setup}` : "";
     const path = (r) => (r.machine ? r.root : tilde(r.root));
+    // Two steps: where the work starts, then who does it. Each one scrolls when the window is too short for it.
+    const summary = !repo ? "Pick a repo"
+      : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${host ? ` on ${host}` : ""}${setupNote}`
+      : `In ${path(repo)}, on the branch it has checked out${repo.space ? "" : ", as a new space"}`;
+    const cap = this.cap();
 
     const heading = (text) => div().pt(14).pb(6).text_size(11).font_medium().text_color(t.dim).child(text);
     const seg = (id, options, value, pick) => h_flex().p(3).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border).children(options.map((o) =>
@@ -158,7 +183,9 @@ export default class Start extends View {
     const button = (id, text, primary, action, enabled = true) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click(() => enabled && action()).child(text);
+      .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled && action(cx)).child(text);
+    // A step's content is laid out afresh: it fits again until it says otherwise.
+    const go = (step, cx) => { this.step = step; this.fieldsFit = true; cx.notify(); };
 
     return v_flex().id("cc-start").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
@@ -166,57 +193,61 @@ export default class Start extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().text_size(12).text_color(t.accent).child(label(item)))
         .child(div().text_size(11.5).text_color(t.dim).child([item.provider === "review" ? "Review requested" : SOURCE[item.provider], item.state, item.project].filter(Boolean).join(" · ")))
-        .child(div().flex_1()).child(div().text_size(11).text_color(t.dim).child("Esc")))
+        .child(div().flex_1()).child(div().text_size(11).text_color(t.dim).child(`Step ${this.step} of 2`))
+        .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().pt(6).text_size(16).font_semibold().child(item.title))
-      .child(heading("WHERE"))
-      .child(seg("where", [{ id: "worktree", label: "New worktree" }, { id: "tab", label: "New tab in the repo" }], this.where, (v) => { this.where = v; }))
-      .when(hosts.length > 1, (el) => el
-        .child(heading("HOST"))
-        .child(seg("host", hosts.map((m) => ({ id: m || "local", label: m || "This computer" })), host || "local", (v, cx) => {
-          this.host = v === "local" ? "" : v;
-          this.repo = null;
-          // That machine's own agents, with this computer's list meanwhile.
-          cx.spawn(async (cx) => { await this.loadAgents(this.host); cx.notify(); });
-        })))
-      .child(Input.new(this.filter).mt(8).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5))
-      // overflow_y_scrollbar() would wrap the list and clip its border, so the frame and the scrolling list are separate.
-      .child(div().mt(8).h(150).flex_none().relative().rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden()
-        .child(v_flex().id("repo-list").absolute().inset_0().overflow_y_scroll().p(4).gap(1)
-          .children(shown.map((r, n) => h_flex().id(`repo-${n}`).flex_none().h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
-            .bg(repo === r ? t.selected : t.background).hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { this.repo = r.root; cx.notify(); })
-            .child(div().flex_none().text_size(12.5).text_color(repo === r ? t.foreground : t.muted).child(r.name))
-            .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(path(r)))
-            .when(Boolean(r.open), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.done).child("open")))
-            .when(suggested === r, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.accent).child("suggested")))))
-          .when(!repos.length, (el) => el.child(div().p(8).text_size(12).text_color(t.dim).child("Looking for repos… Open one as a space, or list folders in settings' repoRoots."))))
-        .child(Scrollbar.vertical("repo-list").absolute().inset_0()))
-      .child(div().pt(6).text_size(11.5).text_color(t.dim).child(!repo ? "Pick a repo"
-        : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${host ? ` on ${host}` : ""}${setupNote}`
-        : `In ${path(repo)}, on the branch it has checked out${repo.space ? "" : ", as a new space"}`))
-      .child(heading("AGENT"))
-      .child(seg("agent", this.agents.map((a) => ({ id: a.key, label: a.name })), this.agent, (v) => this.pick(v)))
-      .when(this.agent === "claude", (el) => el.child(div().pt(8)).child(seg("mode", MODES, this.mode, (v) => { this.mode = v; })))
-      .when(this.agent !== "shell", (el) => el
-        .child(h_flex().pt(8).gap(6).items_center()
-          .child(div().flex_none().text_size(12).text_color(t.muted).child("Model"))
-          .child(Input.new(this.model).flex_1().h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
-        .when(this.agent === "opencode" && Boolean(model), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim)
-          .child("OpenCode takes a model only in its minimal interface, so this starts `opencode mini`.")))
-        .when(offered.length > 0, (el) => el.child(h_flex().pt(6).gap(6).flex_wrap()
-          .children(offered.map((m, n) => div().id(`model-${n}`).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
-            .border_color(model === m ? t.accent : t.border).text_color(model === m ? t.accent : t.muted).hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); }).child(m))))))
-      .child(heading(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS: THE WHOLE ISSUE, THEN" : "FIRST MESSAGE: THE WHOLE ISSUE, THEN"))
-      .child(div().h(76).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.extra).size_full().text_size(12.5)))
-      .when(item.provider === "linear" || item.provider === "jira", (el) => el.child(h_flex().id("move").pt(14).gap(8).items_center().cursor_pointer()
-        .on_click((_e, cx) => { this.move = !this.move; cx.notify(); })
-        .child(div().size(14).rounded(3).border_1().border_color(this.move ? t.accent : t.input).bg(this.move ? t.accent : t.background)
-          .text_size(10).text_color(t.accent_foreground).text_center().child(this.move ? "✓" : ""))
-        .child(div().text_size(12.5).child(`Move ${item.identifier} to In Progress`))))
+      .child((this.fieldsFit ? v_flex().id("cc-start-fields").max_h(cap) : v_flex().id("cc-start-fields").h(cap)).pr(9).overflow_y_scrollbar().track_scroll(this.fields)
+        .when(this.step === 1, (el) => el
+          .child(heading("WHERE"))
+          .child(seg("where", [{ id: "worktree", label: "New worktree" }, { id: "tab", label: "New tab in the repo" }], this.where, (v) => { this.where = v; }))
+          .when(hosts.length > 1, (el) => el
+            .child(heading("HOST"))
+            .child(seg("host", hosts.map((m) => ({ id: m || "local", label: m || "This computer" })), host || "local", (v, cx) => {
+              this.host = v === "local" ? "" : v;
+              this.repo = null;
+              // That machine's own agents, with this computer's list meanwhile.
+              cx.spawn(async (cx) => { await this.loadAgents(this.host); cx.notify(); });
+            })))
+          .child(Input.new(this.filter).mt(8).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5))
+          // overflow_y_scrollbar() would wrap the list and clip its border, so the frame and the scrolling list are separate.
+          .child(div().mt(8).h(150).flex_none().relative().rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden()
+            .child(v_flex().id("repo-list").absolute().inset_0().overflow_y_scroll().p(4).gap(1)
+              .children(shown.map((r, n) => h_flex().id(`repo-${n}`).flex_none().h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+                .bg(repo === r ? t.selected : t.background).hover((s) => s.bg(t.hover))
+                .on_click((_e, cx) => { this.repo = r.root; cx.notify(); })
+                .child(div().flex_none().text_size(12.5).text_color(repo === r ? t.foreground : t.muted).child(r.name))
+                .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(path(r)))
+                .when(Boolean(r.open), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.done).child("open")))
+                .when(suggested === r, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.accent).child("suggested")))))
+              .when(!repos.length, (el) => el.child(div().p(8).text_size(12).text_color(t.dim).child("Looking for repos… Open one as a space, or list folders in settings' repoRoots."))))
+            .child(Scrollbar.vertical("repo-list").absolute().inset_0()))
+          .child(div().pt(6).text_size(11.5).text_color(t.dim).child(summary)))
+        .when(this.step === 2, (el) => el
+          .child(heading("AGENT"))
+          .child(seg("agent", this.agents.map((a) => ({ id: a.key, label: a.name })), this.agent, (v) => this.pick(v)))
+          .when(this.agent === "claude", (el) => el.child(div().pt(8)).child(seg("mode", MODES, this.mode, (v) => { this.mode = v; })))
+          .when(this.agent !== "shell", (el) => el
+            .child(h_flex().pt(8).gap(6).items_center()
+              .child(div().flex_none().text_size(12).text_color(t.muted).child("Model"))
+              .child(Input.new(this.model).flex_1().h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
+            .when(this.agent === "opencode" && Boolean(model), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim)
+              .child("OpenCode takes a model only in its minimal interface, so this starts `opencode mini`.")))
+            .when(offered.length > 0, (el) => el.child(h_flex().pt(6).gap(6).flex_wrap()
+              .children(offered.map((m, n) => div().id(`model-${n}`).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
+                .border_color(model === m ? t.accent : t.border).text_color(model === m ? t.accent : t.muted).hover((s) => s.bg(t.hover))
+                .on_click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); }).child(m))))))
+          .child(heading(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS: THE WHOLE ISSUE, THEN" : "FIRST MESSAGE: THE WHOLE ISSUE, THEN"))
+          .child(div().h(76).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.extra).size_full().text_size(12.5)))
+          .when(item.provider === "linear" || item.provider === "jira", (el) => el.child(h_flex().id("move").pt(14).gap(8).items_center().cursor_pointer()
+            .on_click((_e, cx) => { this.move = !this.move; cx.notify(); })
+            .child(div().size(14).rounded(3).border_1().border_color(this.move ? t.accent : t.input).bg(this.move ? t.accent : t.background)
+              .text_size(10).text_color(t.accent_foreground).text_center().child(this.move ? "✓" : ""))
+            .child(div().text_size(12.5).child(`Move ${item.identifier} to In Progress`))))
+          .child(div().pt(14).text_size(11.5).text_color(t.dim).child(summary))))
       .child(h_flex().pt(18).gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Starts in the background; a toast says when it's ready"))
         .child(button("cs-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
-        .child(button("cs-start", "Start", true, () => this.start(repo), Boolean(repo))));
+        .when(this.step === 2, (el) => el.child(button("cs-back", "Back", false, (cx) => go(1, cx))))
+        .child(this.step === 1 ? button("cs-next", "Next", true, (cx) => go(2, cx)) : button("cs-start", "Start", true, () => this.start(repo), Boolean(repo))));
   }
 }

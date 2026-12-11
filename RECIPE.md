@@ -68,12 +68,15 @@ a summary of its agent's work.
   for Linear a Team field and a chip per team, for Jira Project and Type fields and chips Story, Task, Bug, Chore
   where the project has them; a Title field; a 270 px Description box; a line saying what happens (or "Drafting from
   the agent's transcript…", "Creating…", or the error in `blocked`); Draft again, Cancel, Create in Linear/Jira.
-- **Start**, a 600 px dialog: the task's key, source and title; WHERE (New worktree | New tab in the repo), then
-  HOST (this computer | each machine Herdr reaches, when there is one), a repo filter and a 150 px repo list of that
-  host's repos ("open", "suggested"), a line saying the branch, the host and the setup command; AGENT (the agents
-  installed on that host, then Shell), for Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models`
-  lists for that agent (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a three-row box for anything to add to the first message; "Move … to
-  In Progress" for Linear and Jira; Cancel and Start.
+- **Start**, a 600 px dialog in two steps, "Step 1 of 2" beside Esc: the task's key, source and title, then the step's
+  fields, then Cancel and Next (Cancel, Back and Start on the second step). The first step is where the work starts:
+  WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
+  repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
+  host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell), for
+  Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models` lists for that agent
+  (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a three-row box for anything to add to the first message;
+  "Move … to In Progress" for Linear and Jira; and the branch line again. A step's fields scroll when the window is too
+  short to hold them, so the buttons stay in reach on a small screen.
 
 ## How it behaves
 
