@@ -165,10 +165,11 @@ a summary of its agent's work.
     own `worktree.setup` → `cc.hosts`. Every 15 s, that folder's checkout → shared `cc.git` (`{branch, upstream, ahead,
     behind, changed}`: what a prompt shows), read once per checkout however many terminals are in it.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
-    (`exec`/`ok`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`). `setup.js`:
-    every 2 s, a new local space on a fresh linked checkout under `worktrees.directory` with no `cc-setup-done` marker
-    gets a shell split below that runs the setup command and exits on success.
-  - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree.
+    (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`).
+  - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
+    the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
+    dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
+    the agent; on its own it leaves the error on screen and the shell below it.
   - `sync.js`, unless settings' `sync.enabled` is false or in demo mode: backing off like GitHub up to `everyMin`
     (15), a round that set shared state or wrote its own file counting as one with something new; and at once on
     `cc-sync.refresh` (right after the round under way, if one is), one round at a time,

@@ -1,15 +1,10 @@
-// Repo facts and the worktree setup command, shared by the fetcher, Start's jobs and the New worktree watcher.
+// Repo facts and the worktree setup command, shared by the fetcher and Start's jobs.
 
 import { exec, home, readTextFile, window as appWindow, settings } from "herdr";
 import { GIT_STATE_SCRIPT, parseGitState } from "./git-state.js";
 import { hostInfo } from "./hosts.js";
 import { setupArgv as buildSetupArgv } from "./setup-argv.js";
 
-// In a checkout's git folder once its setup has been started, so no worktree is set up twice.
-export const SETUP_DONE = "cc-setup-done";
-
-export const ok = async (program, args, opts) => (await exec(program, args, opts).catch(() => null))?.code === 0;
-export const quote = (s) => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 // This computer's launcher shell is PowerShell on Windows outside WSL (Start's jobs run there, on local repos).
 export const windowsHost = () => appWindow()?.platform === "windows" && !settings().wsl;
 export const tilde = (p) => p.replace(home(), "~");

@@ -214,8 +214,8 @@ keyboard. A toast says when it is ready; click it to go there. A review gets a w
 from `refs/pull/<number>/head`, fast-forward only, so a local branch of that name with commits of its own is opened as
 it is) and a first message asking for a review. A shell gets the prompt on the clipboard.
 
-Herdr's own start (the + menu, New worktree) picks an agent but has no model, first message or setup step, which
-is why this dialog exists.
+Herdr's own start (the + menu, New worktree) picks an agent but has no model or first message, which is why this
+dialog exists.
 
 ### Worktree setup
 
@@ -229,8 +229,10 @@ git-wta --setup "$ROOT_WORKTREE_PATH" .
 ```
 
 Start runs it in the new terminal ahead of the agent, so you see its output; if it fails, the agent isn't started
-and the shell stays with the error. Worktrees made with Herdr's own New worktree get it too, in a shell split below
-that closes when the setup succeeds. `"setup": ""` turns it off.
+and the shell stays with the error. The new-tab menu's New worktree (and its `w` key) runs it too: the space Herdr's
+worktree dialog opens gets it as its first tab's command, so its output is on screen and a shell is there when it is
+done. New worktrees from Herdr's own menus (the sidebar's space menu, the + menu) get nothing: that dialog has no
+command of ours to run. `"setup": ""` turns it off.
 
 ## Notes and summary
 

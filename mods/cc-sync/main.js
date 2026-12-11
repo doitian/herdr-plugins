@@ -1,7 +1,7 @@
 // The layout's background worker, in the 8 px strip under the terminals (always shown, so always running; it draws
 // nothing). It is the only fetcher: Linear, Jira and GitHub go to shared "cc.linear", "cc.jira" and "cc.github",
-// the repos behind the open terminals to "cc.repos". It also runs Start's jobs, sets up new worktrees and, with
-// settings' `sync`, keeps Ready, Shipped and Set parent the same on every host.
+// the repos behind the open terminals to "cc.repos". It also runs Start's jobs and, with settings' `sync`, keeps
+// Ready, Shipped and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
 import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines } from "herdr";
@@ -11,7 +11,6 @@ import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
 import { github } from "./github.js";
 import { DEFAULTS, withDefaults, loadSettings } from "./settings.js";
 import { repoOf, remotesOf, gitState } from "./git.js";
-import { WorktreeSetup } from "./setup.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
 import { StateSync } from "./sync.js";
@@ -52,7 +51,6 @@ export default class Sync extends View {
     this.folders = new Map();
     this.refreshed = shared("cc.refresh") ?? 0;
     this.scanAsked = shared("cc.repos.scan") ?? 0;
-    this.setup = new WorktreeSetup();
     this.jobs = new StartJobs();
     this.creating = new CreateJobs();
     this.stateSync = new StateSync({ get: shared, set: setShared });
@@ -83,7 +81,6 @@ export default class Sync extends View {
       if (!this.settings.demo) this.fetchDue(cx);
       this.jobs.check(cx, this);
       if (!this.settings.demo) this.creating.check(cx, this);
-      if (!this.settings.demo) this.setup.check(cx, (this.settings.worktree.setup ?? "").trim());
       if (!this.settings.demo) this.stateSync.check(cx, this.settings.sync);
       this.refreshGit(cx);
     });

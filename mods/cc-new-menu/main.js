@@ -1,18 +1,27 @@
 // The new-tab menu: the apps in apps.js by their letter, the agents installed on the space's host by number, then a
 // new space or worktree. Opens as an overlay when keys.json runs `mod.open:cc-new-menu` (install.mjs binds cmd-shift-t,
 // or alt-t off macOS). Apps start so quitting one closes its tab instead of leaving a shell behind: `exec` on a Unix
-// host, PowerShell's Invoke-Expression then exit on a Windows one.
+// host, PowerShell's Invoke-Expression then exit on a Windows one. A new worktree's space runs settings' worktree
+// setup in its first tab, which Herdr's own New worktree has no way to do.
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, window as appWindow, settings } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
+import { setupArgv } from "./setup.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "cc-new-menu.known";
 // Whether each remote machine's launcher shell is Windows' PowerShell, asked once with uname -s; a machine that
 // doesn't answer is taken as Unix, like Herdr's own remote checks.
 const OS = "cc-new-menu.os";
+
+// The repo's main checkout, which a linked worktree's setup copies from; null outside git.
+async function mainOf(folder) {
+  const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder }).catch(() => null);
+  const common = r?.code === 0 ? r.stdout.trim() : "";
+  return common ? (common.endsWith("/.git") ? common.slice(0, -5) : common) : null;
+}
 
 export default class NewMenu extends View {
   init(_props, cx) {
@@ -40,7 +49,7 @@ export default class NewMenu extends View {
   row(id, glyph, name, hint, action) {
     const t = theme();
     return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
-      .hover((s) => s.bg(t.selected)).on_click(() => action())
+      .hover((s) => s.bg(t.selected)).on_click((_e, cx) => action(cx))
       .child(glyph).child(div().flex_1().child(name)).child(div().text_size(11).text_color(t.dim).child(hint));
   }
 
@@ -56,22 +65,35 @@ export default class NewMenu extends View {
       run("tab.new", { space: space?.id, argv: launchArgv(argv, this.windows) });
     };
     const terminal = () => { closeOverlay(props().overlay); run("tab.new", { space: space?.id }); };
-    const worktree = (action) => {
-      closeOverlay(props().overlay);
-      openOverlay({ mod: "worktree", kind: "dialog", width: action === "new" ? 460 : 560, height: action === "new" ? 280 : 480,
-        props: { space: space?.id, folder: panes().find((p) => p.focused)?.cwd, action } });
+    // Herdr's worktree dialog makes the checkout and opens its space; a new one's first tab then sets it up, as
+    // settings say and as Start's jobs do. This computer only: another machine runs its own shell from its own
+    // settings, which this menu doesn't read. The checkout is read first, so the menu lingers a moment before the
+    // dialog instead of opening on a guess.
+    const worktree = (action, cx) => {
+      const folder = panes().find((p) => p.focused)?.cwd, overlay = props().overlay;
+      const setup = String(shared("cc.settings")?.worktree?.setup ?? "").trim();
+      const open = (argv) => {
+        closeOverlay(overlay);
+        openOverlay({ mod: "worktree", kind: "dialog", width: action === "new" ? 460 : 560, height: action === "new" ? 280 : 480,
+          props: { space: space?.id, folder, action, ...(argv ? { argv } : {}) } });
+      };
+      if (action !== "new" || space?.machine || !setup || !folder) return open();
+      cx.spawn(async (cx) => {
+        const main = await mainOf(folder);
+        open(main ? setupArgv(main, setup, this.windows) : undefined);
+      });
     };
     const heading = (text) => div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child(text);
 
     return v_flex().id("cc-new-menu").size_full().min_h(0).bg(t.popover).p(5).text_size(12.8)
       .track_focus(this.handle)
-      .on_key_down((e) => {
+      .on_key_down((e, cx) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
         const action = menuAction(e.key, apps, agents.length);
         if (!action) return;
         if (action.app !== undefined) return start(apps[action.app].run);
         if (action.agent !== undefined) return start(agents[action.agent].run);
-        if (action.worktree) return worktree(action.worktree);
+        if (action.worktree) return worktree(action.worktree, cx);
         if (action.space) { closeOverlay(props().overlay); return run("space.new"); }
         return terminal();
       })
@@ -87,7 +109,7 @@ export default class NewMenu extends View {
       .child(div().flex_1())
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", "n", () => { closeOverlay(props().overlay); run("space.new"); }))
-      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree\u2026", "w", () => worktree("new")))
-      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", "o", () => worktree("open")));
+      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree\u2026", "w", (cx) => worktree("new", cx)))
+      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", "o", (cx) => worktree("open", cx)));
   }
 }

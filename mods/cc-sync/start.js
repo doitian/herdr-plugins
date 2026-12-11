@@ -4,7 +4,7 @@
 // ahead of the agent, so its output is on screen.
 
 import { exec, run, spaces, shared, setShared, appHome, notify, machines } from "herdr";
-import { SETUP_DONE, ok, tilde, repoOf, remotesOf, worktreesRoot, setupArgv, windowsHost } from "./git.js";
+import { tilde, repoOf, remotesOf, worktreesRoot, setupArgv, windowsHost } from "./git.js";
 import { windowsOn, hostSettings } from "./hosts.js";
 import { copyText } from "./clipboard.js";
 import { fullIssue as linearIssue } from "./linear.js";
@@ -140,8 +140,6 @@ export class StartJobs {
       if (co.created) {
         // A machine's own settings say how its worktrees are set up (Start's dialog shows the same command).
         setup = String((own ?? settings).worktree.setup ?? "").trim();
-        const gitDir = (await exec("git", ["rev-parse", "--absolute-git-dir"], { cwd: folder, on }).catch(() => null))?.stdout.trim();
-        if (gitDir) await ok("node", ["-e", "require('fs').closeSync(require('fs').openSync(process.argv[1], 'a'))", `${gitDir}/${SETUP_DONE}`], { on });
       }
     }
     const message = [await firstMessage(item, settings), job.extra].filter(Boolean).join("\n\n");
