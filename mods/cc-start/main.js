@@ -308,6 +308,9 @@ export default class Start extends View {
     const remote = host ? shared("cc.hosts")?.[host] : null;
     const setup = String((remote?.setup ?? shared("cc.settings")?.worktree?.setup) ?? "").trim();
     const setupNote = remote?.error ? "; its settings can't be read there" : setup ? `; set up with ${setup}` : "";
+    // An agent settings' ai.prompt names writes the message as its own prose, which no pill can drop: the ticket one is
+    // hidden while that is what an empty box would get.
+    const writer = Boolean(shared("cc.settings")?.ai?.prompt?.agent);
     const path = (r) => (r.machine ? r.root : tilde(r.root));
     // Two steps: where the work starts, then who does it. Each one scrolls when the window is too short for it.
     const summary = !repo ? "Pick a repo"
@@ -384,13 +387,14 @@ export default class Start extends View {
                 .on_click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); }).child(m))))))
           // The heading, and beside it what the message carries as two pills drawn like the task list's filters: shown
           // while the box is empty (an empty box is composed from them at Start) and once the answer names their part; a
-          // box you have written in hides the ones the answer hasn't named, since they could not change it.
+          // box you have written in hides the ones the answer hasn't named, since they could not change it. The ticket
+          // pill is not there for an empty box an ai.prompt writer would fill, whose prose is the message itself.
           .child(h_flex().pt(14).pb(6).gap(8).items_center()
             .child(div().text_size(11).font_medium().text_color(t.dim).child(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS" : "FIRST MESSAGE"))
             .child(div().flex_1())
             .when(item.provider !== "review", (el) => el.children([
               (this.pr || !this.message.value().trim()) && pill("pr", "PR", this.prOn(), () => this.togglePr()),
-              (this.ticket || !this.message.value().trim()) && pill("ticket", "Ticket", this.ticketOn(), () => this.toggleTicket()),
+              (this.ticket || (!this.message.value().trim() && !writer)) && pill("ticket", "Ticket", this.ticketOn(), () => this.toggleTicket()),
             ].filter(Boolean))))
           .child(div().pt(8))
           .child(div().h(240).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.message).size_full().text_size(12.5)))

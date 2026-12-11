@@ -78,6 +78,20 @@ test("a </issue> in the issue's own text does not end the block early", () => {
   assert.equal(dropTicket(cut, ticket), cut);
 });
 
+test("an example's </issue> line, inside the description, does not end the tags early", () => {
+  const example = [head, tail, `${intro}\n\n<issue identifier="SOL-8">\n<description>\nPut it in a block:\n</issue>\n<comments>Only that.</comments>\n</description>\n<team name="Eng"/>\n</issue>`].join("\n\n");
+  assert.equal(dropTicket(example, ticket), bare);
+});
+
+test("blank lines you wrote are left as they are: only the seam is normalised", () => {
+  const sample = [head, "Sample output:\n\n\nExpected 3 lines.", tail, ticket].join("\n\n");
+  assert.equal(dropTicket(sample, ticket), [head, "Sample output:\n\n\nExpected 3 lines.", tail].join("\n\n"));
+  const own = `${answer}\n\n\nAnd a note.`;
+  assert.equal(dropTicket(own, ticket), `${bare}\n\nAnd a note.`);
+  assert.equal(dropPr([head, "One.\n\n\nTwo.", tail, ticket].join("\n\n")), [head, "One.\n\n\nTwo.", NOTES, ticket].join("\n\n"));
+  assert.equal(dropPr([head, NOTES, "Sample:\n\n\nmore", PR, ticket].join("\n\n")), [head, NOTES, "Sample:\n\n\nmore", ticket].join("\n\n"));
+});
+
 test("a PR sentence edited so that it no longer ends as message.js writes it is left alone", () => {
   const edited = answer.replace(PR, 'When done, open a PR titled "SOL-8: fix" and wait for CI. Then ping me.');
   assert.equal(dropPr(edited), edited);

@@ -238,8 +238,10 @@ computer's own settings and state. The files never shrink: a choice for a task t
   issue is read: **PR**, the PR the message asks for (`When done, open a PR titled "SOL-8: …" and stop.`, `that closes
   #57` for a GitHub issue), for work that has another delivery, and **Ticket**, the ticket in tags (the line on where
   it was read from, then the title, description and comments). They still count when the box is empty or still being
-  read, since `cc-sync` writes the message then;
-- a Linear or Jira issue that isn't In Progress yet moves there when the work starts;
+  read, since `cc-sync` writes the message then. An `ai.prompt` writer's prose has no ticket to drop, so that message has
+  the PR pill only;
+- a Linear or Jira issue that isn't in a started state — Backlog and In Review too, not just To do — moves to In
+  Progress when the work starts;
 
 The dialog closes at once. In the background, `cc-sync` makes the worktree on that host, where Herdr's own New
 worktree puts them (`<worktrees.directory>/<repo>/<branch>`, default `~/.herdr/worktrees`; a branch that already has a
@@ -372,10 +374,11 @@ and JSON file parses.
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26
 on Ubuntu and Node 24 on Windows.
 
-Neither Linear, Jira nor GitHub reads go through Claude or cost anything. Two things write to a tracker, each only
-when you ask: moving an issue to In Progress (one Linear `issueUpdate`, or the Jira workflow transition to the first
-started status) when you tick it in Start, Create ticket (Linear `issueCreate`, or Jira `POST /issue`), and Set
-parent between two issues of one tracker (Linear `issueUpdate`, or Jira `PUT /issue`).
+Neither Linear, Jira nor GitHub reads go through Claude or cost anything. Writes to a tracker are these: moving an issue
+into In Progress, which every Start of a Linear or Jira issue does while its state isn't one of the started types (one
+Linear `issueUpdate`, or the Jira workflow transition to the first started status), with no way to opt out; Create ticket
+(Linear `issueCreate`, or Jira `POST /issue`) and Set parent between two issues of one tracker (Linear `issueUpdate`, or
+Jira `PUT /issue`), which run when you ask.
 
 ## Credits
 
