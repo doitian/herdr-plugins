@@ -67,14 +67,14 @@ function stageOf(agents, chosen) {
   return here.length ? at("review", true) : at("todo");
 }
 
-// Where a task's notes and summary live, in the repo of its first local agent: <repo>/.agents/tasks/<ISSUE>.md for an
-// issue or PR, else <space>.md with a "## <tab>" section. null without such an agent. A branch named after an issue
-// that is no longer listed (finished, or out of the sprint) keeps that issue's file: `teams` are the known key
-// prefixes ("eng", "sc").
+// Where a task's notes and summary live, in the repo of its first agent in one, one on this computer before one on a
+// machine that can be reached (`machine` then names it): <repo>/.agents/tasks/<ISSUE>.md for an issue or PR, else
+// <space>.md with a "## <tab>" section. null without such an agent. A branch named after an issue that is no longer
+// listed (finished, or out of the sprint) keeps that issue's file: `teams` are the known key prefixes ("eng", "sc").
 function notesOf(task, teams) {
-  const lead = task.agents.find((a) => !a.machine && a.repo?.root);
+  const lead = task.agents.find((a) => !a.machine && a.repo?.root) ?? task.agents.find((a) => !a.offline && a.repo?.root);
   if (!lead) return null;
-  const { item } = task, base = { root: lead.repo.root, agent: lead };
+  const { item } = task, base = { root: lead.repo.root, agent: lead, machine: lead.machine };
   if (item?.provider === "linear" || item?.provider === "jira")
     return { ...base, key: item.identifier, file: `${item.identifier}.md`, section: null, heading: `${item.identifier}: ${item.title}` };
   if (item) {

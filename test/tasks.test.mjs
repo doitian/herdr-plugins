@@ -208,6 +208,16 @@ test("a task whose agents are all on an offline machine is Offline; one with an 
   assert.deepEqual(buildTasks({ ...data, chosen: { "linear:A-1": { stage: "shipped", at: 200 } } }, { ...remote(), offline: ["d7l"] })[0].stage, "shipped");
 });
 
+test("notes go with an agent here first, else with one on a machine that can be reached", () => {
+  const remote = (...agents) => { const l = live(...agents); l.spaces.push({ id: "r", name: "box", machine: "d7l", tabs: [{ id: "rt", name: "far", named: true }] });
+    l.panes.push({ pane: "rp", tab: "rt", cwd: "/srv/api", branch: "a-1-x" }); l.agents.push({ address: "d7l/t1", pane: "rp", space: "r", tab: "rt", status: "working", title: "far" }); return l; };
+  const data = { linear: { issues: [linear("A-1")] }, repos: { ...repos(1), "d7l:/srv/api": { root: "/srv/api", main: "/srv/api", slugs: ["acme/api"] } } };
+  const of = (l, offline = []) => { const { notes } = buildTasks(data, { ...l, offline })[0]; return notes && [notes.root, notes.machine, notes.agent.address]; };
+  assert.deepEqual(of(remote()), ["/srv/api", "d7l", "d7l/t1"]);
+  assert.deepEqual(of(remote(["idle", "a-1-x"])), ["/code/0", null, "t0"]);
+  assert.equal(of(remote(), ["d7l"]), null);
+});
+
 test("a parent the tracker gives comes before one chosen here, when that parent is listed", () => {
   const issues = [linear("A-1"), linear("A-2", { parent: "A-1" }), linear("A-3", { parent: "A-9" }), linear("A-4")];
   const of = (parents) => Object.fromEntries(buildTasks({ linear: { issues }, parents }, live()).map((t) => [t.key.slice(7), [t.parent?.key.slice(7) ?? null, Boolean(t.parentTracked)]]));

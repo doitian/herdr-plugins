@@ -15,6 +15,11 @@ import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
+// Runs here; what it does on another machine (`on`) it does there through hc itself.
+const taskScript = (command, arg, opts) => exec("node", [SCRIPT(), command, JSON.stringify(arg)], opts);
+// HC_TERMINAL_ID as the agent's own computer sets it: d9l/t42 from here is t42 there.
+const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : agent.address);
+const filesId = (n) => `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.key}`;
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const STEP = { done: ["✓", "done"], now: ["◐", "working"], todo: ["○", "dim"] };
 const KIND = { decision: ["DECISION", "accent"], assumption: ["ASSUMPTION", "working"], you_said: ["YOU SAID", "done"] };
@@ -118,7 +123,9 @@ const parentOf = (of) => openOverlay({ mod: "cc-tasks", kind: "popup", width: 36
 // A ticket for a task that is only an agent: drafted from that agent's transcript, made by cc-sync.
 const createFor = (task) => {
   const agent = task.notes?.agent ?? task.agents[0];
-  return { address: agent.address, name: agent.label, app: agent.app, cwd: agent.cwd, title: task.title, root: task.notes?.root ?? null, key: task.notes?.key ?? null };
+  const n = task.notes;
+  return { address: agent.address, terminal: terminalId(agent), machine: agent.machine, name: agent.label, app: agent.app, cwd: agent.cwd, title: task.title,
+    notes: n ? { root: n.root, key: n.key, file: n.file, section: n.section, on: n.machine } : null };
 };
 // rundll32 hands the URL to the default browser without cmd's `start`, which would read `&` in a query as its own.
 const OPENER = { macos: ["open"], windows: ["rundll32", "url.dll,FileProtocolHandler"], linux: ["xdg-open"] };
@@ -169,6 +176,8 @@ export default class Tasks extends View {
     this.folded = JSON.parse(localStorage.getItem("folded") ?? "{}");
     this.closedParents = new Set(JSON.parse(localStorage.getItem("closedParents") ?? "[]"));
     this.closed = JSON.parse(localStorage.getItem("closed") ?? "{}");
+    // { <task key>: [agent addresses] } its summary leaves out: what isn't listed, a new agent too, is read.
+    this.leftOut = JSON.parse(localStorage.getItem("leftOut") ?? "{}");
     this.filter = new Set(JSON.parse(localStorage.getItem("filter") ?? "[]"));
     this.query = "";
     this.search = InputState.new({ placeholder: "Search · SC-123 or text" });
@@ -178,7 +187,10 @@ export default class Tasks extends View {
     this.watching = new Set();
     this.running = {};
     this.message = {};
-    cx.timer.every(60_000, (cx) => cx.notify());
+    cx.timer.every(60_000, (cx) => {
+      for (const k of Object.keys(this.files)) if (this.files[k].on) this.files[k].stale = true;
+      cx.notify();
+    });
     // `cc-tasks.list` and `cc-tasks.details` (a key, or `herdr-app do`) switch the view, as the header's tabs do.
     cx.spawn(async (cx) => {
       for (;;) { const c = await nextCommand(); if (c === "list" || c === "details") this.show(c); cx.notify(); }
@@ -191,31 +203,33 @@ export default class Tasks extends View {
     localStorage.setItem("view", view);
   }
 
-  // Notes and summary of a task, read once and again whenever its folder changes.
+  // Notes and summary of a task, read once and again whenever its folder changes. Another computer's folder can't be
+  // watched: it is read again each minute and after each job run on it from here.
   load(cx, n) {
     const dir = `${n.root}/.agents/tasks`;
-    if (!this.watching.has(dir)) {
+    if (!n.machine && !this.watching.has(dir)) {
       this.watching.add(dir);
       cx.spawn(async (cx) => {
         for (;;) {
           // A repo with no notes folder yet can't be watched: look again in a while rather than at once.
           if (!(await watchFolder(dir).then(() => true, () => false))) await cx.sleep(30_000);
-          for (const k of Object.keys(this.files)) if (this.files[k].dir === dir) delete this.files[k];
+          for (const k of Object.keys(this.files)) if (this.files[k].dir === dir && !this.files[k].on) delete this.files[k];
           cx.notify();
         }
       });
     }
-    const id = `${dir}/${n.key}`;
-    if (this.files[id]) return this.files[id];
-    this.files[id] = { dir };
+    // A stale entry is shown until it has been read again.
+    const id = filesId(n), on = n.machine ?? null, had = this.files[id];
+    if (had && !had.stale) return had;
+    this.files[id] = { ...had, dir, on, stale: false };
     cx.spawn(async (cx) => {
       const [json, md] = await Promise.all([
-        readTextFile(`${dir}/.summary/${n.key}.json`).catch(() => null),
-        readTextFile(`${dir}/${n.file}`).catch(() => null),
+        readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null),
+        readTextFile(`${dir}/${n.file}`, { on }).catch(() => null),
       ]);
       let summary = null;
       try { summary = json ? JSON.parse(json) : null; } catch {}
-      this.files[id] = { dir, summary, notes: notesSection(md, n.section) };
+      this.files[id] = { dir, on, summary, notes: notesSection(md, n.section) };
       cx.notify();
     });
     return this.files[id];
@@ -229,22 +243,26 @@ export default class Tasks extends View {
     delete this.message[n.key];
     cx.notify();
     cx.spawn(async (cx) => {
-      const r = await exec("node", [SCRIPT(), command, JSON.stringify(arg)], { cwd: n.root, timeout })
+      const r = await taskScript(command, arg, { timeout })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`);
+        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space);
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0 };
-      delete this.files[`${n.root}/.agents/tasks/${n.key}`];
+      delete this.files[filesId(n)];
       cx.notify();
     });
   }
 
-  // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab.
-  edit(file, folder, name) {
+  // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab. A file on another
+  // computer opens in a tab of `space`, one of that computer's, without `exec`: its shell may be PowerShell, which
+  // has none, so the tab stays as a shell after.
+  edit(file, folder, name, space) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
-    run("terminal.open", { argv: ["exec", ...(editor.length ? editor : ["nvim"]), file], folder, place: "tab", name });
+    const argv = [...(editor.length ? editor : ["nvim"]), file];
+    if (space) run("tab.new", { space, folder, argv, name });
+    else run("terminal.open", { argv: ["exec", ...argv], folder, place: "tab", name });
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the
@@ -277,7 +295,7 @@ export default class Tasks extends View {
     this.drafting = true;
     this.error = "";
     cx.spawn(async (cx) => {
-      const r = await exec("node", [SCRIPT(), "draft", JSON.stringify({ agent: c.app, cwd: c.cwd, terminal: c.address, title: c.title, root: c.root, key: c.key, ai: shared("cc.settings")?.ai?.ticket })], { timeout: 240_000 })
+      const r = await taskScript("draft", { agent: c.app, cwd: c.cwd, terminal: c.terminal ?? c.address, on: c.machine, title: c.title, notes: c.notes, ai: shared("cc.settings")?.ai?.ticket }, { timeout: 240_000 })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       this.drafting = false;
       let made = null;
@@ -686,7 +704,15 @@ export default class Tasks extends View {
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
     const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[n.key], said = n && this.message[n.key];
-    const canRead = n?.agent && ["claude-code", "claude", "pi"].includes(n.agent.app);
+    const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
+    const out = this.leftOut[task.key] ?? [];
+    const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
+    const toggleRead = (a) => {
+      const next = out.includes(a.address) ? out.filter((x) => x !== a.address) : [...out, a.address];
+      const keys = new Set(tasks.map((x) => x.key));
+      this.leftOut = Object.fromEntries(Object.entries({ ...this.leftOut, [task.key]: next }).filter(([k, v]) => keys.has(k) && v.length));
+      localStorage.setItem("leftOut", JSON.stringify(this.leftOut));
+    };
     const pri = PRIORITY[item?.priority], when = due(item), stage = STAGES.find(([id]) => id === task.stage);
 
     // A small text button at the end of a section's heading.
@@ -816,17 +842,34 @@ export default class Tasks extends View {
         agentRows.length ? agentRows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
         n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", { root: n.root, file: n.file, section: n.section, heading: n.heading }))] : [],
-        !n ? [hint("Notes and a summary come with an agent on this computer, in a git repo.")]
+        !n ? [hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")]
           : files?.notes ? [markdown(`cc-notes-${task.key}`, files.notes)]
           : [hint("Nothing yet. Open notes to write yours.")]))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
-        n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !canRead ? null
-          : (cx) => this.script(cx, n, "summarize", { root: n.root, key: n.key, file: n.file, section: n.section, title: task.title, branch: n.agent.branch,
-            agent: n.agent.app, cwd: n.agent.cwd, terminal: n.agent.address, ai: shared("cc.settings")?.ai?.summary }, 240_000)),
-          ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", { root: n.root, key: n.key }))] : [])] : [],
+        n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length ? null
+          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, section: n.section, on: n.machine },
+            title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
+            agents: reads.map((a) => ({ key: a.address, label: a.label, agent: a.app, cwd: a.cwd, terminal: terminalId(a), on: a.machine, branch: a.branch })) }, 480_000)),
+          ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", { root: n.root, key: n.key, on: n.machine }))] : [])] : [],
         [
+          // With several agents, which transcripts Summarize reads: all it can, until you leave some out.
+          ...(n && task.agents.length > 1 ? [h_flex().pb(4).gap(5).flex_wrap().items_center().text_size(11.5)
+            .child(div().flex_none().text_color(t.dim).child("Reads"))
+            .children(task.agents.map((a) => {
+              const can = readable(a), on = reads.includes(a);
+              return div().id(`reads-${task.key}-${a.address}`).flex_none().max_w(170).truncate().px(7).py(1).rounded(5).border_1()
+                .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
+                .tooltip(!can ? (a.offline ? `${a.machine} is offline` : `${a.program ?? a.app ?? "This agent"}'s transcript can't be read: Claude Code and pi only`)
+                  : `${on ? "Leave out" : "Read"} ${a.label} (${placeOf(a)}, ${a.address})`)
+                .when(can, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { toggleRead(a); cx.notify(); }))
+                .when(!can, (el) => el.opacity(0.6))
+                .child(a.label);
+            }))] : []),
           ...(said ? [div().text_size(11.5).text_color(said.error ? t.blocked : t.dim).child(said.text)] : []),
-          ...(!s ? (said ? [] : [hint(!n ? "No agent to summarize." : canRead ? "Summarize reads the agent's transcript: goal, plan, decisions, what's not done." : "Summarize reads Claude Code and pi transcripts only.")]) : [
+          ...(!s ? (said ? [] : [hint(!n ? "No agent to summarize."
+            : reads.length ? `Summarize reads ${task.agents.length > 1 ? "the chosen agents' transcripts" : "the agent's transcript"}: goal, plan, decisions, what's not done.`
+            : task.agents.some(readable) ? "Choose an agent to read." : "Summarize reads Claude Code and pi transcripts only.")]) : [
+            ...(s.agents?.length > 1 ? [div().text_size(11).text_color(t.dim).child(`From ${s.agents.map((x) => x.label).join(", ")}`)] : []),
             sub("GOAL"), div().text_size(12).child(s.goal),
             ...(s.steps?.length ? [sub("PLAN"), ...s.steps.map((st) => h_flex().gap(7).items_start().text_size(12)
               .child(div().w(12).flex_none().text_color(t[STEP[st.state]?.[1] ?? "dim"]).child(STEP[st.state]?.[0] ?? "○"))

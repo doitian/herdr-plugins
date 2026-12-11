@@ -4,16 +4,20 @@
 //   <space>.md, "## <tab>"   the same without an issue: one file per space, a section per tab
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
 //
-//   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading}
-//   cc-task.mjs summarize <json>  summarize the tab's agent from its own transcript (Claude Code, pi):
-//                                 {root, key, file, section, title, branch, agent, cwd, terminal}
-//   cc-task.mjs clear <json>      delete the stored summary and its error: {root, key}
+//   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading, on}
+//   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
+//                                 {notes: {root, key, file, section, on}, title, branch, present: [agent keys],
+//                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
+//   cc-task.mjs clear <json>      delete the stored summary and its error: {root, key, on}
 //   cc-task.mjs draft <json>      draft a ticket (title, description) for an agent's work from its transcript, and
-//                                 print it as JSON: {agent, cwd, terminal, title, root?, key?}
+//                                 print it as JSON: {agent, cwd, terminal, on, title, notes?}
 //   cc-task.mjs prompt <json>     write an agent's first message from an issue, and print it as JSON: {title, issue}
-// summarize, draft and prompt take `ai`: {agent, model, effort}, which program writes it and how (settings' `ai`).
+// summarize, draft and prompt take `ai`: {agent, model, effort}, which program writes it and how (settings' `ai`), and
+// run it on this computer. `on` names the machine (`hc machine ls`) a repo or an agent is on, null for this one: the
+// work there is this file's read, context and store, run by `hc exec --on` with this file's source on stdin.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -24,6 +28,7 @@ const CLAUDE_HOME = process.env.CLAUDE_CONFIG_DIR || join(HOME, ".claude");
 const PI_HOME = process.env.PI_CODING_AGENT_DIR || join(HOME, ".pi", "agent");
 // Claude Code installs to ~/.local/bin, which isn't always on PATH elsewhere.
 const CLAUDE = process.env.CLAUDE_BIN || (existsSync(join(HOME, ".local", "bin", "claude")) ? join(HOME, ".local", "bin", "claude") : "claude");
+const HC = process.env.HC_BIN || (existsSync(join(HOME, ".local", "bin", "hc")) ? join(HOME, ".local", "bin", "hc") : "hc");
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const ASK_TOOLS = new Set(["askuserquestion", "ask_user", "question"]);
 const MODEL = "haiku";
@@ -39,6 +44,24 @@ const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const mtime = (f) => { try { return statSync(f).mtimeMs; } catch { return 0; } };
 const newest = (files) => files.map((f) => [f, mtime(f)]).filter(([, m]) => m).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 const ESC = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// A command of this file on another machine, which needn't have this mod: its source goes on stdin (`node -` takes
+// the arguments where a file would). hc's own failure comes as {"error": {message}} on stderr.
+function elsewhere(on, cmd, arg, seconds = 60) {
+  const r = spawnSync(HC, ["exec", "--on", on, "-i", "--timeout", String(seconds), "--", "node", "--input-type=module", "-", cmd, JSON.stringify(arg)],
+    { input: readFileSync(process.argv[1], "utf8"), encoding: "utf8", timeout: (seconds + 15) * 1000, maxBuffer: 16 << 20 });
+  let said = (r.error ? `hc: ${r.error.message}` : r.stderr ?? "").trim();
+  try { said = JSON.parse(said)?.error?.message ?? said; } catch { /* the program's own words */ }
+  return { code: r.error ? -1 : r.status, stdout: r.stdout ?? "", said: said.split("\n").pop() };
+}
+
+// A data command (read, context, store) where `on` says, with its answer.
+function at(on, cmd, arg) {
+  if (!on) return DATA[cmd](arg);
+  const r = elsewhere(on, cmd, arg);
+  if (r.code !== 0) throw new Error(`${on}: ${r.said || `exit ${r.code}`}`);
+  return JSON.parse(r.stdout.trim().split("\n").pop());
+}
 
 function firstLine(file) {
   const fd = openSync(file, "r");
@@ -192,17 +215,31 @@ function digest(messages) {
   return { text, edits: [...edits], plans: [...plans] };
 }
 
+// spawnSync's answer without blocking, so several runs can go at once.
+function spawnAsync(cmd, args, { timeout, ...opts }) {
+  return new Promise((resolve) => {
+    let stdout = "", stderr = "", error = null, over = false;
+    const end = (status) => { if (!over) { over = true; clearTimeout(timer); resolve({ status, stdout, stderr, error }); } };
+    const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+    const timer = setTimeout(() => { error = new Error(`no answer in ${timeout / 1000} s`); child.kill(); }, timeout);
+    child.stdout.setEncoding("utf8").on("data", (d) => { stdout += d; });
+    child.stderr.setEncoding("utf8").on("data", (d) => { stderr += d; });
+    child.on("error", (e) => { error = e; end(null); });
+    child.on("close", end);
+  });
+}
+
 // One run, without tools, of the agent settings name for a job, answering in `schema`. ai: { agent: "claude" | "pi" |
 // "opencode", model, effort }; nothing set is Claude Code with Haiku. Claude Code is held to the schema; pi and
-// OpenCode are asked for JSON, and their answer is read for it. Returns { out } or { why, raw }.
-function ask(ai, prompt, schema) {
+// OpenCode are asked for JSON, and their answer is read for it. Resolves to { out } or { why, raw }.
+async function ask(ai, prompt, schema) {
   const agent = String(ai?.agent || "claude").toLowerCase().replace(/[^a-z]/g, ""), model = String(ai?.model ?? "").trim(), effort = String(ai?.effort ?? "").trim();
   const cwd = join(APP, "data", "cc-claude");
   mkdirSync(cwd, { recursive: true });
-  const run = (cmd, args) => spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 180_000, env: process.env, maxBuffer: 16 << 20 });
+  const run = (cmd, args) => spawnAsync(cmd, args, { cwd, timeout: 180_000, env: process.env });
   if (agent === "claude" || agent === "claudecode") {
     // A bigger model than the default costs more for the same job.
-    const r = run(CLAUDE, ["-p", prompt, "--model", model || MODEL, ...(effort ? ["--effort", effort] : []), "--tools", "", "--output-format", "json",
+    const r = await run(CLAUDE, ["-p", prompt, "--model", model || MODEL, ...(effort ? ["--effort", effort] : []), "--tools", "", "--output-format", "json",
       "--json-schema", schema, "--no-session-persistence", "--max-budget-usd", model && model !== MODEL ? "2" : "0.3"]);
     let reply = null;
     try { reply = JSON.parse(r.stdout); } catch { /* reported below */ }
@@ -214,7 +251,7 @@ function ask(ai, prompt, schema) {
     : agent === "opencode" ? ["run", "--archived", ...(model ? ["--model", effort ? `${model}#${effort}` : model] : []), asked]
     : null;
   if (!args) return { why: `settings' ai names the agent "${ai.agent}": it can be claude, pi or opencode.`, raw: "" };
-  const r = run(agent, args);
+  const r = await run(agent, args);
   const text = r.stdout ?? "", from = text.indexOf("{"), to = text.lastIndexOf("}");
   try { if (from >= 0 && to > from) return { out: JSON.parse(text.slice(from, to + 1)) }; } catch { /* reported below */ }
   return { why: (r.error?.message || r.stderr || text || "no answer").trim().split("\n")[0].slice(0, 200), raw: `${r.status}\n${r.stdout}\n${r.stderr}` };
@@ -230,56 +267,123 @@ const SCHEMA = JSON.stringify({
   },
 });
 
-function summarize(arg) {
-  const t = JSON.parse(arg);
-  const [name, find] = AGENTS[t.agent] ?? [];
-  if (!find) throw new Error(`Summarize can't read ${t.agent ? `${t.agent}'s` : "this agent's"} transcript yet: Claude Code and pi only.`);
-  const transcript = find(t.cwd, t.terminal);
-  if (!transcript) throw new Error(`No ${name} transcript found for ${t.cwd}.`);
+// One agent's transcript as the summarizer takes it, from where `since` (that agent's last summary: { transcript,
+// cursor }) left it; a new session starts from its beginning.
+function read({ agent, cwd, terminal, since }) {
+  const [name, find] = AGENTS[agent] ?? [];
+  if (!find) throw new Error(`${agent ? `${agent}'s` : "this agent's"} transcript can't be read yet: Claude Code and pi only.`);
+  const transcript = find(cwd, terminal);
+  if (!transcript) throw new Error(`no ${name} transcript found for ${cwd}.`);
+  const { messages, lines } = readTranscript(transcript);
+  const from = since?.transcript === transcript && since.cursor <= lines ? since.cursor : 0;
+  return { name, transcript, lines, from, ...digest(messages.filter((m) => m.line >= from)) };
+}
 
-  const dir = join(t.root, ".agents", "tasks");
-  mkdirSync(dir, { recursive: true });
-  ensureIgnored(t.root);
-  const out = join(dir, ".summary", `${t.key}.json`);
-  const lock = `${out}.lock`;
-  if (existsSync(lock) && Date.now() - mtime(lock) < 5 * 60_000) throw new Error("A summary of this task is already being written.");
+// What a summary is written over, where the notes are: the last one, and the developer's notes for the task.
+function context({ root, key, file, section }) {
+  const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
+  let notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
+  if (section) notes = notes.split(/\n(?=## )/).find((s) => s.startsWith(`## ${section}\n`)) ?? "";
+  return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
+}
+
+// The summary, or what the failed run answered, beside the notes.
+function store({ root, key, summary, error }) {
+  ensureIgnored(root);
+  const dir = join(root, ".agents", "tasks", ".summary");
+  if (summary) writeAtomic(join(dir, `${key}.json`), JSON.stringify(summary, null, 2));
+  else writeAtomic(join(dir, `${key}.error`), error ?? "");
+  return { stored: true };
+}
+
+const DATA = { read, context, store };
+
+const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
+const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
+
+// One agent's own summary, updated with its work since `prev` (that agent's last one).
+function partPrompt(t, notes, prev, w, several) {
+  return [
+    `You keep a short summary of an AI coding agent's work${several ? ` (the agent ${who(w)}, one of several on this task)` : ""}, for the developer who reviews it.`,
+    prev ? "Update the previous summary with the agent's work since then. Return the whole summary:" : "Summarize the agent's work so far:",
+    "- goal: one or two sentences.",
+    "- steps: the plan, at most 7, each done, now or todo.",
+    "- decisions: at most 8. kind decision = a choice the agent made; assumption = something it assumed without confirmation, worded so a reviewer knows what to check; you_said = the developer's own instruction or answer, briefly quoted.",
+    "- notDone: at most 5: skipped tests, TODOs, open questions, risks.",
+    "- planFile: the plan file's path if one was written, else empty.",
+    "Plain words, each item under 140 characters. Where the developer's notes say what the task is, follow them. Never invent.",
+    `\nTask: ${t.title}`,
+    `\nPrevious summary:\n${brief(prev)}`,
+    `\nDeveloper's notes:\n${notes || "(none)"}`,
+    `\nFiles edited: ${w.edits.slice(0, 30).join(", ") || "none"}`,
+    `\nPlan files written: ${w.plans.join(", ") || "none"}`,
+    `\n${w.name} transcript${w.from ? " since the last summary" : ""}:\n${w.text}`,
+  ].join("\n");
+}
+
+// The task's summary from its agents' own.
+function compilePrompt(t, notes, parts) {
+  return [
+    "Several AI coding agents worked on one task. Combine the summaries of their work below into one summary of the task, for the developer who reviews it.",
+    "- goal: the task's goal, one or two sentences.",
+    "- steps: one plan for the task, at most 7, each done, now or todo. Merge steps that are the same.",
+    "- decisions: at most 8, those that matter most for a review, keeping the developer's own (you_said). Same kinds as in the summaries.",
+    "- notDone: at most 5, including where the agents' work overlaps or conflicts.",
+    "- planFile: a plan file's path if a summary gives one, else empty.",
+    "Plain words, each item under 140 characters. Say which agent did what, by its name, where it matters. Use only what the summaries say.",
+    `\nTask: ${t.title}`,
+    `\nDeveloper's notes:\n${notes || "(none)"}`,
+    ...parts.map((p) => `\nAgent ${who(p)} (${p.name}):\n${brief(p)}`),
+  ].join("\n");
+}
+
+// Each chosen agent's own summary brought up to date (all at once, each transcript read where its agent runs and
+// from where that agent's last one stopped), then with several, one run that compiles them into the task's. They
+// are kept with it as `parts`, by agent address, so the next run reads each agent from there; a new session in the
+// same terminal adds to its agent's. An agent that can't be read, or whose run fails, keeps its last summary and is
+// named; with none left, nothing changes.
+async function summarize(t) {
+  const n = t.notes;
+  const lock = join(APP, "data", "cc-tasks", `${createHash("sha1").update(`${n.on ?? ""}:${n.root}:${n.key}`).digest("hex").slice(0, 16)}.lock`);
+  if (existsSync(lock) && Date.now() - mtime(lock) < 10 * 60_000) throw new Error("A summary of this task is already being written.");
   writeAtomic(lock, String(process.pid));
   try {
-    const prev = readJson(out);
-    const { messages, lines } = readTranscript(transcript);
-    // Only what the agent did since the last summary of the same transcript; a new session starts from its beginning.
-    const from = prev?.transcript === transcript && prev.cursor <= lines ? prev.cursor : 0;
-    const work = digest(messages.filter((m) => m.line >= from));
-    if (!work.text) {
-      if (prev) { console.log("Nothing new since the last summary."); return; }
-      throw new Error(`The ${name} transcript has nothing to summarize yet.`);
+    const { prev, notes, notesFile } = at(n.on, "context", n);
+    const parts = Object.fromEntries(Object.entries(prev?.parts ?? {}).filter(([key]) => (t.present ?? []).includes(key)));
+    const done = [], missed = [];
+    for (const a of t.agents) {
+      try { done.push({ ...a, ...at(a.on, "read", { ...a, since: parts[a.key] && { transcript: parts[a.key].transcript, cursor: parts[a.key].cursor } }) }); } catch (e) { missed.push(`${a.label}: ${e.message}`); }
     }
-    const notesFile = join(dir, t.file);
-    let notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
-    if (t.section) notes = notes.split(/\n(?=## )/).find((s) => s.startsWith(`## ${t.section}\n`)) ?? "";
-    const prompt = [
-      "You keep a short summary of an AI coding agent's task, for the developer who reviews its work.",
-      prev ? "Update the previous summary with the agent's work since then. Return the whole summary:" : "Summarize the agent's work so far:",
-      "- goal: one or two sentences.",
-      "- steps: the plan, at most 7, each done, now or todo.",
-      "- decisions: at most 8. kind decision = a choice the agent made; assumption = something it assumed without confirmation, worded so a reviewer knows what to check; you_said = the developer's own instruction or answer, briefly quoted.",
-      "- notDone: at most 5: skipped tests, TODOs, open questions, risks.",
-      "- planFile: the plan file's path if one was written, else empty.",
-      "Plain words, each item under 140 characters. Where the developer's notes say what the task is, follow them. Never invent.",
-      `\nTask: ${t.title}`,
-      `\nPrevious summary:\n${prev ? JSON.stringify({ goal: prev.goal, planFile: prev.planFile, steps: prev.steps, decisions: prev.decisions, notDone: prev.notDone }) : "(none)"}`,
-      `\nDeveloper's notes:\n${notes.slice(0, 4000) || "(none)"}`,
-      `\nFiles edited: ${work.edits.slice(0, 30).join(", ") || "none"}`,
-      `\nPlan files written: ${work.plans.join(", ") || "none"}`,
-      `\n${name} transcript${from ? " since the last summary" : ""}:\n${work.text || "(nothing yet)"}`,
-    ].join("\n");
-    const { out: s, why, raw } = ask(t.ai, prompt, SCHEMA);
-    if (!s?.goal) {
-      writeAtomic(join(dir, ".summary", `${t.key}.error`), raw ?? "");
-      throw new Error(`The summary run failed: ${why ?? "the answer had no goal"}`);
+    if (!done.length) throw new Error(missed.join("; ") || "No agent to summarize.");
+    const fresh = done.filter((w) => w.text);
+    if (!fresh.length) {
+      if (prev) { console.log(missed.length ? `Nothing new. Left out ${missed.join("; ")}` : "Nothing new since the last summary."); return; }
+      throw new Error("The transcripts have nothing to summarize yet.");
     }
-    writeAtomic(out, JSON.stringify({ ...s, title: t.title, notes: notesFile, section: t.section, branch: t.branch,
-      agent: name, transcript, cursor: lines, runs: (prev?.runs ?? 0) + 1, updatedAt: Date.now() }, null, 2));
+    const several = done.length > 1;
+    const answers = await Promise.all(fresh.map((w) => ask(t.ai, partPrompt(t, notes, parts[w.key], w, several), SCHEMA)));
+    const failed = [];
+    fresh.forEach((w, i) => {
+      const { out, why, raw } = answers[i];
+      if (out?.goal) parts[w.key] = { ...out, label: w.label, name: w.name, branch: w.branch, transcript: w.transcript, cursor: w.lines };
+      else { failed.push({ why, raw }); missed.push(`${w.label}: its summary run failed: ${why ?? "the answer had no goal"}`); }
+    });
+    const fail = (what, { why, raw }) => {
+      at(n.on, "store", { root: n.root, key: n.key, error: (raw ?? "").slice(-8000) });
+      throw new Error(`${what}: ${why ?? "the answer had no goal"}`);
+    };
+    if (failed.length === fresh.length) fail("The summary run failed", failed[0]);
+    const now = done.filter((w) => parts[w.key]);
+    let s = parts[now[0].key];
+    if (now.length > 1) {
+      const compiled = await ask(t.ai, compilePrompt(t, notes, now.map((w) => parts[w.key])), SCHEMA);
+      if (!compiled.out?.goal) fail("Compiling the agents' summaries failed", compiled);
+      s = compiled.out;
+    }
+    at(n.on, "store", { root: n.root, key: n.key, summary: { goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone,
+      title: t.title, notes: notesFile, section: n.section, branch: t.branch, agents: now.map((w) => ({ label: w.label, name: w.name })), parts,
+      runs: (prev?.runs ?? 0) + 1, updatedAt: Date.now() } });
+    if (missed.length) console.log(`Left out ${missed.join("; ")}`);
   } finally {
     rmSync(lock, { force: true });
   }
@@ -292,15 +396,10 @@ const TICKET = JSON.stringify({
 
 // A ticket for work that has none, drafted from the agent's transcript (and the task's summary, when there is one).
 // Nothing is written or sent anywhere: the Create ticket dialog shows the draft for you to change.
-function draft(arg) {
-  const t = JSON.parse(arg);
-  const [name, find] = AGENTS[t.agent] ?? [];
-  if (!find) throw new Error(`A draft can't be written from ${t.agent ? `${t.agent}'s` : "this agent's"} transcript yet: Claude Code and pi only.`);
-  const transcript = find(t.cwd, t.terminal);
-  if (!transcript) throw new Error(`No ${name} transcript found for ${t.cwd}.`);
-  const work = digest(readTranscript(transcript).messages);
-  if (!work.text) throw new Error(`The ${name} transcript has nothing to go by yet.`);
-  const summary = t.root && t.key ? readJson(join(t.root, ".agents", "tasks", ".summary", `${t.key}.json`)) : null;
+async function draft(t) {
+  const work = at(t.on, "read", t);
+  if (!work.text) throw new Error(`The ${work.name} transcript has nothing to go by yet.`);
+  const summary = t.notes ? at(t.notes.on, "context", t.notes).prev : null;
   const prompt = [
     "Write a ticket for work a developer is doing with an AI coding agent, from the agent's transcript. A product manager will read it.",
     "- title: one line of at most 80 characters that says the outcome. No ticket key, no trailing period.",
@@ -312,42 +411,46 @@ function draft(arg) {
     `\nWhat the session is called: ${t.title || "(nothing)"}`,
     `\nSummary kept of the work:\n${summary ? JSON.stringify({ goal: summary.goal, steps: summary.steps, decisions: summary.decisions, notDone: summary.notDone }) : "(none)"}`,
     `\nFiles edited: ${work.edits.slice(0, 30).join(", ") || "none"}`,
-    `\n${name} transcript:\n${work.text}`,
+    `\n${work.name} transcript:\n${work.text}`,
   ].join("\n");
-  const { out, why } = ask(t.ai, prompt, TICKET);
+  const { out, why } = await ask(t.ai, prompt, TICKET);
   if (!out?.title) throw new Error(`The draft run failed: ${why ?? "the answer had no title"}`);
   console.log(JSON.stringify({ title: String(out.title).trim(), description: String(out.description ?? "").trim() }));
 }
 
 // An agent's first message, written from the issue it is started on (its description and comments, as Start read
 // them) rather than the issue pasted as it is.
-function firstPrompt(arg) {
-  const t = JSON.parse(arg);
+async function firstPrompt(t) {
   const prompt = [
     "Write the first message for an AI coding agent that is about to work on the issue below, in the developer's checkout of the code.",
     "Say what to achieve and why, what is already known or decided, the constraints, how to tell it is done, and anything it should ask or find out before changing code.",
     "Keep every fact the issue gives (names, numbers, links, quoted text); don't add any it doesn't. Plain Markdown, no greeting, at most 400 words.",
     `\nIssue: ${t.title}\n\n${String(t.issue ?? "").slice(0, 40_000)}`,
   ].join("\n");
-  const { out, why } = ask(t.ai, prompt, JSON.stringify({ type: "object", required: ["prompt"], properties: { prompt: { type: "string" } } }));
+  const { out, why } = await ask(t.ai, prompt, JSON.stringify({ type: "object", required: ["prompt"], properties: { prompt: { type: "string" } } }));
   if (!out?.prompt) throw new Error(`The prompt run failed: ${why ?? "the answer had no prompt"}`);
   console.log(JSON.stringify({ prompt: String(out.prompt).trim() }));
 }
 
-function clear(arg) {
-  const t = JSON.parse(arg);
+function clear(t) {
   const dir = join(t.root, ".agents", "tasks", ".summary");
   for (const f of [`${t.key}.json`, `${t.key}.error`]) rmSync(join(dir, f), { force: true });
   console.log("Summary cleared.");
 }
 
+const COMMANDS = { notes: (t) => console.log(ensureNotes(t)), summarize, clear, draft, prompt: firstPrompt };
+// notes and clear are file work only: with `on` the whole command runs there.
+const FORWARD = new Set(["notes", "clear"]);
+
 const [cmd, arg] = process.argv.slice(2);
 try {
-  if (cmd === "notes") console.log(ensureNotes(JSON.parse(arg)));
-  else if (cmd === "summarize") summarize(arg);
-  else if (cmd === "clear") clear(arg);
-  else if (cmd === "draft") draft(arg);
-  else if (cmd === "prompt") firstPrompt(arg);
+  const t = arg ? JSON.parse(arg) : {};
+  if (FORWARD.has(cmd) && t.on) {
+    const r = elsewhere(t.on, cmd, { ...t, on: null });
+    process.stdout.write(r.stdout);
+    if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
+  } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
+  else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
   else console.log("usage: cc-task.mjs notes <json> | summarize <json> | clear <json> | draft <json> | prompt <json>");
 } catch (e) {
   console.error(e.message);
