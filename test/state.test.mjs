@@ -57,6 +57,15 @@ test("a bare stage, as stored before stages had a time, is the oldest, and stays
   assert.deepEqual(sharedChanges(local, merged), { "cc.stage": { "linear:A-1": "ready", "linear:A-2": { stage: "review", at: 5 } } });
 });
 
+test("a stage of its own is any slug the settings give it, and nothing else", () => {
+  const s = state({ "linear:A-1": { stage: "code-review", at: 100 }, "linear:A-2": { stage: "In review", at: 100 },
+    "linear:A-3": { stage: "", at: 100 }, "linear:A-4": { stage: 7, at: 100 }, "linear:A-5": "qa" });
+  assert.deepEqual(s.stage, { "linear:A-1": { stage: "code-review", at: 100 }, "linear:A-5": { stage: "qa", at: 0 } });
+  // Another host may have stages this one doesn't: they merge like any other choice.
+  const mine = state({ "linear:A-1": { stage: "code-review", at: 100 } }), theirs = state({ "linear:A-1": { stage: "qa", at: 200 } });
+  assert.equal(merge(mine, theirs).stage["linear:A-1"].stage, "qa");
+});
+
 test("parents: the later choice wins, and No parent is a choice too", () => {
   const a = state({}, { "linear:A-2": "linear:A-1" }, { "linear:A-2": 100 });
   const b = state({}, { "linear:A-2": "linear:A-3" }, { "linear:A-2": 200 });

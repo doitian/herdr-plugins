@@ -1,12 +1,41 @@
 // One list of tasks from everything cc-sync fetched and every agent Herdr runs, each in a stage. No Herdr imports:
 // the sidebar passes the live data in, and test/tasks.test.mjs runs this under Node.
 
-// The workflow: start a task with an agent (To do → In progress), review what it did (In review), mark it Ready,
-// get its PR merged and out (Shipped). A task its tracker calls done is not listed. To do is shown last, under the work
-// that is under way; before it, Offline: tasks whose agents are all on a machine that can't be reached now.
-export const STAGES = [["progress", "In progress"], ["review", "In review"], ["ready", "Ready"], ["shipped", "Shipped"], ["offline", "Offline"], ["todo", "To do"]];
-// Where a task can be put by hand; In review is where it is without that.
-export const MANUAL = ["review", "ready", "shipped"];
+// The workflow: start a task with an agent (To do → In progress), review what it did, mark it ready, get its PR merged
+// and out. A task its tracker calls done is not listed. To do is shown last, under the work that is under way; before
+// it, Offline: tasks whose agents are all on a machine that can't be reached now.
+//
+// Where a task can be put by hand are settings' `stages`: [{ id, name, color }], in the order they follow. The first is
+// where a task is without a choice (In review: its agents have stopped, or it came back after one worked) and the
+// others hold until an agent works again. `id` is what shared "cc.stage" and the synced files keep, so a stage renamed
+// with its id keeps its tasks; one whose id is gone from the settings puts them in the first. These three are the
+// defaults, and what a Herdr app uses while its settings load (a mod can't import another's, so cc-sync/settings.js
+// carries them too, for the file it writes).
+export const DEFAULT_STAGES = [
+  { id: "review", name: "In review", color: "accent" },
+  { id: "ready", name: "Ready", color: "ansi2" },
+  { id: "shipped", name: "Shipped", color: "ansi5" },
+];
+const FIXED_STAGES = [["progress", "In progress"], ["offline", "Offline"], ["todo", "To do"]];
+const RESERVED = new Set(FIXED_STAGES.map(([id]) => id));
+
+// Settings' stages as stages: an id (from the name when it has none), a name, and a theme colour. Nothing usable is the
+// default three, since a task needs somewhere to come back to. An id is a slug of at most 32 characters, as state.js
+// keeps one.
+export function manualStages(stages) {
+  const out = [];
+  for (const s of Array.isArray(stages) ? stages : []) {
+    const name = String(s?.name ?? s?.id ?? "").trim();
+    const id = String(s?.id ?? name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/g, "");
+    // In progress, Offline and To do are not a task's to choose, and a second stage with an id would be ambiguous.
+    if (!name || !id || RESERVED.has(id) || out.some((o) => o.id === id)) continue;
+    out.push({ id, name, color: String(s?.color ?? "").trim() || "dim" });
+  }
+  return out.length ? out : DEFAULT_STAGES;
+}
+
+// The stages the list shows, in order: In progress, the manual ones, Offline and To do.
+export const stageList = (stages) => [FIXED_STAGES[0], ...stages.map(({ id, name }) => [id, name]), FIXED_STAGES[1], FIXED_STAGES[2]];
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "space";
@@ -50,21 +79,25 @@ const finished = (item) => item?.stateType === "completed" || item?.stateType ==
 
 // The agents' states come first, the most pressing one winning (an agent on an offline machine has none): an agent that needs you makes the task In progress
 // and marked `needsYou`, which lists it ahead of the rest there; else a working agent makes it In progress.
-// Otherwise Ready or Shipped if you put it there, until an agent works again: what it did then is to review, so the
-// task comes back In review. Without agents it stays where you put it. Otherwise In review with an agent (idle, or
-// finished), To do without one.
-// chosen: { stage, at }; an agent whose state changed after `at` has worked since. A bare stage (how it was first
-// stored) has no time and holds.
-function stageOf(agents, chosen) {
+// Otherwise any manual stage you put it in but the first holds, until an agent works again: what it did then is to
+// review, so the task comes back to the first one. Without agents it stays where you put it. Otherwise the first with
+// an agent (idle, or finished), To do without one.
+// manual: the manual stages' ids, in order. chosen: { stage, at }; an agent whose state changed after `at` has worked
+// since. A bare stage (how it was first stored) has no time and holds. A stage the settings no longer have is the first
+// one, and the task is movable there as in any stage you put it in: a task whose stage was taken away comes back to
+// it, with or without agents.
+function stageOf(agents, chosen, manual) {
   const at = (stage, movable = false, needsYou = false) => ({ stage, movable, needsYou });
   // An agent on a machine that is offline says nothing now: what Herdr last heard of it doesn't count.
   const here = agents.filter((a) => !a.offline);
   if (here.some((a) => a.status === "blocked")) return at("progress", false, true);
   if (here.some((a) => a.status === "working")) return at("progress");
-  const [stage, since] = typeof chosen === "string" ? [chosen, Infinity] : [chosen?.stage, chosen?.at ?? 0];
-  if ((stage === "ready" || stage === "shipped") && agents.every((a) => (a.since ?? 0) <= since)) return at(stage, true);
+  const [picked, since] = typeof chosen === "string" ? [chosen, Infinity] : [chosen?.stage, chosen?.at ?? 0];
+  if (picked && !manual.includes(picked)) return at(manual[0], true);
+  const stage = picked ?? manual[0];
+  if (manual.indexOf(stage) > 0 && agents.every((a) => (a.since ?? 0) <= since)) return at(stage, true);
   if (agents.length && !here.length) return at("offline");
-  return here.length ? at("review", true) : at("todo");
+  return here.length ? at(manual[0], true) : at("todo");
 }
 
 // Where a task's notes and summary live, in the repo of its first agent in one, one on this computer before one on a
@@ -90,12 +123,14 @@ const URGENCY = { blocked: 0, done: 1, working: 2, idle: 3 };
 const rank = (task, agents = task.agents) => [Math.min(4, ...agents.map((a) => (a.offline ? 4 : URGENCY[a.status] ?? 3))), task.item ? task.item.priority || 5 : 6, task.item?.dueDate || "9"];
 const byRank = (a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || String(a.rank[2]).localeCompare(String(b.rank[2]));
 
-// data: { linear, jira, github, repos, git, chosen, ignore, parents } from shared state; live: { agents, panes, spaces, links } from
+// data: { linear, jira, github, repos, git, chosen, stages, ignore, parents } from shared state; live: { agents, panes, spaces, links } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
 // task whatever its branch, or with "none" to no task but its own. git: { <repo key>: { branch, upstream, ahead, behind, changed } } as
-// cc-sync reads it, keyed like repos.
+// cc-sync reads it, keyed like repos. stages: settings' manual stages, as manualStages returns them.
 export function buildTasks(data, live) {
   const gh = data.github ?? {};
+  // A task put in a stage the settings no longer have is in the first one.
+  const manual = manualStages(data.stages).map((s) => s.id);
   // Settings' ignore list names tasks by key, short (fiber#931) or with the owner (nervosnetwork/fiber#931).
   const ignore = (Array.isArray(data.ignore) ? data.ignore : []).map((key) => String(key).trim().toLowerCase());
   const ignored = (item) => Boolean(item) && ignore.some((key) => named(item, key));
@@ -144,7 +179,7 @@ export function buildTasks(data, live) {
     task.prs = found.filter((p, n) => found.findIndex((q) => q.url === p.url) === n)
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
-    Object.assign(task, stageOf(agents, data.chosen?.[task.key]), { notes: notesOf(task, teams), rank: rank(task), parent: null, children: [] });
+    Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual), { notes: notesOf(task, teams), rank: rank(task), parent: null, children: [] });
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.
   }).filter((task) => !finished(task.item) && !ignored(task.item)).sort(byRank);
@@ -152,7 +187,7 @@ export function buildTasks(data, live) {
   // A task's parent is the one its tracker gives it (Linear's parent issue; Jira's parent, an Epic for a Story or a
   // Story for a Sub-task), when that one is listed too; else the one chosen here, data.parents:
   // { <child's key>: <parent's key> }. Two levels at most: a task that is someone's parent is nobody's child. A parent stands where the agents of the whole family put it (its own and its children's), with its own
-  // Ready or Shipped; its children stand with it, right after it in the list, each still marked by its own agents.
+  // stage chosen by hand; its children stand with it, right after it in the list, each still marked by its own agents.
   const byKey = new Map(all.map((task) => [task.key, task]));
   const chosen = { ...(data.parents ?? {}) }, tracked = new Set();
   for (const task of all) {
@@ -172,21 +207,21 @@ export function buildTasks(data, live) {
   for (const parent of all) {
     if (!parent.children.length) continue;
     const family = [...parent.agents, ...parent.children.flatMap((child) => child.agents)];
-    Object.assign(parent, stageOf(family, data.chosen?.[parent.key]), { rank: rank(parent, family), family });
+    Object.assign(parent, stageOf(family, data.chosen?.[parent.key], manual), { rank: rank(parent, family), family });
     // `own` is what a child's mark shows: where its own agents alone would put it (To do, In progress, Offline),
-    // except that one whose agents have all stopped is reviewed, readied and shipped with its parent.
+    // except that one whose agents have all stopped stands in whatever manual stage its parent does.
     for (const child of parent.children) {
-      const own = stageOf(child.agents).stage;
-      Object.assign(child, { own: own === "review" && MANUAL.includes(parent.stage) ? parent.stage : own, stage: parent.stage, movable: false });
+      const own = stageOf(child.agents, undefined, manual).stage;
+      Object.assign(child, { own: own === manual[0] && manual.includes(parent.stage) ? parent.stage : own, stage: parent.stage, movable: false });
     }
   }
   return all.filter((task) => !task.parent).sort(byRank).flatMap((task) => [task, ...task.children]);
 }
 
-// Shared "cc.stage" once `key` is put in `stage` at `at`. In review is kept as a stage too, not as no entry: with
-// settings' `sync` it has to beat an older Ready another host still has. With `live` (the keys of the tasks there
-// are), those of tasks that are gone (a closed tab, a finished issue) drop out. A bare stage gets a time, from which
-// an agent's work ends it.
+// Shared "cc.stage" once `key` is put in `stage` at `at`. The first manual stage is kept as a stage too, not as no
+// entry: with settings' `sync` it has to beat an older later stage another host still has. With `live` (the keys of the
+// tasks there are), those of tasks that are gone (a closed tab, a finished issue) drop out. A bare stage gets a time,
+// from which an agent's work ends it.
 export function nextStage(prev, key, stage, live, at) {
   const next = Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => k !== key && (!live || live.has(k)))
     .map(([k, v]) => [k, typeof v === "string" ? { stage: v, at } : v]));

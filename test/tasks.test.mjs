@@ -1,7 +1,8 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, onBranch, sourceOf, nextStage, nextParents, placeOf, hostsOf } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, onBranch, sourceOf, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
 const prOf = (branch, state, repo = "acme/api") => ({ number: 1, title: "pr", url: "", repo, branch, state, ci: "pass", review: null });
@@ -262,4 +263,65 @@ test("an agent carries its program's icon, a glyph tinted or a picture", () => {
   const [first, second] = buildTasks({ repos: repos(2) }, l);
   assert.deepEqual([first.agents[0].icon, first.agents[0].tint], ["icons/claude.svg", false]);
   assert.deepEqual([second.agents[0].icon, second.agents[0].tint], ["icons/pi.svg", true]);
+});
+
+test("the stages you can move a task to are settings' own, in their order", () => {
+  const stages = [{ id: "review", name: "In review" }, { id: "testing", name: "Testing", color: "ansi4" }];
+  const of = (chosen, status = "idle", since = 100) => {
+    const l = live([status, "a-1-x"]);
+    l.agents[0].since = since;
+    const [task] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: { "linear:A-1": chosen }, stages }, l);
+    return [task.stage, task.movable];
+  };
+  assert.deepEqual(of(undefined), ["review", true]);
+  assert.deepEqual(of({ stage: "testing", at: 200 }), ["testing", true]);
+  assert.deepEqual(of({ stage: "testing", at: 200 }, "working", 300), ["progress", false]);
+  assert.deepEqual(of({ stage: "testing", at: 200 }, "idle", 300), ["review", true]);
+  // The first of the list is where a task is without a choice, whatever it is called.
+  const first = [{ id: "triage", name: "Triage" }, { id: "testing", name: "Testing" }];
+  const [task] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), stages: first }, live(["idle", "a-1-x"]));
+  assert.deepEqual([task.stage, task.movable], ["triage", true]);
+  assert.deepEqual(stageList(manualStages(first)).map(([id]) => id), ["progress", "triage", "testing", "offline", "todo"]);
+});
+
+test("a stage settings no longer have takes its tasks to the first one; a renamed one keeps them", () => {
+  const stages = [{ id: "review", name: "Reviewing" }, { id: "qa", name: "QA" }];
+  // of: the chosen stage, then its agent's state, when that agent last changed, and the machine it is on.
+  const of = (chosen, status = "idle", since = 100, machine = null) => {
+    const l = status ? live([status, "a-1-x"]) : live();
+    if (status) l.agents[0].since = since;
+    if (machine) l.spaces[0].machine = machine;
+    const [task] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: { "linear:A-1": chosen }, stages },
+      { ...l, offline: machine ? [machine] : [] });
+    return [task.stage, task.movable];
+  };
+  assert.deepEqual(of({ stage: "qa", at: 200 }), ["qa", true]); // its id is still there
+  assert.deepEqual(of({ stage: "ready", at: 200 }), ["review", true]); // Ready is gone: the first one, as one you put it in
+  assert.deepEqual(of({ stage: "shipped", at: 200 }, "idle", 100), ["review", true]);
+  assert.deepEqual(of("ready", "idle", 100), ["review", true]); // stored before stages had a time
+  // Also without an agent, and with all of them on a machine that can't be reached.
+  assert.deepEqual(of({ stage: "ready", at: 200 }, null), ["review", true]);
+  assert.deepEqual(of({ stage: "ready", at: 200 }, "idle", 100, "d9l"), ["review", true]);
+});
+
+test("a child whose agents stopped stands in its parent's stage, whatever the manual stages are", () => {
+  const data = { linear: { issues: [linear("A-1"), linear("A-2")] }, repos: repos(3), parents: { "linear:A-2": "linear:A-1" },
+    chosen: { "linear:A-1": { stage: "qa", at: 200 } }, stages: [{ id: "triage", name: "Triage" }, { id: "qa", name: "QA" }] };
+  const tasks = buildTasks(data, live(["idle", "a-1-x"], ["idle", "a-2-x"]));
+  assert.deepEqual(tasks.slice(0, 2).map((t) => [t.stage, t.own]), [["qa", undefined], ["qa", "qa"]]);
+});
+
+test("settings' stages get an id from their name, keep the first of a repeated id, and never leave a task without a stage", () => {
+  assert.deepEqual(manualStages([{ name: "Code review" }, { id: "Done", name: "Done" }, { name: "Code review" }, {}]),
+    [{ id: "code-review", name: "Code review", color: "dim" }, { id: "done", name: "Done", color: "dim" }]);
+  // In progress, Offline and To do are not a task's to choose.
+  assert.deepEqual(manualStages([{ name: "Offline" }, { id: "todo", name: "Later" }, { name: "QA" }]).map((s) => s.id), ["qa"]);
+  // An id is a slug of at most 32 characters, as state.js keeps one.
+  assert.equal(manualStages([{ name: `${"Work in progress ".repeat(4)}done` }])[0].id.length, 32);
+  for (const nothing of [undefined, null, [], "x", [{ name: "" }]])
+    assert.deepEqual(manualStages(nothing), DEFAULT_STAGES);
+});
+
+test("the stages a new settings file gets are cc-tasks' own defaults", () => {
+  assert.deepEqual(DEFAULTS.stages, DEFAULT_STAGES);
 });

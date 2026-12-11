@@ -1,6 +1,6 @@
-// Ready, Shipped and Set parent between hosts, peer to peer and on by itself (settings' `sync.enabled: false` turns
-// it off). Every `sync.everyMin` after the last round finished, and when the Tasks header's refresh is clicked, this
-// app merges, in state.js's syncPeers:
+// The stages chosen by hand and Set parent between hosts, peer to peer and on by itself (settings' `sync.enabled:
+// false` turns it off). Every `sync.everyMin` after the last round finished, and when the Tasks header's refresh is
+// clicked, this app merges, in state.js's syncPeers:
 //   - its own file, <app home>/command-center-state.json, which only it writes;
 //   - the own file of each remote this Herdr is connected to (`hc machine ls`), read there;
 //   - what other apps pushed here, <app home>/command-center-peers/<their host>.json, each written only by its host.
