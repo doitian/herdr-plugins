@@ -144,10 +144,12 @@ a summary of its agent's work.
   checkout), marks it set up, and opens a space with `focus: false`, whose terminal runs the setup command and then the
   agent with the job's `message` as its argument (a box you emptied has the issue read when it starts); a space on
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
-  (`{id, item, branch, at}`) for that message: `cc-sync` reads the whole issue, or has the agent settings' `ai.prompt`
-  names write the message from the issue, and answers in `cc.start.message` (`{id, message, error}`), which the box shows
-  and you edit. Coming back to the step with the other destination asks again (so does coming back after a read that
-  failed, which is also what an answer with a fallback message and an error counts as); the generated text goes while
+  (`{id, item, branch, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
+  `ai.prompt` names write the message from the issue, and answers in `cc.start.message` (`{id, message, error}`), which
+  the box shows and you edit. `until` is how long the dialog keeps waiting (a minute; five with an AI prompt writer), so
+  an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step with the other
+  destination asks again (so does coming back after a read that failed, which is also what an answer with a fallback
+  message and an error counts as); the generated text goes while
   the new one is read, so a Start before it arrives sends no message rather than the other destination's, and the box
   is refilled only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest
   one's. A tab job's fallback
@@ -273,7 +275,8 @@ a summary of its agent's work.
   answer, not the exit code. Fetch a PR's head without `+`, or a local branch of the same name loses its commits.
 - Compare queued jobs by id: two reads of shared state are not the same objects.
 - Agents differ in how they take a model and a first message: most `--model <model> <message>`, OpenCode 2.4
-  `--prompt <message>` with a model only under `opencode mini`. Check `--help` before adding one.
+  `--prompt <message>` with a model only under `opencode mini`, and Claude Code's message after `--` (it is yours to
+  edit, and one that starts with a dash mustn't turn into a flag). Check `--help` before adding one.
 - `exec` has no env option: pass variables with `env NAME=value sh -c …`. The setup's `sh` doesn't know shell
   functions or aliases, so the agent's command must be a program on the PATH.
 - Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu,

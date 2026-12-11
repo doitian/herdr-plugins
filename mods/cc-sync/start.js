@@ -16,7 +16,8 @@ import { composeMessage, commentsText } from "./message.js";
 const JOBS = "cc.start.jobs";
 // A job left in shared state this long waited for cc-sync to be mounted (another layout): the person has moved on.
 const JOB_TTL = 60 * 60_000;
-// An ask for a first message older than this is a dialog that closed before it was answered.
+// An ask without the dialog's own deadline was meant to be answered within this long: a dialog that closed first
+// leaves it behind.
 const ASK_TTL = 60_000;
 
 const jobs = () => shared(JOBS) ?? [];
@@ -85,7 +86,9 @@ async function firstMessage(item, branch, settings) {
 // minimal interface, `opencode mini`.
 function agentArgv({ key, run }, { mode, model, message }) {
   if (key === "opencode") return [...run, ...(model ? ["mini", "--model", model] : []), "--prompt", message];
-  return [...run, ...(key === "claude" && mode ? ["--permission-mode", mode] : []), ...(model ? ["--model", model] : []), message];
+  // `--` ends the options first: the message is yours to edit, so one that starts with a dash is still the message and
+  // not a flag (`--help` would open the help instead of the issue).
+  return [...run, ...(key === "claude" && mode ? ["--permission-mode", mode] : []), ...(model ? ["--model", model] : []), ...(key === "claude" ? ["--"] : []), message];
 }
 
 // One job at a time: the person sees the space when it opens, not before.
@@ -127,7 +130,9 @@ export class StartJobs {
     // the newer one is taken next, so the tracker and an AI prompt writer are never asked twice at once.
     if (!ask || this.answered === ask.id || this.building) return;
     this.answered = ask.id;
-    if (Date.now() - (ask.at ?? 0) > ASK_TTL) return setShared("cc.start.ask", null);
+    // The dialog says how long it will wait for this (`until`, five minutes with an AI prompt writer): an ask past that
+    // is one whose dialog closed, not one that queued behind a slow build.
+    if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared("cc.start.ask", null);
     this.building = true;
     cx.spawn(async (cx) => {
       let answer;

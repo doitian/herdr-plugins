@@ -157,13 +157,15 @@ export default class Start extends View {
       this.message.set_value("");
       this.drafted = "";
     }
-    const item = props().item, id = `${Date.now()}-${item.identifier}`, writer = shared("cc.settings")?.ai?.prompt?.agent;
+    const item = props().item, writer = shared("cc.settings")?.ai?.prompt?.agent, wait = writer ? 300_000 : 60_000;
+    const id = `${Date.now()}-${item.identifier}`;
     this.reqId = id;
     this.askedWhere = this.where;
     this.messageState = "asking";
-    setShared("cc.start.ask", { id, at: Date.now(), item, branch: this.where === "worktree" ? branchOf(item) : "" });
+    // `until`: how long this dialog waits for it, so that cc-sync keeps an ask that queued behind a slow build.
+    setShared("cc.start.ask", { id, at: Date.now(), until: Date.now() + wait, item, branch: this.where === "worktree" ? branchOf(item) : "" });
     cx.spawn(async (cx) => {
-      for (let waited = 0; waited < (writer ? 300_000 : 60_000); waited += 250) {
+      for (let waited = 0; waited < wait; waited += 250) {
         // A destination that changed meanwhile has asked again: that answer is the one to show.
         if (this.reqId !== id) return;
         const answer = shared("cc.start.message");
