@@ -7,7 +7,7 @@ import * as fs from "fs/promises";
 export const JIRA_JQL = "assignee = currentUser() AND sprint in openSprints() ORDER BY rank ASC";
 
 export const DEFAULTS = {
-  repoRoots: null, // folders Start lists repos from; null: the parent folders of the repos open in Herdr
+  repoRoots: null, // folders Start lists repos from, here and on each machine (its own file's when it has one); null: the parent folders of the repos open in Herdr
   ignore: [], // tasks to leave out, by key as the sidebar shows it: "SC-1234", "fiber#931"
   notes: { editor: "nvim" }, // the command and arguments for Open notes and for this file; the file goes last
   // The models Start offers for an agent, by the agent's name as the dialog shows it ("Claude Code", "pi") or its

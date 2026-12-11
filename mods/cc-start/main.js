@@ -1,9 +1,9 @@
-// Start work on a task: pick the repo, the agent and its model, and cc-sync does the rest in the background (a
-// worktree on the task's branch, its setup, the whole issue as the agent's first message). props: { item, overlay }
+// Start work on a task: pick the host, the repo, the agent and its model, and cc-sync does the rest in the background
+// (a worktree on the task's branch, its setup, the whole issue as the agent's first message). props: { item, overlay }
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar } from "gpui-base";
-import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile } from "herdr";
+import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines } from "herdr";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 const MODES = [{ id: "plan", label: "Plan mode" }, { id: "auto", label: "Auto mode" }, { id: "manual", label: "Ask first" }];
@@ -37,23 +37,28 @@ function suggest(item, repos) {
     .sort((a, b) => b.name.length - a.name.length)[0] ?? null;
 }
 
-// The repos open as local spaces (the shown one's first), then every repo cc-sync found under the folders. A repo is
-// its main checkout, whichever of its worktrees is open: a new worktree's branch starts from the main checkout's HEAD.
+// The repos Start can pick, on this computer and on each machine Herdr reaches: the repos open as spaces (the shown
+// one's first), then every repo cc-sync found under the folders (a remote's own settings'). A repo is its main
+// checkout, whichever of its worktrees is open: a new worktree's branch starts from the main checkout's HEAD.
 function repoList() {
-  const known = shared("cc.repos") ?? {}, byMain = new Map();
+  const known = shared("cc.repos") ?? {}, byMain = new Map(), key = (machine, root) => `${machine ?? ""}:${root}`;
   for (const s of [...spaces()].sort((a, b) => Number(b.active) - Number(a.active))) {
-    if (s.machine) continue;
     const tabs = new Set(s.tabs.map((t) => t.id));
     for (const p of panes()) {
-      const repo = tabs.has(p.tab) && p.cwd ? known.byCwd?.[p.cwd] : null;
+      const repo = tabs.has(p.tab) && p.cwd ? known.byCwd?.[`${s.machine ? `${s.machine}:` : ""}${p.cwd}`] : null;
       if (!repo) continue;
-      const entry = byMain.get(repo.main) ?? { root: repo.main, name: repo.name, slugs: repo.slugs, open: true, space: null };
+      const at = key(s.machine, repo.main);
+      const entry = byMain.get(at) ?? { root: repo.main, name: repo.name, slugs: repo.slugs, machine: s.machine ?? null, open: true, space: null };
       // "New tab in the repo" goes to the space that is on the main checkout itself.
       if (repo.root === repo.main) entry.space ??= s.id;
-      byMain.set(repo.main, entry);
+      byMain.set(at, entry);
     }
   }
-  return [...byMain.values(), ...(known.list ?? []).filter((r) => !byMain.has(r.root))];
+  for (const r of known.list ?? []) {
+    const at = key(r.machine, r.root);
+    if (!byMain.has(at)) byMain.set(at, { root: r.root, name: r.name, slugs: r.slugs, machine: r.machine ?? null, open: false, space: null });
+  }
+  return [...byMain.values()];
 }
 
 export default class Start extends View {
@@ -64,6 +69,9 @@ export default class Start extends View {
     this.where = "worktree";
     this.agent = last.agent ?? "claude";
     this.mode = last.mode ?? "plan";
+    // Start where you are: the space you are in, else the host you started on last.
+    const active = spaces().find((s) => s.active);
+    this.host = active ? active.machine ?? "" : typeof last.host === "string" ? last.host : "";
     this.models = saved("models", {});
     this.move = (item.provider === "linear" || item.provider === "jira") && item.stateType !== "started";
     this.agents = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
@@ -75,14 +83,28 @@ export default class Start extends View {
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
     this.extra = TextareaState.new({ rows: 3, placeholder: "Anything to add to the issue (optional)" });
     this.handle = cx.focus_handle();
+    this.asked = 0;
     cx.spawn(async (cx) => {
       setShared("cc.repos.scan", Date.now());
-      const menu = await menuApps();
-      const found = (await knownAgents().catch(() => [])).filter((a) => a.installed && !menu.has(a.key));
-      if (found.length) this.agents = [...found.map((a) => ({ key: a.key, name: a.name, run: a.run })), SHELL];
-      if (!this.agents.some((a) => a.key === this.agent)) this.pick(this.agents[0].key);
+      await this.loadAgents(this.host);
       cx.notify();
     });
+  }
+
+  // The agents installed on the host the work starts on: knownAgents asks that machine's own shell. A machine that
+  // didn't answer, or has none installed, leaves this computer's list. Only the latest ask counts, so an answer for a
+  // host that is no longer picked is dropped.
+  async loadAgents(host) {
+    const mine = ++this.asked;
+    const menu = await menuApps();
+    const found = (await knownAgents(host ? { on: host } : undefined).catch(() => [])).filter((a) => a.installed && !menu.has(a.key));
+    if (mine !== this.asked) return;
+    if (found.length) {
+      this.agents = [...found.map((a) => ({ key: a.key, name: a.name, run: a.run })), SHELL];
+      if (!this.agents.some((a) => a.key === this.agent)) this.pick(this.agents[0].key);
+      return;
+    }
+    if (host) await this.loadAgents("");
   }
 
   pick(agent) {
@@ -97,18 +119,23 @@ export default class Start extends View {
     if (jobs.some((j) => `${j.item.provider}:${j.item.identifier}` === key))
       return notify({ title: `${label(item)} is already on its way`, level: "info", timeout: 4000 });
     const agent = this.agents.find((a) => a.key === this.agent), model = (this.models[this.agent] ?? "").trim();
-    localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode }));
+    localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode, host: repo.machine ?? "" }));
     localStorage.setItem("models", JSON.stringify(this.models));
-    setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, repoRoot: repo.root, space: repo.space ?? null,
+    setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
       branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, extra: this.extra.value().trim(), move: this.move }]);
-    notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branchOf(item)}` : `A tab in ${repo.name}`, level: "info", timeout: 5000 });
+    const host = repo.machine ? ` on ${repo.machine}` : "";
+    notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branchOf(item)}${host}` : `A tab in ${repo.name}${host}`, level: "info", timeout: 5000 });
   }
 
   render() {
     const t = theme();
     const item = props()?.item;
     if (!item) return div();
-    const repos = repoList(), suggested = suggest(item, repos);
+    const all = repoList();
+    // The machines Herdr reaches, this computer first: a worktree can be made and an agent started on any of them.
+    const hosts = ["", ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
+    const host = hosts.includes(this.host) ? this.host : "";
+    const repos = all.filter((r) => (r.machine ?? "") === host), suggested = suggest(item, repos);
     // Your pick, else the suggestion, else the first: the list fills in as cc-sync scans.
     const repo = repos.find((r) => r.root === this.repo) ?? suggested ?? repos[0] ?? null;
     const shown = repos.filter((r) => !this.query || r.name.toLowerCase().includes(this.query) || r.root.toLowerCase().includes(this.query));
@@ -117,13 +144,17 @@ export default class Start extends View {
     const agent = this.agents.find((a) => a.key === this.agent), listed = shared("cc.settings")?.models ?? MODELS;
     const names = [this.agent, agent?.name ?? ""].map((n) => n.toLowerCase());
     const offered = [...new Set(Object.entries(listed).filter(([name, list]) => names.includes(name.toLowerCase()) && Array.isArray(list)).flatMap(([, list]) => list.map(String)))];
-    const setup = (shared("cc.settings")?.worktree?.setup ?? "").trim();
+    // A worktree on another machine is set up with that machine's own command, which cc-sync publishes as "cc.hosts".
+    const remote = host ? shared("cc.hosts")?.[host] : null;
+    const setup = String((remote?.setup ?? shared("cc.settings")?.worktree?.setup) ?? "").trim();
+    const setupNote = remote?.error ? "; its settings can't be read there" : setup ? `; set up with ${setup}` : "";
+    const path = (r) => (r.machine ? r.root : tilde(r.root));
 
     const heading = (text) => div().pt(14).pb(6).text_size(11).font_medium().text_color(t.dim).child(text);
     const seg = (id, options, value, pick) => h_flex().p(3).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border).children(options.map((o) =>
       div().id(`${id}-${o.id}`).flex_1().py(6).rounded(6).text_center().text_size(12.5).cursor_pointer()
         .bg(value === o.id ? t.selected : t.background).text_color(value === o.id ? t.foreground : t.muted)
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { pick(o.id); cx.notify(); }).child(o.label)));
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { pick(o.id, cx); cx.notify(); }).child(o.label)));
     const button = (id, text, primary, action, enabled = true) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
@@ -139,6 +170,14 @@ export default class Start extends View {
       .child(div().pt(6).text_size(16).font_semibold().child(item.title))
       .child(heading("WHERE"))
       .child(seg("where", [{ id: "worktree", label: "New worktree" }, { id: "tab", label: "New tab in the repo" }], this.where, (v) => { this.where = v; }))
+      .when(hosts.length > 1, (el) => el
+        .child(heading("HOST"))
+        .child(seg("host", hosts.map((m) => ({ id: m || "local", label: m || "This computer" })), host || "local", (v, cx) => {
+          this.host = v === "local" ? "" : v;
+          this.repo = null;
+          // That machine's own agents, with this computer's list meanwhile.
+          cx.spawn(async (cx) => { await this.loadAgents(this.host); cx.notify(); });
+        })))
       .child(Input.new(this.filter).mt(8).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5))
       // overflow_y_scrollbar() would wrap the list and clip its border, so the frame and the scrolling list are separate.
       .child(div().mt(8).h(150).flex_none().relative().rounded(8).border_1().border_color(t.border).bg(t.background).overflow_hidden()
@@ -147,14 +186,14 @@ export default class Start extends View {
             .bg(repo === r ? t.selected : t.background).hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => { this.repo = r.root; cx.notify(); })
             .child(div().flex_none().text_size(12.5).text_color(repo === r ? t.foreground : t.muted).child(r.name))
-            .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(tilde(r.root)))
+            .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(path(r)))
             .when(Boolean(r.open), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.done).child("open")))
             .when(suggested === r, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.accent).child("suggested")))))
           .when(!repos.length, (el) => el.child(div().p(8).text_size(12).text_color(t.dim).child("Looking for repos… Open one as a space, or list folders in settings' repoRoots."))))
         .child(Scrollbar.vertical("repo-list").absolute().inset_0()))
       .child(div().pt(6).text_size(11.5).text_color(t.dim).child(!repo ? "Pick a repo"
-        : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${setup ? `; set up with ${setup}` : ""}`
-        : `In ${tilde(repo.root)}, on the branch it has checked out${repo.space ? "" : ", as a new space"}`))
+        : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${host ? ` on ${host}` : ""}${setupNote}`
+        : `In ${path(repo)}, on the branch it has checked out${repo.space ? "" : ", as a new space"}`))
       .child(heading("AGENT"))
       .child(seg("agent", this.agents.map((a) => ({ id: a.key, label: a.name })), this.agent, (v) => this.pick(v)))
       .when(this.agent === "claude", (el) => el.child(div().pt(8)).child(seg("mode", MODES, this.mode, (v) => { this.mode = v; })))

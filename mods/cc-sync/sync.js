@@ -14,20 +14,15 @@ import * as fs from "fs/promises";
 import { syncPeers, localTransport, sameState } from "./state.js";
 import { backoff } from "./backoff.js";
 import { DEFAULTS } from "./settings.js";
+import { hostInfo } from "./hosts.js";
 
 const FILE = "command-center-state.json";
 const INBOX = "command-center-peers";
-// A remote whose app home couldn't be found is asked again after this long, not every round.
-const RETRY = 60_000;
 // The wait after a round that brought something new.
 const FIRST = 60_000;
 
 const HELPER = () => `${appHome()}/mods/cc-sync/cc-state.mjs`;
 const message = (r) => (r?.stderr || r?.stdout || `exit ${r?.code}`).trim().split("\n")[0].slice(0, 200);
-// A remote's app home, as Herdr finds its own: HERDR_APP_HOME, else ~/.config/herdr-app. Node is there wherever
-// Command Center is installed; sh is the fallback for a remote that only runs herdr-core.
-const HOME_JS = 'const p=require("path"),o=require("os");process.stdout.write(process.env.HERDR_APP_HOME||p.join(o.homedir(),".config","herdr-app"))';
-const HOME_SH = 'printf %s "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"';
 // Who this app is in other apps' command-center-peers/: its host, and which app home there (WSL shares Windows' name).
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36);
 
@@ -37,7 +32,6 @@ export class StateSync {
     this.busy = false;
     this.next = 0;
     this.told = new Set();
-    this.homes = new Map();
     this.pushed = new Map();
     this.name = null;
     this.quiet = 0;
@@ -110,13 +104,10 @@ export class StateSync {
   }
 
   async home(machine) {
-    const known = this.homes.get(machine);
-    if (known?.home || (known && Date.now() < known.retry)) return known.home ?? null;
-    const ask = (program, args) => exec(program, args, { on: machine, timeout: 20_000 }).then((r) => (r.code === 0 ? r.stdout.trim() : ""), () => "");
-    const home = (await ask("node", ["-e", HOME_JS])) || (await ask("sh", ["-c", HOME_SH]));
-    this.homes.set(machine, home ? { home } : { retry: Date.now() + RETRY });
-    if (!home) this.warn(machine, new Error(`couldn't find Herdr's folder on ${machine}`));
-    return home || null;
+    const info = await hostInfo(machine);
+    if (info) { this.ok(machine); return info.appHome; }
+    this.warn(machine, new Error(`couldn't find Herdr's folder on ${machine}`));
+    return null;
   }
 
   async me() {

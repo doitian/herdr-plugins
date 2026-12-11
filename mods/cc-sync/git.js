@@ -1,16 +1,17 @@
 // Repo facts and the worktree setup command, shared by the fetcher, Start's jobs and the New worktree watcher.
 
-import { exec, appHome, home, readTextFile, window as appWindow, settings } from "herdr";
+import { exec, home, readTextFile, window as appWindow, settings } from "herdr";
 import { GIT_STATE_SCRIPT, parseGitState } from "./git-state.js";
+import { hostInfo } from "./hosts.js";
+import { setupArgv as buildSetupArgv } from "./setup-argv.js";
 
 // In a checkout's git folder once its setup has been started, so no worktree is set up twice.
 export const SETUP_DONE = "cc-setup-done";
 
 export const ok = async (program, args, opts) => (await exec(program, args, opts).catch(() => null))?.code === 0;
 export const quote = (s) => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
-// This computer's launcher shell is PowerShell on Windows outside WSL (Start's jobs run here, on local repos).
+// This computer's launcher shell is PowerShell on Windows outside WSL (Start's jobs run there, on local repos).
 export const windowsHost = () => appWindow()?.platform === "windows" && !settings().wsl;
-const pwshQuote = (s) => `'${s.replace(/'/g, "''")}'`;
 export const tilde = (p) => p.replace(home(), "~");
 
 // owner/name from a GitHub remote, in either spelling (git@github.com:o/n.git, https://github.com/o/n).
@@ -53,27 +54,17 @@ export async function gitState(root, on) {
   return r.code === 0 ? parseGitState(r.stdout) : null;
 }
 
-// Where Herdr's own New worktree puts checkouts: settings.json's worktrees.directory, default ~/.herdr/worktrees.
-export async function worktreesRoot() {
+// Where Herdr's own New worktree puts checkouts, on this computer or on `machine`: settings.json's
+// worktrees.directory, default ~/.herdr/worktrees. The file and the home `~` means are that machine's own.
+export async function worktreesRoot(machine) {
+  const info = await hostInfo(machine);
+  if (!info) throw new Error(`${machine} didn't answer.`);
   let directory = "~/.herdr/worktrees";
-  try { directory = JSON.parse((await readTextFile(`${appHome()}/settings.json`)) ?? "{}")?.worktrees?.directory || directory; } catch {}
-  return directory.trim().replace(/^~(?=\/|$)/, home()).replace(/\/+$/, "");
+  try { directory = JSON.parse((await readTextFile(`${info.appHome}/settings.json`, machine ? { on: machine } : undefined)) ?? "{}")?.worktrees?.directory || directory; } catch {}
+  return directory.trim().replace(/^~(?=\/|$)/, info.home).replace(/\/+$/, "");
 }
 
-// The setup command as a program to run in the new worktree, with the main checkout in $ROOT_WORKTREE_PATH. With
-// `then` (an agent and its first message), that starts in the same terminal once the setup succeeds; a failed
-// setup stops there, its output on screen. On a Windows host the setup is PowerShell text, run in the launcher's
-// own shell (Invoke-Expression), which exits after the agent so quitting it closes the tab.
-export function setupArgv(main, setup, then = [], windows = windowsHost()) {
-  if (windows) {
-    const head = `$env:ROOT_WORKTREE_PATH = ${pwshQuote(main)}\n${setup}`;
-    const script = then.length
-      ? `${head}\nif (-not $?) { Write-Host ''; Write-Host "Worktree setup failed (exit $LASTEXITCODE), so the agent wasn't started."; exit 1 }\n& ${then.map(pwshQuote).join(" ")}\nexit $LASTEXITCODE`
-      : head;
-    return ["Invoke-Expression", script];
-  }
-  const script = then.length
-    ? `${setup}\ncode=$?\nif [ $code -ne 0 ]; then echo; echo "Worktree setup failed (exit $code), so the agent wasn't started."; exit $code; fi\nexec "$@"`
-    : setup;
-  return ["env", `ROOT_WORKTREE_PATH=${main}`, "sh", "-c", script, "sh", ...then];
-}
+// The setup command as a program to run in the new worktree, with the main checkout in $ROOT_WORKTREE_PATH: "env
+// ROOT_WORKTREE_PATH=<main> sh -c '<setup>' …", or PowerShell on a Windows host. setup-argv.js builds it, and is
+// plain JavaScript so node --test covers its quoting; `windows` is this computer's unless a job starts on a machine.
+export const setupArgv = (main, setup, then = [], windows = windowsHost()) => buildSetupArgv(main, setup, then, windows);

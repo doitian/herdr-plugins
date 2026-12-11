@@ -4,7 +4,7 @@
 // settings' `sync`, keeps Ready, Shipped and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
-import { spaces, panes, terminals, theme, run, exec, shared, setShared, home, appHome, notify, nextCommand, checking, watchFolder } from "herdr";
+import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines } from "herdr";
 import * as fs from "fs/promises";
 import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
@@ -16,6 +16,7 @@ import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
 import { StateSync } from "./sync.js";
 import { backoff } from "./backoff.js";
+import { hostInfo, hostSettings } from "./hosts.js";
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -287,26 +288,43 @@ export default class Sync extends View {
     });
   }
 
-  // Every repo Start can pick: main checkouts up to three levels under settings' repoRoots, or when unset under the
-  // parent folders of the repos open in Herdr. -type d: a worktree's .git is a file, so only main checkouts are listed.
-  // Unforced, it only looks when those folders changed.
+  // Every repo Start can pick, on this computer and on each machine Herdr reaches: main checkouts up to three levels
+  // under settings' repoRoots (a remote's own file's, else this one's; `~` is the home of the machine asked). -type d:
+  // a worktree's .git is a file, so only main checkouts are listed. Unforced, it only looks when those folders changed.
   async scanRepos(force) {
-    const open = [...this.folders].filter(([key, repo]) => repo?.main && !key.includes(":")).map(([, repo]) => repo.main);
-    const roots = this.settings.repoRoots ?? [...new Set(open.map((main) => main.replace(/\/[^/]+$/, "")))].sort();
-    const prev = shared("cc.repos") ?? {};
+    const prev = shared("cc.repos") ?? {}, hosts = {};
+    const remotes = machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name);
+    // A machine's settings, or what went wrong reading them: a Start job there refuses rather than run this
+    // computer's setup, and the dialog says so.
+    const configs = new Map(await Promise.all(remotes.map(async (m) => [m, await hostSettings(m).then((settings) => ({ settings }), (e) => ({ error: String(e?.message ?? e) }))])));
+    const roots = {};
+    for (const machine of [null, ...remotes]) {
+      const own = machine ? configs.get(machine)?.settings ?? null : this.settings;
+      const open = [...this.folders].filter(([key, repo]) => repo?.main && (machine ? key.startsWith(`${machine}:`) : !key.includes(":"))).map(([, repo]) => repo.main);
+      const openRoots = [...new Set(open.map((main) => main.replace(/\/[^/]+$/, "")))].sort();
+      // A remote without a settings file of its own lists what this computer's settings name: the same folders, with
+      // ~ meaning that machine's home.
+      roots[machine ?? ""] = (own ?? this.settings).repoRoots ?? openRoots;
+      if (machine) hosts[machine] = configs.get(machine)?.error ? { error: configs.get(machine).error } : { setup: String((own ?? this.settings).worktree.setup ?? "").trim() };
+    }
+    if (!same(hosts, shared("cc.hosts") ?? {})) setShared("cc.hosts", hosts);
     if (!force && same(roots, prev.roots)) return;
     // Set before as well as after, so the tick doesn't start a second scan while this one runs.
     this.scannedAt = Date.now();
     const list = [];
-    if (roots.length) {
-      const script = 'find "$@" -maxdepth 3 -name .git -type d -not -path "*/node_modules/*" 2>/dev/null | while read -r g; do d=${g%/.git}; printf "%s\\t%s\\n" "$d" "$(git -C "$d" remote -v 2>/dev/null | tr "\\n" " ")"; done';
-      const r = await exec("sh", ["-c", script, "sh", ...roots.map((d) => d.replace(/^~(?=\/|$)/, home()))], { timeout: 30_000 }).catch(() => null);
+    const script = 'find "$@" -maxdepth 3 -name .git -type d -not -path "*/node_modules/*" 2>/dev/null | while read -r g; do d=${g%/.git}; printf "%s\\t%s\\n" "$d" "$(git -C "$d" remote -v 2>/dev/null | tr "\\n" " ")"; done';
+    await Promise.all([null, ...remotes].map(async (machine) => {
+      const info = await hostInfo(machine);
+      if (!info) return;
+      const dirs = (roots[machine ?? ""] ?? []).map((d) => d.replace(/^~(?=\/|$)/, info.home));
+      if (!dirs.length) return;
+      const r = await exec("sh", ["-c", script, "sh", ...dirs], { on: machine, timeout: 30_000 }).catch(() => null);
       for (const line of (r?.stdout ?? "").split("\n").filter(Boolean)) {
-        const [root, ...remotes] = line.split("\t");
-        list.push({ root, name: root.split("/").pop(), slugs: remotesOf(remotes.join(" ")).map((r) => r.slug) });
+        const [root, ...found] = line.split("\t");
+        list.push({ root, name: root.split("/").pop(), slugs: remotesOf(found.join(" ")).map((x) => x.slug), machine });
       }
-      list.sort((a, b) => a.name.localeCompare(b.name));
-    }
+    }));
+    list.sort((a, b) => a.name.localeCompare(b.name) || String(a.machine).localeCompare(String(b.machine)));
     this.scannedAt = Date.now();
     if (!same([roots, list], [prev.roots, prev.list])) setShared("cc.repos", { ...(shared("cc.repos") ?? {}), roots, list });
   }

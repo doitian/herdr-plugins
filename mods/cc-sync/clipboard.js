@@ -1,5 +1,6 @@
-// Copies text to the system clipboard with the first tool that fits, in the order ctrlc (~/.dotfiles) tries them:
-// wl-copy on Wayland (not WSL), pbcopy, xclip, then clip.exe (WSL). Needs sh, so not Herdr on Windows itself.
+// Copies text to the system clipboard of `on` (this computer for null) with the first tool that fits, in the order
+// ctrlc (~/.dotfiles) tries them: wl-copy on Wayland (not WSL), pbcopy, xclip, then clip.exe (WSL). Needs sh, so not
+// herdr-core on Windows itself.
 
 import { exec } from "herdr";
 
@@ -13,7 +14,7 @@ fi
 printf %s "$TEXT" | "$@"`;
 
 // Returns an error or "".
-export async function copyText(text) {
-  const r = await exec("sh", ["-c", `TEXT=$1; shift; ${COPY}`, "sh", text]).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+export async function copyText(text, on) {
+  const r = await exec("sh", ["-c", `TEXT=$1; shift; ${COPY}`, "sh", text], { on }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
   return r.code === 0 ? "" : `Couldn't copy: ${(r.stderr || `exit code ${r.code}`).trim()}`;
 }

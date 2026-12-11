@@ -68,9 +68,10 @@ a summary of its agent's work.
   for Linear a Team field and a chip per team, for Jira Project and Type fields and chips Story, Task, Bug, Chore
   where the project has them; a Title field; a 270 px Description box; a line saying what happens (or "Drafting from
   the agent's transcript…", "Creating…", or the error in `blocked`); Draft again, Cancel, Create in Linear/Jira.
-- **Start**, a 600 px dialog: the task's key, source and title; WHERE (New worktree | New tab in the repo), a repo
-  filter and a 150 px repo list ("open", "suggested"), a line saying the branch and the setup command; AGENT (every
-  installed agent, then Shell), for Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models`
+- **Start**, a 600 px dialog: the task's key, source and title; WHERE (New worktree | New tab in the repo), then
+  HOST (this computer | each machine Herdr reaches, when there is one), a repo filter and a 150 px repo list of that
+  host's repos ("open", "suggested"), a line saying the branch, the host and the setup command; AGENT (the agents
+  installed on that host, then Shell), for Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models`
   lists for that agent (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a three-row box for anything to add to the first message; "Move … to
   In Progress" for Linear and Jira; Cancel and Start.
 
@@ -127,9 +128,10 @@ a summary of its agent's work.
   the title open the browser.
 - A task's filter is its tracker; GitHub for a GitHub issue, a review, or an agent with a PR on its branch; No task
   for an agent with neither.
-- Start posts a job and closes. `cc-sync` makes the worktree (or reuses the branch's checkout), marks it set up,
-  reads the whole issue, and opens a space with `focus: false`, whose terminal runs the setup command and then the
-  agent with the issue as its argument. Toasts: "Starting …", "… is ready" (click to go there), "… didn't start".
+- Start posts a job and closes. `cc-sync` makes the worktree on the host the job names (or reuses the branch's
+  checkout), marks it set up, reads the whole issue, and opens a space with `focus: false`, whose terminal runs the
+  setup command and then the agent with the issue as its argument; a space on another machine is `space.new`'s
+  `machine`. Toasts: "Starting …", "… is ready" (click to go there), "… didn't start".
 - ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).
 
 ## Built from
@@ -141,6 +143,9 @@ a summary of its agent's work.
 - `cc-sync` (always shown, so always running; draws `chrome`):
   - `settings.js`: `command-center.json` with defaults; read when it changes (`watchFolder` on the app home) and each
     minute; published without tokens as `cc.settings`.
+  - `hosts.js`: a machine as herdr-core reaches it: its home and Herdr folder, asked once (`node -e` there, then
+    `sh`); its own `command-center.json`, read each time (`{repoRoots, worktree, …}`, null when it hasn't this app, a
+    read or parse error thrown); and whether its shell is PowerShell, asked once.
   - `linear.js`, `jira.js`, `github.js` → shared `cc.linear`, `cc.jira` (`{issues, at, running, error}`) and
     `cc.github` (`{issues, reviews, prs, …}`, one `gh api graphql` request: three searches, and the newest PR of
     every branch checked out in a terminal, per GitHub remote), each on its `everyMin`, or at once on
@@ -152,12 +157,14 @@ a summary of its agent's work.
     settings' `jira.customFields` names (PRD and Tech Design) through `/rest/api/3/field`, adds their ids to the
     search, and puts their values in each issue's `custom`.
   - `git.js`: per terminal folder, `git rev-parse` and `git remote -v` → shared `cc.repos.byCwd`
-    (`{root, main, name, slugs}`, every GitHub remote, origin first); a `find` under the repo folders →
-    `cc.repos.list` for Start. Every 15 s, that folder's checkout → shared `cc.git` (`{branch, upstream, ahead,
+    (`{root, main, name, slugs}`, every GitHub remote, origin first); a `find` under the repo folders, here and on each
+    machine whose layout is ready → `cc.repos.list` for Start (`{root, name, slugs, machine}`), and those machines'
+    own `worktree.setup` → `cc.hosts`. Every 15 s, that folder's checkout → shared `cc.git` (`{branch, upstream, ahead,
     behind, changed}`: what a prompt shows), read once per checkout however many terminals are in it.
-  - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done. `setup.js`: every 2 s, a new
-    local space on a fresh linked checkout under `worktrees.directory` with no `cc-setup-done` marker gets a shell
-    split below that runs the setup command and exits on success.
+  - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
+    (`exec`/`ok`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`). `setup.js`:
+    every 2 s, a new local space on a fresh linked checkout under `worktrees.directory` with no `cc-setup-done` marker
+    gets a shell split below that runs the setup command and exits on success.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree.
   - `sync.js`, unless settings' `sync.enabled` is false or in demo mode: backing off like GitHub up to `everyMin`
     (15), a round that set shared state or wrote its own file counting as one with something new; and at once on
@@ -170,8 +177,8 @@ a summary of its agent's work.
     atomic, only over what was read), and pushes it to each of those machines whose copy is out of date:
     `cc-state.mjs` (Node) writes `<their app home>/command-center-peers/<hostname>-<hash of this app home>.json`
     with `hc file write --on` to a temp file and `hc exec --on -- mv -f` (in place where there is no `mv`). A
-    machine's app home is asked once, with `node -e` there (`HERDR_APP_HOME`, else `~/.config/herdr-app`), then
-    `sh`. Failures toast once per distinct error and machine, and count as rounds with nothing new.
+    machine's app home is `hosts.js`'s, asked once, with `node -e` there (`HERDR_APP_HOME`, else `~/.config/herdr-app`),
+    then `sh`. Failures toast once per distinct error and machine, and count as rounds with nothing new.
 - `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test test/`); `main.js` draws it.
   `cc-task.mjs` (Node) makes the notes file, summarizes an agent's transcript, drafts a ticket, writes a first
   message and clears a summary. It always runs here; `on` names the machine a repo or agent is on. Its `read`

@@ -194,9 +194,11 @@ computer's own settings and state. The files never shrink: a choice for a task t
 
 **Start work** in a task's details (or **Start another** when it has agents) asks for:
 
-- the repo (the repos open in Herdr, then every repo under `repoRoots`; a GitHub task suggests its own), and a new
-  worktree or a new tab in the repo;
-- the agent: any agent Herdr knows is installed, or a shell;
+- the host, when Herdr reaches more than one computer (`hc machine ls`): this one, or another, where the agent then
+  runs. It starts on the host of the space you are in, else the one you last started on;
+- the repo there (the repos open in Herdr, then every repo under `repoRoots`; a GitHub task suggests its own), and a
+  new worktree or a new tab in the repo;
+- the agent: any agent Herdr knows is installed on that host, or a shell;
 - the model: typed, or one of the models listed for that agent in settings' `models` (Claude Code's `fable`,
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
@@ -205,11 +207,11 @@ computer's own settings and state. The files never shrink: a choice for a task t
 - anything to add to the first message;
 - for Linear and Jira, whether to move the issue to In Progress.
 
-The dialog closes at once. In the background, `cc-sync` makes the worktree where Herdr's own New worktree puts them
-(`<worktrees.directory>/<repo>/<branch>`, default `~/.herdr/worktrees`; a branch that already has a checkout opens
-that one), reads the whole issue (description and comments), and opens a space without taking the keyboard. A toast
-says when it is ready; click it to go there. A review gets a worktree on the PR's branch (fetched from
-`refs/pull/<number>/head`, fast-forward only, so a local branch of that name with commits of its own is opened as
+The dialog closes at once. In the background, `cc-sync` makes the worktree on that host, where Herdr's own New
+worktree puts them (`<worktrees.directory>/<repo>/<branch>`, default `~/.herdr/worktrees`; a branch that already has a
+checkout opens that one), reads the whole issue (description and comments), and opens a space there without taking the
+keyboard. A toast says when it is ready; click it to go there. A review gets a worktree on the PR's branch (fetched
+from `refs/pull/<number>/head`, fast-forward only, so a local branch of that name with commits of its own is opened as
 it is) and a first message asking for a review. A shell gets the prompt on the clipboard.
 
 Herdr's own start (the + menu, New worktree) picks an agent but has no model, first message or setup step, which
@@ -218,7 +220,9 @@ is why this dialog exists.
 ### Worktree setup
 
 A new worktree is set up with `worktree.setup` from the settings, run with `sh` in the worktree, with the repo's
-main checkout in `$ROOT_WORKTREE_PATH`. The default is:
+main checkout in `$ROOT_WORKTREE_PATH`; on another computer, that computer's own `command-center.json` says how (its
+`worktree.setup`, or this one's when it has no file of its own; one that can't be read stops the job rather than run
+the wrong command there). The default is:
 
 ```sh
 git-wta --setup "$ROOT_WORKTREE_PATH" .
@@ -262,7 +266,7 @@ than `cc-sync` see only whether a source is ready.
 
 | Key | Default | |
 |---|---|---|
-| `repoRoots` | `null` | folders Start lists repos from, three levels deep; `null`: the parent folders of the repos open in Herdr |
+| `repoRoots` | `null` | folders Start lists repos from, three levels deep, here and on each machine Herdr reaches (a machine with its own `command-center.json` uses that file's); `null`: the parent folders of the repos open in Herdr |
 | `ignore` | `[]` | tasks to leave out of the sidebar, by key as it shows them: `["SC-1234", "fiber#931"]` |
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
