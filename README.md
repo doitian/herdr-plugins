@@ -240,8 +240,8 @@ computer's own settings and state. The files never shrink: a choice for a task t
   it was read from, then the title, description and comments). They still count when the box is empty or still being
   read, since `cc-sync` writes the message then. An `ai.prompt` writer's prose has no ticket to drop, so that message has
   the PR pill only;
-- a Linear or Jira issue that isn't in a started state — Backlog and In Review too, not just To do — moves to In
-  Progress when the work starts;
+- a Linear or Jira issue that isn't started yet (Triage, Backlog or To do; one In Review or already In Progress stays
+  where it is) moves to In Progress when the work starts;
 
 The dialog closes at once. In the background, `cc-sync` makes the worktree on that host, where Herdr's own New
 worktree puts them (`<worktrees.directory>/<repo>/<branch>`, default `~/.herdr/worktrees`; a branch that already has a

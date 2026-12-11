@@ -83,6 +83,28 @@ test("an example's </issue> line, inside the description, does not end the tags 
   assert.equal(dropTicket(example, ticket), bare);
 });
 
+test("a whole example of the tags inside the description is payload, not the end", () => {
+  const example = [
+    '<issue identifier="SOL-8">',
+    "<title>Switch</title>",
+    "<description>",
+    "Keep that shape.",
+    '<issue identifier="X">',
+    "<description>",
+    "Body.",
+    "</description>",
+    "</issue>",
+    "</description>",
+    '<team name="Eng"/>',
+    "</issue>",
+  ].join("\n");
+  const text = [head, "Keep notes. My own words.", `${intro}\n\n${example}`].join("\n\n");
+  assert.equal(dropTicket(text, ticket), [head, "Keep notes. My own words."].join("\n\n"));
+  // An example that is not balanced never closes the block: the box is left alone.
+  const unbalanced = [head, tail, `${intro}\n\n${example.replace("</description>\n</issue>", "</issue>")}`].join("\n\n");
+  assert.equal(dropTicket(unbalanced, ticket), unbalanced);
+});
+
 test("blank lines you wrote are left as they are: only the seam is normalised", () => {
   const sample = [head, "Sample output:\n\n\nExpected 3 lines.", tail, ticket].join("\n\n");
   assert.equal(dropTicket(sample, ticket), [head, "Sample output:\n\n\nExpected 3 lines.", tail].join("\n\n"));

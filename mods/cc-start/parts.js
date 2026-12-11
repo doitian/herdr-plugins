@@ -23,16 +23,19 @@ const seam = (before, after) => {
   if (a.length && b.length && blank(a.at(-1)) && blank(b[0])) b.shift();
   return [...a, ...b];
 };
-// Where the tags end: the </issue> that closes the outer <issue>, not one that is part of the issue's own text (an
-// example of the format, say), which sits inside <description> or <comments>.
+// Where the tags end: the </issue> that closes the outer <issue>. The lines are counted rather than named, since the
+// issue's own text may hold a whole example of the format (<issue>, <description>, …, </description>, </issue>): its
+// tags go one level in and out, and only a </issue> back at the top closes the block. An unbalanced example never gets
+// there, so the box is left alone instead of being cut somewhere wrong.
+const OPEN = /^(?:<issue |<description>$|<comments>$)/;
+const CLOSE = /^(?:<\/description>|<\/comments>)$/;
 const closesAt = (lines, tags) => {
-  let inner = "";
+  let depth = 1; // the block's own <issue> is open
   for (let n = tags + 1; n < lines.length; n++) {
     const line = lines[n].trim();
-    if (inner) { if (line === `</${inner}>`) inner = ""; continue; }
-    if (line === "<description>") inner = "description";
-    else if (line === "<comments>") inner = "comments";
-    else if (line === "</issue>") return n;
+    if (OPEN.test(line)) depth++;
+    else if (CLOSE.test(line)) depth = Math.max(1, depth - 1);
+    else if (line === "</issue>") { depth--; if (depth === 0) return n; }
   }
   return -1;
 };
