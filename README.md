@@ -230,13 +230,16 @@ computer's own settings and state. The files never shrink: a choice for a task t
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
   starts as `opencode mini --model …`;
 - for Claude Code, plan mode, auto mode or ask first;
-- the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then the issue's title,
-  description and comments in tags, then what to do at the end. No branch: the worktree's branch is made before the
-  agent starts. `cc-sync` reads the issue when the box appears, so keep it as it is, edit it, or keep its first
-  paragraph and write your own;
-- the PR the message ends with, as a tick: `When done, open a PR titled "SOL-8: …" and stop.` (`that closes #57` for a
-  GitHub issue) is added to or dropped from the box by it, for work that has another delivery;
-- for Linear and Jira, whether to move the issue to In Progress.
+- the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then what to do at the
+  end, then the issue's title, description and comments in tags — last, so the ticket is the message's final paragraph.
+  No branch: the worktree's branch is made before the agent starts. `cc-sync` reads the issue when the box appears, so
+  keep it as it is, edit it, or keep its first paragraph and write your own;
+- two pills beside the box's heading, both on every time the dialog opens and shown while the box is empty or once the
+  issue is read: **PR**, the PR the message asks for (`When done, open a PR titled "SOL-8: …" and stop.`, `that closes
+  #57` for a GitHub issue), for work that has another delivery, and **Ticket**, the ticket in tags (the line on where
+  it was read from, then the title, description and comments). They still count when the box is empty or still being
+  read, since `cc-sync` writes the message then;
+- a Linear or Jira issue that isn't In Progress yet moves there when the work starts;
 
 The dialog closes at once. In the background, `cc-sync` makes the worktree on that host, where Herdr's own New
 worktree puts them (`<worktrees.directory>/<repo>/<branch>`, default `~/.herdr/worktrees`; a branch that already has a

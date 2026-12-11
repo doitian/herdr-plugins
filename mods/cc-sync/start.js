@@ -11,7 +11,7 @@ import { copyText } from "./clipboard.js";
 import { fullIssue as linearIssue } from "./linear.js";
 import { fullIssue as jiraIssue } from "./jira.js";
 import { fullIssue as githubIssue } from "./github.js";
-import { composeMessage, commentsText, prSentence } from "./message.js";
+import { composeMessage, commentsText, prSentence, ticketText } from "./message.js";
 
 const JOBS = "cc.start.jobs";
 // A job left in shared state this long waited for cc-sync to be mounted (another layout): the person has moved on.
@@ -55,15 +55,23 @@ async function fetchPr(main, item, on) {
   return (r.stderr || "").trim() || `Couldn't fetch PR #${item.number}.`;
 }
 
-// The agent's first message: the whole issue, read now, in the format message.js writes, and the sentence that asks for
-// the PR on its own (`pr`), for Start's dialog to toggle. A failed read still starts, saying what's missing; the error
-// is for the dialog to show, and "" when the read worked.
+// The agent's first message: the whole issue, read now, in the format message.js writes, in every combination of Start's
+// two checkboxes (`texts`: the PR sentence and the ticket, each in or out) and its `pr` sentence and `ticket` part, for
+// the dialog to swap or edit. One read, and one ai.prompt run, makes them all. A failed read still starts, saying what's
+// missing; the error is for the dialog to show, and "" when the read worked.
 async function firstMessage(item, settings) {
   if (item.provider === "review") {
-    return { pr: "", error: "", message: [`Review pull request ${item.identifier}: ${item.title}\n${item.url}`,
-      `This checkout is on its branch. Read the description and the diff (gh pr view ${item.number}, gh pr diff ${item.number}), then review it for correctness, risks and missing tests. Report what you find here; don't push, comment or approve unless asked.`].join("\n\n") };
+    const message = [`Review pull request ${item.identifier}: ${item.title}\n${item.url}`,
+      `This checkout is on its branch. Read the description and the diff (gh pr view ${item.number}, gh pr diff ${item.number}), then review it for correctness, risks and missing tests. Report what you find here; don't push, comment or approve unless asked.`].join("\n\n");
+    // A review asks for no PR and attaches no ticket: both texts are the same, and Start shows no checkbox for it.
+    return { texts: [true, false].flatMap((ticket) => [true, false].map((pr) => ({ pr, ticket, text: message }))), ticket: "", error: "", pr: "" };
   }
-  const pr = prSentence(item);
+  const sentence = prSentence(item);
+  // An agent's prose from the issue is the message itself, not the ticket in tags: there is no part for Start to drop.
+  const both = (full, written = "") => ({
+    texts: [true, false].flatMap((ticket) => [true, false].map((pr) => ({ pr, ticket, text: composeMessage(item, full, written, { pr, ticket }) }))),
+    ticket: written ? "" : ticketText(item, full), error: "", pr: sentence,
+  });
   let full = null, error = "";
   try {
     full = settings.demo ? { description: item.description ?? "", comments: [] }
@@ -71,8 +79,7 @@ async function firstMessage(item, settings) {
       : item.provider === "github" ? await githubIssue(item)
       : await linearIssue(settings.linear.apiKey, item.identifier);
   } catch (e) { error = String(e?.message ?? e).slice(0, 300); }
-  if (!full) return { message: composeMessage(item, null), error, pr };
-  if (!full) return composeMessage(item, branch, null);
+  if (!full) return { ...both(null), error };
   // With settings' ai.prompt naming an agent, that agent writes the message from the issue (cc-tasks' cc-task.mjs
   // prompt); if that fails, the issue goes as it is.
   const ai = settings.ai?.prompt;
@@ -83,8 +90,13 @@ async function firstMessage(item, settings) {
     const r = await exec("node", [`${appHome()}/mods/cc-tasks/cc-task.mjs`, "prompt", JSON.stringify({ ai, title: `${item.identifier}: ${item.title}`, issue })], { timeout: 240_000 }).catch(() => null);
     try { written = r?.code === 0 ? JSON.parse(r.stdout.trim().split("\n").pop()).prompt : ""; } catch {}
   }
-  return { message: composeMessage(item, full, written), error: "", pr };
+  return both(full, written);
 }
+
+// An answer's text as Start left its two checkboxes: the version with the PR sentence and the ticket, or without either.
+// An answer that predates them carries no `texts`, and the issue is read afresh rather than sent with what it names.
+const textOf = (answer, job) => (answer?.texts ?? [])
+  .find((v) => v.pr === (job.pr !== false) && v.ticket === (job.ticket !== false))?.text ?? "";
 
 // An agent's command with its model and first message. Most take `--model <model>` and the message as an argument;
 // Claude Code also its permission mode. OpenCode (2.4) takes the message as --prompt, and a model only in its
@@ -127,8 +139,8 @@ export class StartJobs {
   }
 
   // The message Start's dialog shows, so that you can edit it before Start: the dialog asks while it is open (shared
-  // "cc.start.ask": {id, item, at, until}) and reads the answer ("cc.start.message": {id, message, error, pr}). The
-  // build is here because the tokens are, and because a dialog's own tasks stop when it closes.
+  // "cc.start.ask": {id, item, at, until}) and reads the answer ("cc.start.message": {id, texts, ticket, error, pr}).
+  // The build is here because the tokens are, and because a dialog's own tasks stop when it closes.
   draft(cx, host) {
     const ask = shared("cc.start.ask");
     // One build at a time: an ask that a newer one replaced waits for this read to finish (its answer is dropped), and
@@ -140,7 +152,7 @@ export class StartJobs {
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared("cc.start.ask", null);
     this.building = true;
     const build = (async () => {
-      try { const m = await firstMessage(ask.item, host.settings); return { id: ask.id, message: m.message, error: m.error, pr: m.pr }; }
+      try { const m = await firstMessage(ask.item, host.settings); return { id: ask.id, texts: m.texts, ticket: m.ticket, error: m.error, pr: m.pr }; }
       catch (e) { return { id: ask.id, error: String(e?.message ?? e).slice(0, 300) }; }
     })();
     // Kept where a job can find it: Start before the answer arrives waits for this build instead of reading (and, with
@@ -212,9 +224,10 @@ export class StartJobs {
     }
     // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts. A dialog
     // still reading it, or waiting in the queue with its ask, hands that over by id (`askId`), so an early Start doesn't
-    // read the issue — and run an AI prompt writer — a second time.
-    const message = job.message?.trim() || (job.askId && (await this.answerOf(job.askId, cx))?.message)
-      || (await firstMessage(item, settings)).message;
+    // read the issue — and run an AI prompt writer — a second time. `pr` and `ticket` are Start's checkboxes: the answer's
+    // text is the one they pick.
+    const answered = job.message?.trim() ? null : job.askId ? await this.answerOf(job.askId, cx) : null;
+    const message = job.message?.trim() || textOf(answered, job) || textOf(await firstMessage(item, settings), job);
     let argv, copied = "";
     if (job.agent) {
       const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, message });

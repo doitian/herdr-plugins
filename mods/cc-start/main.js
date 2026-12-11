@@ -6,6 +6,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
+import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 const MODES = [{ id: "plan", label: "Plan mode" }, { id: "auto", label: "Auto mode" }, { id: "manual", label: "Ask first" }];
@@ -76,6 +77,7 @@ export default class Start extends View {
     const active = spaces().find((s) => s.active);
     this.host = active ? active.machine ?? "" : typeof last.host === "string" ? last.host : "";
     this.models = saved("models", {});
+    // A Linear or Jira issue that isn't started yet moves to In Progress when the work starts; GitHub has no such move.
     this.move = (item.provider === "linear" || item.provider === "jira") && item.stateType !== "started";
     this.agents = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
     this.repo = null;
@@ -85,9 +87,23 @@ export default class Start extends View {
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
     this.message = TextareaState.new({ rows: 12, placeholder: "Reading the issue…" });
-    // The box is the message, so the tick that adds or drops its PR sentence is drawn from what is in it.
-    this.message.on("change", (_e, cx) => cx.notify());
-    this.pr = "";
+    // The box is the message, so a checkbox with text in the box follows the text: the parts it carries are the last
+    // thing the box said, which is what an emptied box leaves them. Until there is an answer, and while the box is
+    // empty, both are checked, as they are whenever the dialog opens.
+    this.message.on("change", (_e, cx) => {
+      if (this.message.value().trim()) {
+        this.wantPr = this.prOn();
+        this.wantTicket = this.ticketOn();
+      }
+      cx.notify();
+    });
+    this.pr = ""; // the PR sentence, once cc-sync's answer names it
+    this.wantPr = true;
+    // The issue itself in the box: the line on where it was read from, then the tags (or the prose an agent wrote).
+    // `ticket` is that text, so a box you edited gets it added or dropped.
+    this.ticket = "";
+    this.wantTicket = true;
+    this.texts = []; // the answer's message for each pair of checkboxes, so an untouched box shows the right one
     // Whether the box holds cc-sync's answer yet: "asking", "done" or "failed" (Start reads the issue itself then).
     this.messageState = "asking";
     this.messageError = "";
@@ -147,6 +163,7 @@ export default class Start extends View {
   // answer, since a dialog's own tasks run only while it is open. One ask, and one more after a read that failed; none
   // once you have edited the box: your words are the message then. A read that fails, or an agent settings' ai.prompt
   // names that takes its time, leaves the box as it is and Start leaves cc-sync to read the issue when it starts.
+  // The answer carries the message for every pair of checkboxes, and the ticket part on its own, for editing.
   ask(cx) {
     const asked = this.reqId && this.messageState !== "failed";
     if (asked || !this.untouched()) return;
@@ -169,13 +186,16 @@ export default class Start extends View {
         const answer = shared("cc.start.message");
         if (answer?.id === id) {
           // An answer with a fallback message shows it, but counts as a failed read: going back asks again.
-          this.messageState = answer.message && !answer.error ? "done" : "failed";
+          this.messageState = !answer.error && answer.texts?.length ? "done" : "failed";
           this.messageError = answer.error ?? "";
           this.pr = answer.pr ?? "";
+          this.ticket = answer.ticket ?? "";
+          this.texts = answer.texts ?? [];
           // Anything typed while the issue was being read stays: it is the message now.
-          if (answer.message && this.untouched()) {
-            this.message.set_value(answer.message);
-            this.drafted = answer.message;
+          if (answer.texts?.length && this.untouched()) {
+            const said = this.version(this.wantPr, this.wantTicket);
+            this.message.set_value(said);
+            this.drafted = said;
           }
           return cx.notify();
         }
@@ -192,13 +212,50 @@ export default class Start extends View {
     return this.message.value().trim() === this.drafted.trim();
   }
 
-  // The PR sentence in the prompt, on or off: the box is the message, so this changes its text, and a tick drawn from
-  // the text says which it is. It counts as your edit, so nothing asked for later replaces it.
+  // The answer's message for a pair of checkboxes, as cc-sync composed it.
+  version(pr, ticket) {
+    return this.texts.find((v) => v.pr === pr && v.ticket === ticket)?.text ?? "";
+  }
+
+  // What each checkbox shows: while the box has text and the answer names the part, the text says (the PR sentence filled
+  // in, the tags edited), and an empty or unread box leaves it to the checkbox itself.
+  prOn() {
+    const text = this.message.value();
+    return this.pr && text.trim() ? hasPr(text) : this.wantPr;
+  }
+
+  ticketOn() {
+    const text = this.message.value();
+    return this.ticket && text.trim() ? hasTicket(text) : this.wantTicket;
+  }
+
+  // A checkbox flips from what it shows, so that a click always changes the box: `flip` swaps or edits from there.
   togglePr() {
-    if (!this.pr) return;
-    const text = this.message.value(), drop = text.includes(this.pr);
-    this.message.set_value(drop ? text.replace(this.pr, "").replace(/\n{3,}/g, "\n\n").trimEnd()
-      : [text.trimEnd(), this.pr].filter(Boolean).join("\n\n"));
+    const on = !this.prOn();
+    this.wantPr = on;
+    this.flip(this.pr, on, addPr, dropPr);
+  }
+
+  toggleTicket() {
+    const on = !this.ticketOn();
+    this.wantTicket = on;
+    this.flip(this.ticket, on, addTicket, dropTicket);
+  }
+
+  // A part of the message in or out, its checkbox just flipped to `on`. The box is the message, so this changes its
+  // text: an untouched box swaps the answer's texts, so it stays the answer's (a later ask may still refill it, and a
+  // Start still names its ask), while a text you wrote gets the part added or dropped and is your own from then on. An
+  // empty or unread box has nothing to change yet: the job carries the checkboxes for it.
+  flip(part, on, add, drop) {
+    const text = this.message.value();
+    if (!part || !text.trim()) return;
+    const said = this.version(this.wantPr, this.wantTicket);
+    if (this.untouched() && said && said !== text) {
+      this.message.set_value(said);
+      this.drafted = said;
+      return;
+    }
+    this.message.set_value(on ? add(text, part) : drop(text, part));
   }
 
   // What the box holds, said under it.
@@ -221,6 +278,8 @@ export default class Start extends View {
     localStorage.setItem("models", JSON.stringify(this.models));
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
       branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, message: this.message.value().trim(),
+      // What the message carries: cc-sync composes it that way when the box has none to send.
+      pr: this.wantPr, ticket: this.wantTicket,
       // The ask only while it is still being read, and the box is as it left it: a box you emptied, or a draft of the
       // other destination, must not come back from the answer it already got.
       askId: this.messageState === "asking" && this.untouched() ? this.reqId : "", move: this.move }]);
@@ -265,12 +324,10 @@ export default class Start extends View {
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
       .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled && action(cx)).child(text);
-    // A tick and its label: what the message carries, or which tracker move it asks for.
-    const tick = (id, top, text, on, action) => h_flex().id(id).pt(top).gap(8).items_center().cursor_pointer()
-      .on_click((_e, cx) => { action(); cx.notify(); })
-      .child(div().size(14).rounded(3).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
-        .text_size(10).text_color(t.accent_foreground).text_center().child(on ? "✓" : ""))
-      .child(div().text_size(12.5).child(text));
+    // A pill that adds or drops a part of the message, drawn as the task list's filters are: short labels, one row.
+    const pill = (id, text, on, action) => h_flex().id(id).flex_none().h(24).px(10).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
+      .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { action(); cx.notify(); }).child(text);
     // A step's content is laid out afresh: it fits again until it says otherwise.
     const go = (step, cx) => { this.step = step; this.fieldsFit = true; if (step === 2) this.ask(cx); cx.notify(); };
 
@@ -325,11 +382,19 @@ export default class Start extends View {
               .children(offered.map((m, n) => div().id(`model-${n}`).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
                 .border_color(model === m ? t.accent : t.border).text_color(model === m ? t.accent : t.muted).hover((s) => s.bg(t.hover))
                 .on_click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); }).child(m))))))
-          .child(heading(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS" : "FIRST MESSAGE"))
+          // The heading, and beside it what the message carries as two pills drawn like the task list's filters: shown
+          // while the box is empty (an empty box is composed from them at Start) and once the answer names their part; a
+          // box you have written in hides the ones the answer hasn't named, since they could not change it.
+          .child(h_flex().pt(14).pb(6).gap(8).items_center()
+            .child(div().text_size(11).font_medium().text_color(t.dim).child(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS" : "FIRST MESSAGE"))
+            .child(div().flex_1())
+            .when(item.provider !== "review", (el) => el.children([
+              (this.pr || !this.message.value().trim()) && pill("pr", "PR", this.prOn(), () => this.togglePr()),
+              (this.ticket || !this.message.value().trim()) && pill("ticket", "Ticket", this.ticketOn(), () => this.toggleTicket()),
+            ].filter(Boolean))))
+          .child(div().pt(8))
           .child(div().h(240).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.message).size_full().text_size(12.5)))
           .child(div().pt(6).text_size(11.5).text_color(this.messageError || this.messageState === "failed" ? t.blocked : t.dim).child(this.messageNote(item)))
-          .when(Boolean(this.pr), (el) => el.child(tick("pr", 10, "Open a PR when done", this.message.value().includes(this.pr), () => this.togglePr())))
-          .when(item.provider === "linear" || item.provider === "jira", (el) => el.child(tick("move", 14, `Move ${item.identifier} to In Progress`, this.move, () => { this.move = !this.move; })))
           .child(div().pt(14).text_size(11.5).text_color(t.dim).child(summary))))
       .child(h_flex().pt(18).gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Starts in the background; a toast says when it's ready"))

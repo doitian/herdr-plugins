@@ -78,13 +78,16 @@ a summary of its agent's work.
   repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
   host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell), for
   Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models` lists for that agent
-  (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); a 240 px box holding the whole first message, in
-  Linear's prompt format (`Work on Linear issue SOL-8: <url>`, then the issue's title, description and comments in tags,
-  a line on where it was copied from, and the tail asking for notes and a PR — no branch, which the job makes before the
-  agent starts), filled from `cc.start.ask` when the step opens, with a line under it saying whether it is read yet, and
-  a tick that adds the tail's PR sentence to the box or drops it;
-  "Move … to In Progress" for Linear and Jira. A step's fields scroll when the window is too
-  short to hold them, so the buttons stay in reach on a small screen.
+  (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it,
+  drawn as the task list's filters are, both on when the step opens and shown while the box is empty or once the answer
+  names their part — `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where
+  it was read from, then the title, description and comments in tags); then a 240 px box holding the whole first message,
+  in Linear's prompt format (`Work on Linear issue SOL-8: <url>`, then the tail asking for notes and a PR, a line on
+  where it was copied from, and the issue's title, description and comments in tags last — no branch, which the job makes
+  before the agent starts), filled from `cc.start.ask` when the step opens, with a line under it saying whether it is
+  read yet. A message an agent wrote with settings' `ai.prompt` is its own prose rather than tags, so it has the first
+  pill only; a Linear or Jira issue moves to In Progress when the work starts. A step's fields scroll when the window is
+  too short to hold them, so the buttons stay in reach on a small screen.
 
 ## How it behaves
 
@@ -146,8 +149,10 @@ a summary of its agent's work.
   agent with the job's `message` as its argument (a box you emptied has the issue read when it starts); a space on
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
   (`{id, item, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
-  `ai.prompt` names write the message from the issue, and answers in `cc.start.message` (`{id, message, error, pr}`),
-  which the box shows and you edit, `pr` being the sentence the tick adds or drops. `until` is how long the dialog keeps
+  `ai.prompt` names write the message from the issue, and answers in `cc.start.message`
+  (`{id, texts, ticket, error, pr}`), which the box shows and you edit: `texts` is the message for each pair of the two
+  checkboxes (`{pr, ticket, text}`), `pr` the sentence and `ticket` the issue's part on its own, which a box you wrote
+  in gets added to or dropped from. `until` is how long the dialog keeps
   waiting (a minute; five with an AI prompt writer), so
   an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step after a read that
   failed asks again (which is also what an answer with a fallback message and an error counts as); the generated text
@@ -194,8 +199,11 @@ a summary of its agent's work.
     queued one can't be built on top of the message the job makes instead (a finished answer is also kept by its id for
     ten minutes, since another dialog's can replace the shared one first). It also answers `cc.start.ask` as
     `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL,
-    the issue in tags, the note and the tail. `prSentence` there is the tail's delivery sentence on
-    its own, which the answer carries as `pr` for Start's tick.
+    what to do at the end, the line on where it was read from, and the issue in tags last — with the PR sentence and the
+    ticket left out as the job's `pr` and `ticket` (Start's checkboxes) say. `prSentence` there is the tail's delivery
+    sentence on its own and `ticketText` the ticket's paragraphs, which the answer carries as `pr` and `ticket` for the
+    box; `texts` holds every combination of the two. A message an agent settings' `ai.prompt` wrote has its prose in
+    place of the tags, which no checkbox drops, so its `ticket` is empty.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
