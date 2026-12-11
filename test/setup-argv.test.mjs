@@ -1,4 +1,4 @@
-// node --test test/
+// node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setupArgv } from "../mods/cc-sync/setup-argv.js";

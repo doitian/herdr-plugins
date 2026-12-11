@@ -355,7 +355,7 @@ new, then twice as long after each run in a row that failed or brought nothing n
 | `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees, and with `sync` on keeps stages and parents the same between hosts |
 | `cc-start` | dialog | Start: repo, agent, model, first message |
 
-`node --test test/` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`) and of how hosts'
+`node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`) and of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`). `node scripts/check-syntax.mjs` checks that every JavaScript
 and JSON file parses.
 

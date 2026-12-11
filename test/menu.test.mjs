@@ -1,4 +1,4 @@
-// node --test test/
+// node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { APPS, checkLetters, menuAction, launchArgv } from "../mods/cc-new-menu/apps.js";

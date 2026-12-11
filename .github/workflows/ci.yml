@@ -39,4 +39,4 @@ jobs:
       - name: Every file parses
         run: node scripts/check-syntax.mjs
       - name: Tests
-        run: node --test test/
+        run: node --test
