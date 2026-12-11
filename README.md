@@ -360,7 +360,7 @@ stages and parents are merged (`mods/cc-sync/state.js`). `node scripts/check-syn
 and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26
-on Ubuntu, and Node 24 on Windows and macOS.
+on Ubuntu and Node 24 on Windows.
 
 Neither Linear, Jira nor GitHub reads go through Claude or cost anything. Two things write to a tracker, each only
 when you ask: moving an issue to In Progress (one Linear `issueUpdate`, or the Jira workflow transition to the first
