@@ -30,8 +30,9 @@ a summary of its agent's work.
     `border` line comes down from a parent's row and turns, with a 6 px corner, to each child's; it ends at the
     last. A parent has its children's count and a chevron (right while folded, down otherwise) at the end of
     its first line, and that count folds its children when clicked. First its agent's app icon from the program
-    table (14 px in an 18 px slot, as the builtin Agents panel leads a row; a task with no agent keeps the slot
-    empty) and its title, 13 px medium, with its mark at the end of the line: a spinner in `working` while an
+    table, or while no agent is on it its tracker's mark (`muted`, 13 px), in an 18 px slot (as the builtin Agents
+    panel leads a row; a task with neither keeps the slot empty) and its title, 13 px medium, with its mark at the
+    end of the line: a spinner in `working` while an
     agent works, else an 8 px dot, `blocked`
     when one needs you, `done` when one finished, else the stage's colour. Then in
     `dim` 11.5 px: who is on it (the tab's name or the agent's title, and the space; "3 agents"; for a task without
