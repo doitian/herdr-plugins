@@ -7,7 +7,7 @@
 // click on it); with props { link: {…} } or { parent: {…} } the popup that links an agent to a task, or gives a
 // task a parent; with props { create: {…} } the dialog that makes a ticket for an agent that has none.
 
-import { View, div, svg } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, window as appWindow } from "herdr";
 import { STAGES, MANUAL, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
@@ -135,6 +135,10 @@ const browse = (url) => {
 };
 
 const createTicket = (create) => openOverlay({ mod: "cc-tasks", kind: "dialog", width: 640, props: { create } });
+// The agent's icon from the app's program table: a one-color glyph in `color`, or a picture as it is.
+const pic = (a, size, color) => !a?.icon ? null
+  : div().flex_none().tooltip(a.program ?? a.app)
+    .child(a.tint ? svg(a.icon).size(size).text_color(color) : image(a.icon).w(size).h(size));
 const TYPES = ["Story", "Task", "Bug", "Chore"];
 
 function allTasks() {
@@ -636,6 +640,8 @@ export default class Tasks extends View {
               .on_mouse_down("left", stop).on_click(fold))
             .child(chevron ? svg(ICON(folded ? "chevron-right" : "chevron-down")).size(12).text_color(t[tone(task)] ?? t.dim) : mark(task)))
           .child(div().id(`title-${task.key}`).flex_1().min_w(0).truncate().text_size(13).font_medium().tooltip(task.title).child(task.title))
+          // The icons of the agent apps on it, one per app, before how many subtasks it has.
+          .children([...new Map(task.agents.map((a) => [a.app ?? a.icon, a])).values()].map((a) => pic(a, 12, t.muted)).filter(Boolean).slice(0, 3))
           // How many children it has, with a chevron that says whether they are shown; it folds them as the mark does.
           .when(kids > 0, (el) => el.child(h_flex().id(`fold-${task.key}`).flex_none().h(20).px(5).gap(3).items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
             .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(folded ? "Show its subtasks" : "Hide its subtasks").on_mouse_down("left", stop).on_click(fold)
@@ -762,11 +768,12 @@ export default class Tasks extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().w(10).flex_none().flex().justify_center().child(a.offline ? ui.dot("unknown")
           : a.status === "working" ? svg(ICON("spinner")).size(10).text_color(t.working).spin(900) : ui.dot(a.status === "idle" ? "dim" : a.status)))
+        .child(div().w(13).flex_none().flex().items_center().justify_center().when(Boolean(a.icon), (el) => el.child(pic(a, 13, t.foreground))))
         .child(div().flex_1().min_w(0).truncate().child(a.label))
         .when(Boolean(a.pr), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(`#${a.pr.number}`)))
         .child(div().flex_none().text_size(11.5).text_color(a.offline ? t.dim : a.status === "blocked" ? t.blocked : a.status === "done" ? t.done : t.dim)
           .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)))
-      .child(h_flex().pl(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
+      .child(h_flex().pl(39).gap(8).items_center().text_size(11.5).text_color(t.dim)
         .when(Boolean(a.machine), (el) => el.child(ui.host(a.machine, `${task.key}-${a.address}`)))
         .child(div().flex_none().max_w(190).truncate()
           .when(typeof a.branch === "string" && Boolean(a.branch), (el) => el.tooltip(a.branch))

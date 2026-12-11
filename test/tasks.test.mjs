@@ -254,3 +254,12 @@ test("an agent on another computer says which, one here doesn't", () => {
   assert.equal(placeOf({ spaceName: "api", machine: "d9l" }), "api on d9l");
   assert.deepEqual(hostsOf([{ machine: "d9l" }, { machine: null }, { machine: "d7l" }, { machine: "d9l" }]), ["d9l", "d7l"]);
 });
+
+test("an agent carries its program's icon, a glyph tinted or a picture", () => {
+  const l = live(["idle", "main"], ["idle", "main"]);
+  l.agents[0].program = { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false };
+  l.agents[1].program = { key: "pi", name: "Pi", icon: "icons/pi.svg", tint: true };
+  const [first, second] = buildTasks({ repos: repos(2) }, l);
+  assert.deepEqual([first.agents[0].icon, first.agents[0].tint], ["icons/claude.svg", false]);
+  assert.deepEqual([second.agents[0].icon, second.agents[0].tint], ["icons/pi.svg", true]);
+});

@@ -27,7 +27,7 @@
           "name": "webhook tests",
           "panes": [
             {
-              "app": "claude-code",
+              "app": "pi",
               "status": "idle",
               "screen": "backfill.txt",
               "title": "Webhook retry tests"

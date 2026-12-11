@@ -117,6 +117,7 @@ export function buildTasks(data, live) {
     // What cc-sync last read of its checkout: uncommitted files, and how far its branch is from its upstream.
     const git = pane?.cwd ? data.git?.[repoKey(pane.cwd, space.machine)] ?? null : null;
     const agent = { address: a.address, status: a.status, since: a.since ?? null, app: a.app ?? a.program?.key, program: a.program?.name,
+      icon: a.program?.icon ?? null, tint: a.program?.tint ?? true,
       space: space.id, spaceName: space.name, tab: tab.id, tabName: tab.name, machine: space.machine ?? null,
       offline: Boolean(space.machine) && (live.offline ?? []).includes(space.machine),
       // What tells it apart in a list: the tab's name, or for a tab nobody named, what the agent calls its work.

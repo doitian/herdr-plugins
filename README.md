@@ -94,8 +94,9 @@ Merged, checks, and review state.
 
 The sidebar shows one view at a time, picked in its header:
 
-- **Tasks**, the list. Each task is two or three lines: its title, then who is on it (and, for agents on another
-  computer, that computer's name as this Herdr knows it in `hc machine ls`), up to two of its labels, what
+- **Tasks**, the list. Each task is two or three lines: its title, with the icons of the agent apps on it at the
+  end, then who is on it (and, for agents on another computer, that computer's name as this Herdr knows it in
+  `hc machine ls`), up to two of its labels, what
   needs you ("needs you", "finished"), its priority and due date, and its key; then, for a task with a branch or a
   PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
@@ -106,7 +107,8 @@ The sidebar shows one view at a time, picked in its header:
   a ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
-  (click one to go to its terminal; **Start work** is here; each in two lines, its name, PR and status, then the
+  (click one to go to its terminal; **Start work** is here; each in two lines, its mark with the app's icon, its
+  name, PR and status, then the
   other computer it runs on, if any, its space, branch and git state, and its terminal's id as `hc` takes it from
   here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click). It shows
