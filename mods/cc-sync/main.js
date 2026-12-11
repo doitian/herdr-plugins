@@ -9,12 +9,13 @@ import * as fs from "fs/promises";
 import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
 import { github } from "./github.js";
-import { withDefaults, loadSettings } from "./settings.js";
+import { DEFAULTS, withDefaults, loadSettings } from "./settings.js";
 import { repoOf, remotesOf, gitState } from "./git.js";
 import { WorktreeSetup } from "./setup.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
 import { StateSync } from "./sync.js";
+import { backoff } from "./backoff.js";
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -22,9 +23,18 @@ const SOURCES = {
   github: { ready: () => true, read: (s, branches) => github(s.github.reviews, branches) },
 };
 const DEFAULT_BRANCHES = new Set(["main", "master", "develop", "trunk"]);
+// Every wait below counts from when the run before it finished, so a slow one is never started again on top of itself.
+// The settings file, read again this long after the last read (and at once when it is saved).
+const SETTINGS_EVERY = 60_000;
+// The repos Start lists, scanned again this long after the last scan.
 const RESCAN = 10 * 60_000;
 // A checkout's changes are the point of showing them: read them again this often, not with the sources.
 const GIT_EVERY = 15_000;
+// A source that has a new branch or link to ask about is read again this long after; so is one whose read failed.
+const SOON = 60_000;
+// These are read SOON after a read that brought something new, then twice as long after each one in a row that
+// failed or brought nothing new, up to their everyMin.
+const ADAPTIVE = new Set(["github"]);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // As cc-tasks keys a pane's folder: a remote space's folders are another machine's.
@@ -36,7 +46,8 @@ export default class Sync extends View {
     this.settingsPath = `${appHome()}/command-center.json`;
     this.loaded = false;
     this.busy = {};
-    this.started = {};
+    this.doneAt = {};
+    this.quiet = {};
     this.folders = new Map();
     this.refreshed = shared("cc.refresh") ?? 0;
     this.scanAsked = shared("cc.repos.scan") ?? 0;
@@ -45,14 +56,18 @@ export default class Sync extends View {
     this.creating = new CreateJobs();
     this.stateSync = new StateSync({ get: shared, set: setShared });
     if (checking()) return;
-    // Settings first, then the first tick: before they load, every source would look unconfigured.
+    // Settings first, then the rest: before they load, every source would look unconfigured.
     cx.spawn(async (cx) => {
       await this.readSettings();
       this.loaded = true;
       if (this.settings.demo) await this.loadDemo();
-      this.tick(cx);
+      for (;;) {
+        // One that fails mustn't end the loop: the next is a minute away all the same.
+        await this.tick().catch(() => null);
+        await cx.sleep(SETTINGS_EVERY);
+        await this.readSettings();
+      }
     });
-    cx.timer.every(60_000, (cx) => this.tick(cx));
     // The settings file is edited by hand: a save applies at once, not at the next tick.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -61,8 +76,10 @@ export default class Sync extends View {
         if (this.loaded && changed.some((path) => path === appHome() || path.endsWith("/command-center.json"))) { await this.readSettings(); cx.notify(); }
       }
     });
+    // What is due, looked at every 2 s; each job keeps its own time and runs one at a time.
     cx.timer.every(2000, (cx) => {
       if (!this.loaded) return;
+      if (!this.settings.demo) this.fetchDue(cx);
       this.jobs.check(cx, this);
       if (!this.settings.demo) this.creating.check(cx, this);
       if (!this.settings.demo) this.setup.check(cx, (this.settings.worktree.setup ?? "").trim());
@@ -80,8 +97,8 @@ export default class Sync extends View {
     });
   }
 
-  // The file is edited by hand, so it is read again when it changes and each minute; one that doesn't parse keeps
-  // the last good settings.
+  // The file is edited by hand, so it is read again when it changes and a minute after the last read; one that
+  // doesn't parse keeps the last good settings.
   // Tokens stay out of shared state (and so out of shared.json): other mods see only whether a source is ready.
   async readSettings() {
     const { settings, error } = await loadSettings(this.settingsPath);
@@ -115,45 +132,59 @@ export default class Sync extends View {
     for (const [key, value] of Object.entries(dated(demo.shared ?? {}))) setShared(key, value);
   }
 
-  tick(cx) {
-    if (!this.loaded) return;
-    cx.spawn(async (cx) => {
-      await this.readSettings();
-      const now = Date.now();
-      if (!this.settings.demo) for (const name of Object.keys(SOURCES)) {
-        const cfg = this.settings[name], state = shared(`cc.${name}`) ?? {};
-        // A source turned off, or without its token, shows nothing rather than its last list.
-        if (cfg.enabled === false || !SOURCES[name].ready(this.settings)) { if (Object.keys(state).length) setShared(`cc.${name}`, {}); continue; }
-        // A read that failed is tried again a minute later, not an interval later; so is GitHub once a terminal is
-        // on a branch it hasn't been asked about.
-        const soon = state.error || (name === "github" && JSON.stringify(this.branches()) !== this.askedBranches)
-          || (name === "jira" && JSON.stringify(this.linked()) !== this.askedLinked);
-        const wait = soon ? 60_000 : cfg.everyMin * 60_000;
-        if (now - Math.max(soon ? 0 : state.at ?? 0, this.started[name] ?? 0) >= wait) this.fetch(cx, name);
-      }
-      if (now - (this.scannedAt ?? 0) >= RESCAN) await this.scanRepos(true);
-    });
+  async tick() {
+    if (Date.now() - (this.scannedAt ?? 0) >= RESCAN) await this.scanRepos(true);
   }
 
+  // A source is read its everyMin after its last read finished. One whose read failed is tried again a minute after
+  // that, not an interval after; so is GitHub once a terminal is on a branch it hasn't been asked about, and Jira once
+  // an agent is linked to a key it hasn't read. GitHub instead waits 1, 2, 4, then every 8 minutes (its everyMin)
+  // while its reads fail or bring nothing new, and 1 minute again after one that does. After a restart, the last read
+  // is the one shared state remembers.
+  fetchDue(cx) {
+    const now = Date.now();
+    for (const name of Object.keys(SOURCES)) {
+      const cfg = this.settings[name], state = shared(`cc.${name}`) ?? {};
+      // A source turned off, or without its token, shows nothing rather than its last list.
+      if (cfg.enabled === false || !SOURCES[name].ready(this.settings)) { if (Object.keys(state).length) setShared(`cc.${name}`, {}); continue; }
+      if (this.busy[name]) continue;
+      const asking = (name === "github" && JSON.stringify(this.branches()) !== this.askedBranches)
+        || (name === "jira" && JSON.stringify(this.linked()) !== this.askedLinked);
+      const every = (Number(cfg.everyMin) > 0 ? Number(cfg.everyMin) : DEFAULTS[name].everyMin) * 60_000;
+      const wait = asking ? Math.min(SOON, every) : ADAPTIVE.has(name) ? backoff(this.quiet[name] ?? 0, SOON, every)
+        : state.error ? Math.min(SOON, every) : every;
+      const last = this.doneAt[name] ?? (state.error ? state.failedAt : state.at) ?? 0;
+      if (now - last >= wait) this.fetch(cx, name);
+    }
+  }
+
+  // The Tasks header's refresh: every source, and stages and parents with the other Herdr apps, now.
   refresh(cx) {
     if (this.settings.demo) return;
     for (const name of Object.keys(SOURCES)) if (this.settings[name].enabled !== false && SOURCES[name].ready(this.settings)) this.fetch(cx, name);
+    this.stateSync.now(cx, this.settings.sync);
   }
 
   fetch(cx, name) {
     if (this.busy[name]) return;
     this.busy[name] = true;
-    this.started[name] = Date.now();
     cx.spawn(async (cx) => {
       const key = `cc.${name}`, prev = shared(key) ?? {}, branches = this.branches(), linked = this.linked();
       setShared(key, { ...prev, running: true });
       // A failed read keeps the last good list: tasks stay linked to their agents meanwhile.
       try {
-        setShared(key, { ...(await SOURCES[name].read(this.settings, branches, linked)), at: Date.now(), running: false, error: null });
+        const data = await SOURCES[name].read(this.settings, branches, linked);
+        const news = Object.keys(data).some((k) => !same(data[k], prev[k]));
+        setShared(key, { ...data, at: Date.now(), running: false, error: null });
         if (name === "github") this.askedBranches = JSON.stringify(branches);
         if (name === "jira") this.askedLinked = JSON.stringify(linked);
+        this.quiet[name] = news ? 0 : (this.quiet[name] ?? 0) + 1;
       }
-      catch (e) { setShared(key, { ...prev, running: false, error: String(e?.message ?? e).slice(0, 160), failedAt: Date.now() }); }
+      catch (e) {
+        this.quiet[name] = (this.quiet[name] ?? 0) + 1;
+        setShared(key, { ...prev, running: false, error: String(e?.message ?? e).slice(0, 160), failedAt: Date.now() });
+      }
+      this.doneAt[name] = Date.now();
       this.busy[name] = false;
       cx.notify();
     });
@@ -249,7 +280,7 @@ export default class Sync extends View {
           // A read that failed keeps what was last known of that checkout rather than blinking it out.
           for (const key of keys) if (state ?? prev[key]) found[key] = state ?? prev[key];
         }));
-      } finally { this.gitBusy = false; }
+      } finally { this.gitAt = Date.now(); this.gitBusy = false; }
       // Sorted, so that reads finishing in another order publish the same thing and the sidebar isn't redrawn for it.
       const next = Object.fromEntries(Object.keys(found).sort().map((key) => [key, found[key]]));
       if (!same(next, prev)) setShared("cc.git", next);
@@ -264,6 +295,7 @@ export default class Sync extends View {
     const roots = this.settings.repoRoots ?? [...new Set(open.map((main) => main.replace(/\/[^/]+$/, "")))].sort();
     const prev = shared("cc.repos") ?? {};
     if (!force && same(roots, prev.roots)) return;
+    // Set before as well as after, so the tick doesn't start a second scan while this one runs.
     this.scannedAt = Date.now();
     const list = [];
     if (roots.length) {
@@ -275,6 +307,7 @@ export default class Sync extends View {
       }
       list.sort((a, b) => a.name.localeCompare(b.name));
     }
+    this.scannedAt = Date.now();
     if (!same([roots, list], [prev.roots, prev.list])) setShared("cc.repos", { ...(shared("cc.repos") ?? {}), roots, list });
   }
 

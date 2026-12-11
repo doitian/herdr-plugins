@@ -25,13 +25,15 @@ export const DEFAULTS = {
   create: { linear: { team: "" }, jira: { project: "", type: "Task" } },
   // Run with sh in each new worktree; $ROOT_WORKTREE_PATH is the repo's main checkout. "" turns it off.
   worktree: { setup: 'git-wta --setup "$ROOT_WORKTREE_PATH" .' },
-  github: { enabled: true, everyMin: 3, reviews: "direct" }, // reviews: "direct" (asked of you) or "all" (your teams too)
+  // everyMin is the longest wait: a minute after a read that brought something new, doubling while nothing changes.
+  github: { enabled: true, everyMin: 8, reviews: "direct" }, // reviews: "direct" (asked of you) or "all" (your teams too)
   linear: { enabled: true, everyMin: 15, apiKey: "" },
   // Jira custom fields to show in a task's Properties, by their Jira name; a URL value opens on click.
   jira: { enabled: true, everyMin: 15, site: "", email: "", apiToken: "", jql: JIRA_JQL, customFields: ["PRD", "Tech Design"] },
-  // Ready, Shipped and Set parent kept the same on every host through one hub's file. On the hub, machine "";
-  // elsewhere, the hub's name in `hc machine ls`. path "": command-center-state.json in the hub's app home.
-  sync: { enabled: false, machine: "", path: "", everySec: 5 },
+  // Ready, Shipped and Set parent kept the same in every Herdr app this one is connected to (`hc machine ls`) or that
+  // is connected to it: a minute after a round that brought something new, doubling while nothing changes up to
+  // everyMin, and when the Tasks header's refresh is clicked. On unless enabled is false.
+  sync: { enabled: true, everyMin: 15 },
   demo: false, // sample data and no fetching, for scripts/preview.mjs
 };
 

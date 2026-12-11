@@ -1,6 +1,7 @@
-// Ready, Shipped and Set parent between hosts (settings' `sync`): shared "cc.stage", "cc.parents" and
-// "cc.parentsAt" merged with one JSON file on the hub, newest entry per task. No Herdr imports: sync.js gives
-// syncOnce its transport and shared state, and test/state.test.mjs runs it under Node.
+// Ready, Shipped and Set parent between hosts: shared "cc.stage", "cc.parents" and "cc.parentsAt" merged with what
+// the other Herdr apps have, newest entry per task. Each app keeps its own file, which only it writes, and reads the
+// files of the others (see sync.js). No Herdr imports: sync.js gives syncPeers its files and shared state, and
+// test/state.test.mjs runs it under Node.
 //
 // The file: { version: 1, updatedAt, stage: { <key>: { stage, at } }, parents: { <child>: <parent> | "" },
 // parentsAt: { <child>: at } }. A stage of "review" and a parent of "" are kept, not deleted: they are how
@@ -98,26 +99,28 @@ export function sharedChanges(local, merged) {
   return out;
 }
 
-// One round. transport: { read() → the file's text, or null when it isn't there, and throws on anything else;
-// write(text) }. store: { get(key), set(key, value) }, shared state. Shared state is read after the file and set
-// before writing it, with nothing awaited between, so a choice made while the file is read or written isn't lost.
-// A host whose write another one overwrote still has its entries in shared state, and puts them back next round.
-export async function syncOnce(transport, store, now = Date.now) {
-  const text = await transport.read();
-  const file = parseFile(text, now());
-  if (!file) throw new Error("the state file is not a version 1 Command Center state file: fix or delete it");
+// One round. own: { read() → this app's file, or null when it isn't there; write(text) }. peers() → the other apps'
+// files, null for one that isn't there. store: { get(key), set(key, value) }, shared state. Shared state is read
+// after the files and set before writing, with nothing awaited between, so a choice made meanwhile isn't lost.
+// A peer's file that doesn't parse (half written, another version) is left out until it does; this app's own file
+// is only ever written by this app, so one that doesn't parse is written over.
+export async function syncPeers(own, peers, store, now = Date.now) {
+  const ownText = await own.read();
+  const texts = await peers();
   const at = now();
+  const mine = parseFile(ownText, at);
+  const theirs = texts.map((text) => parseFile(text, at));
   const local = { stage: store.get("cc.stage"), parents: store.get("cc.parents"), parentsAt: store.get("cc.parentsAt") };
-  const merged = merge(file, normalize(local, at));
+  const merged = [mine, ...theirs].filter(Boolean).reduce(merge, normalize(local, at));
   const changes = sharedChanges(local, merged);
   for (const [key, value] of Object.entries(changes)) store.set(key, value);
-  const write = !sameState(merged, file);
-  if (write) await transport.write(fileText(merged, at));
-  return { changed: Object.keys(changes), wrote: write };
+  const write = ownText === null || !mine || !sameState(merged, mine);
+  const text = write ? fileText(merged, at) : ownText;
+  if (write) await own.write(text);
+  return { changed: Object.keys(changes), wrote: write, state: merged, text, skipped: theirs.filter((f) => !f).length };
 }
 
-// The hub's own file, without starting node each round; fs is Herdr's (readFile, exists, writeTextFile), passed in.
-// fs has no rename: writeTextFile replaces the file atomically, and only if it is still what was read.
+// This app's own file, without starting node each round; fs is Herdr's (readFile, exists, writeTextFile), passed in.
 export function localTransport(path, fs) {
   let read = null;
   return {
@@ -130,7 +133,7 @@ export function localTransport(path, fs) {
     },
     write: async (text) => {
       try { await fs.writeTextFile(path, text, read); } catch (e) {
-        // A mirror wrote meanwhile: next round merges its file with what is still in shared state here.
+        // Something else wrote meanwhile (an earlier version's mirror): next round merges what is in it.
         const now = await fs.readFile(path, "utf8").catch(() => null);
         if (now === read) throw e;
       }

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import * as nodeFs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalize, parseFile, merge, sharedChanges, syncOnce, fileText, localTransport } from "../mods/cc-sync/state.js";
+import { normalize, parseFile, merge, sharedChanges, syncPeers, fileText, localTransport } from "../mods/cc-sync/state.js";
 
 const NOW = 1_000_000;
 const now = () => NOW;
@@ -18,18 +18,23 @@ function host(values = {}) {
   return { get: (k) => m.get(k), set: (k, v) => m.set(k, structuredClone(v)), all: () => Object.fromEntries(m) };
 }
 
-// The hub's file on disk. `writes` counts what was written; `offline` makes every call fail as an unreachable hub.
-function hub(text) {
-  const path = join(mkdtempSync(join(tmpdir(), "cc-state-")), "command-center-state.json");
-  if (text !== undefined) writeFileSync(path, text);
-  const t = { path, writes: 0, offline: false,
-    read: async () => {
-      if (t.offline) throw new Error("d7l is unreachable");
-      try { return readFileSync(path, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; }
-    },
-    write: async (s) => { if (t.offline) throw new Error("d7l is unreachable"); t.writes++; writeFileSync(path, s); } };
-  return t;
+// A Herdr app: its shared state, its own file on disk, and what other apps pushed into its command-center-peers/.
+function app(values = {}) {
+  const path = join(mkdtempSync(join(tmpdir(), "cc-app-")), "command-center-state.json");
+  const text = () => { try { return readFileSync(path, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw e; } };
+  const a = { ...host(values), path, text, inbox: new Map(), writes: 0,
+    own: { read: async () => text(), write: async (s) => { a.writes++; writeFileSync(path, s); } } };
+  return a;
 }
+
+// One round of `a`, connected to the apps in `remotes`: it reads their own files and pushes into their inboxes.
+async function round(a, remotes = []) {
+  const r = await syncPeers(a.own, async () => [...a.inbox.values(), ...remotes.map((b) => b.text())], a, now);
+  for (const b of remotes) b.inbox.set(a.path, r.text);
+  return r;
+}
+
+const sortedState = (o) => Object.fromEntries(Object.entries(o).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).sort())]));
 
 test("the later stage wins, from either side", () => {
   const local = state({ "linear:A-1": { stage: "ready", at: 100 }, "linear:A-2": { stage: "shipped", at: 300 } });
@@ -100,91 +105,74 @@ test("a missing file is empty; a corrupt, truncated or other version's file is n
     state({ "linear:A-1": { stage: "ready", at: 0 } }, { "linear:A-2": "linear:A-1" }, { "linear:A-2": 0 }));
 });
 
-test("a missing file is made from this host's choices", async () => {
-  const h = hub(), a = host({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 }, "tab:t1": { stage: "ready", at: 100 } } });
-  assert.deepEqual(await syncOnce(h, a, now), { changed: [], wrote: true });
-  const written = JSON.parse(readFileSync(h.path, "utf8"));
-  assert.deepEqual(written, { version: 1, updatedAt: NOW, stage: { "linear:A-1": { stage: "ready", at: 100 } }, parents: {}, parentsAt: {} });
-  // Nothing new: nothing written.
-  assert.deepEqual(await syncOnce(h, a, now), { changed: [], wrote: false });
+test("a missing own file is made from this app's choices, and nothing new writes nothing", async () => {
+  const a = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 }, "tab:t1": { stage: "ready", at: 100 } } });
+  assert.deepEqual((await round(a)).wrote, true);
+  assert.deepEqual(JSON.parse(a.text()), { version: 1, updatedAt: NOW, stage: { "linear:A-1": { stage: "ready", at: 100 } }, parents: {}, parentsAt: {} });
+  assert.deepEqual((await round(a)).wrote, false);
 });
 
-test("a corrupt file is never written over, and shared state is left as it was", async () => {
-  const before = { "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } };
-  for (const text of ['{"version":1,"stage":{"linear:A-2"', '{"version":7}']) {
-    const h = hub(text), a = host(before);
-    await assert.rejects(syncOnce(h, a, now), /not a version 1/);
-    assert.equal(readFileSync(h.path, "utf8"), text);
-    assert.equal(h.writes, 0);
-    assert.deepEqual(a.all(), before);
-  }
+test("an own file that doesn't parse is written over: only this app writes it", async () => {
+  const a = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
+  writeFileSync(a.path, '{"version":1,"stage":{"linear:A-2"');
+  assert.equal((await round(a)).wrote, true);
+  assert.deepEqual(parseFile(a.text(), NOW).stage, { "linear:A-1": { stage: "ready", at: 100 } });
 });
 
-test("with the hub offline, this host keeps working on its own and merges once it is back", async () => {
-  const h = hub(fileText(state({ "linear:A-9": { stage: "shipped", at: 50 } }), 50));
-  const a = host({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
-  h.offline = true;
-  await assert.rejects(syncOnce(h, a, now), /unreachable/);
-  assert.deepEqual(a.all(), { "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
-  h.offline = false;
-  await syncOnce(h, a, now);
+test("a peer's file that doesn't parse is left out, and the others still merge", async () => {
+  const a = app(), b = app({ "cc.stage": { "jira:SC-1": { stage: "shipped", at: 100 } } });
+  await round(b);
+  const r = await syncPeers(a.own, async () => ['{"version":7}', '{"version":1,"stage":{', b.text()], a, now);
+  assert.equal(r.skipped, 2);
+  assert.deepEqual(a.get("cc.stage"), { "jira:SC-1": { stage: "shipped", at: 100 } });
+});
+
+test("with a peer unreachable, this app keeps working on its own and merges once it is back", async () => {
+  const a = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } }), b = app({ "cc.stage": { "linear:A-9": { stage: "shipped", at: 50 } } });
+  await round(b);
+  await syncPeers(a.own, async () => [null], a, now);
+  assert.deepEqual(a.get("cc.stage"), { "linear:A-1": { stage: "ready", at: 100 } });
+  await round(a, [b]);
   assert.deepEqual(a.get("cc.stage"), { "linear:A-1": { stage: "ready", at: 100 }, "linear:A-9": { stage: "shipped", at: 50 } });
-  assert.deepEqual(parseFile(readFileSync(h.path, "utf8"), NOW).stage, a.get("cc.stage"));
 });
 
-test("two hosts that write over each other end with both choices and the same state", async () => {
-  const h = hub(fileText(state({ "linear:A-0": { stage: "ready", at: 10 } }), 10));
-  const a = host({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
-  const b = host({ "cc.parents": { "jira:SC-2": "jira:SC-1" }, "cc.parentsAt": { "jira:SC-2": 120 } });
-  // Both read the same file, then each writes: B's write loses A's.
-  const snapshot = readFileSync(h.path, "utf8");
-  const stale = { read: async () => snapshot, write: h.write };
-  await syncOnce(stale, a, now);
-  await syncOnce(stale, b, now);
-  assert.equal(parseFile(readFileSync(h.path, "utf8"), NOW).stage["linear:A-1"], undefined);
-  // The next round puts it back: A still has it.
-  await syncOnce(h, a, now);
-  await syncOnce(h, b, now);
-  const want = { "cc.stage": { "linear:A-0": { stage: "ready", at: 10 }, "linear:A-1": { stage: "ready", at: 100 } },
+test("apps linked one way (A to B, B to C) end with every choice, the same everywhere, and then stop writing", async () => {
+  const a = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
+  const b = app({ "cc.parents": { "jira:SC-2": "jira:SC-1" }, "cc.parentsAt": { "jira:SC-2": 120 } });
+  const c = app({ "cc.stage": { "linear:A-1": { stage: "shipped", at: 200 }, "github:x/y#3": { stage: "review", at: 50 } } });
+  // C has no remotes: it only hears what is pushed to it, and is only heard by being read.
+  for (let i = 0; i < 3; i++) { await round(a, [b]); await round(b, [c]); await round(c); }
+  const want = { "cc.stage": { "github:x/y#3": { stage: "review", at: 50 }, "linear:A-1": { stage: "shipped", at: 200 } },
     "cc.parents": { "jira:SC-2": "jira:SC-1" }, "cc.parentsAt": { "jira:SC-2": 120 } };
-  const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).sort())]));
-  assert.deepEqual(sorted(a.all()), want);
-  assert.deepEqual(sorted(b.all()), want);
-  const text = readFileSync(h.path, "utf8");
-  assert.deepEqual(parseFile(text, NOW), normalize({ stage: want["cc.stage"], parents: want["cc.parents"], parentsAt: want["cc.parentsAt"] }, NOW));
-  // And it stays put: neither writes again.
-  const writes = h.writes;
-  await syncOnce(h, a, now);
-  await syncOnce(h, b, now);
-  assert.equal(h.writes, writes);
-  assert.equal(readFileSync(h.path, "utf8"), text);
+  for (const x of [a, b, c]) assert.deepEqual(sortedState(x.all()), want);
+  const writes = [a.writes, b.writes, c.writes];
+  await round(a, [b]); await round(b, [c]); await round(c);
+  assert.deepEqual([a.writes, b.writes, c.writes], writes);
 });
 
-test("a choice made here after the other host's is kept, whichever writes last", async () => {
-  const h = hub();
-  const a = host({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
-  const b = host({ "cc.stage": { "linear:A-1": { stage: "review", at: 200 } } });
-  await syncOnce(h, b, now);
-  await syncOnce(h, a, now);
-  await syncOnce(h, b, now);
+test("a choice made after another app's wins, whichever app runs its round last", async () => {
+  const a = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
+  const b = app({ "cc.stage": { "linear:A-1": { stage: "review", at: 200 } } });
+  await round(b, [a]);
+  await round(a, [b]);
+  await round(b, [a]);
   assert.deepEqual([a.get("cc.stage")["linear:A-1"], b.get("cc.stage")["linear:A-1"]], [{ stage: "review", at: 200 }, { stage: "review", at: 200 }]);
 });
 
-test("a choice made while the file is being read is kept, in shared state and in the file", async () => {
-  const h = hub(fileText(state({ "linear:A-1": { stage: "ready", at: 100 } }), 100));
-  const a = host({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
-  const reading = { read: async () => {
-    const text = await h.read();
+test("a choice made while the files are read is kept, in shared state and in the own file", async () => {
+  const a = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } }), b = app({ "cc.stage": { "linear:A-1": { stage: "ready", at: 100 } } });
+  await round(b);
+  await syncPeers(a.own, async () => {
+    const text = b.text();
     a.set("cc.stage", { "linear:A-1": { stage: "shipped", at: 900 } });
-    return text;
-  }, write: h.write };
-  await syncOnce(reading, a, now);
+    return [text];
+  }, a, now);
   assert.deepEqual(a.get("cc.stage"), { "linear:A-1": { stage: "shipped", at: 900 } });
-  assert.deepEqual(parseFile(readFileSync(h.path, "utf8"), NOW).stage, { "linear:A-1": { stage: "shipped", at: 900 } });
+  assert.deepEqual(parseFile(a.text(), NOW).stage, { "linear:A-1": { stage: "shipped", at: 900 } });
 });
 
-// Herdr's fs on a real folder: writeTextFile writes only over the text it is given as expected (null: no file).
-function hubFs(path, fail = null) {
+// Herdr's fs on a real folder, for an app's own file: writeTextFile writes only over the text it is given as expected (null: no file).
+function ownFs(path, fail = null) {
   return {
     readFile: nodeFs.readFile,
     exists: (p) => nodeFs.access(p).then(() => true, () => false),
@@ -198,9 +186,9 @@ function hubFs(path, fail = null) {
   };
 }
 
-test("on the hub: a missing file reads as none and is made, and what is written reads back", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "cc-hub-")), "command-center-state.json");
-  const t = localTransport(path, hubFs(path));
+test("own file: a missing file reads as none and is made, and what is written reads back", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "cc-own-")), "command-center-state.json");
+  const t = localTransport(path, ownFs(path));
   assert.equal(await t.read(), null);
   await t.write("one");
   assert.equal(readFileSync(path, "utf8"), "one");
@@ -209,27 +197,27 @@ test("on the hub: a missing file reads as none and is made, and what is written 
   assert.equal(await t.read(), "two");
   const a = host({ "cc.stage": { "jira:SC-1": { stage: "shipped", at: 100 } } });
   writeFileSync(path, fileText(state(), 1));
-  assert.deepEqual(await syncOnce(localTransport(path, hubFs(path)), a, now), { changed: [], wrote: true });
+  assert.equal((await syncPeers(localTransport(path, ownFs(path)), async () => [], a, now)).wrote, true);
   assert.deepEqual(parseFile(readFileSync(path, "utf8"), NOW).stage, { "jira:SC-1": { stage: "shipped", at: 100 } });
 });
 
-test("on the hub: a read that fails for a file that is there is an error, not a missing file", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "cc-hub-")), "command-center-state.json");
+test("own file: a read that fails for a file that is there is an error, not a missing file", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "cc-own-")), "command-center-state.json");
   writeFileSync(path, "x");
-  const t = localTransport(path, { ...hubFs(path), readFile: async () => { throw new Error("EACCES"); } });
+  const t = localTransport(path, { ...ownFs(path), readFile: async () => { throw new Error("EACCES"); } });
   await assert.rejects(t.read(), /EACCES/);
 });
 
-test("on the hub: a write a mirror got in before is skipped; any other failed write is an error", async () => {
-  const path = join(mkdtempSync(join(tmpdir(), "cc-hub-")), "command-center-state.json");
+test("own file: a write something else got in before is skipped; any other failed write is an error", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "cc-own-")), "command-center-state.json");
   writeFileSync(path, "before");
-  const t = localTransport(path, hubFs(path));
+  const t = localTransport(path, ownFs(path));
   assert.equal(await t.read(), "before");
-  writeFileSync(path, "mirror's");
-  await t.write("hub's");
-  assert.equal(readFileSync(path, "utf8"), "mirror's");
-  const broken = localTransport(path, hubFs(path, new Error("disk full")));
+  writeFileSync(path, "theirs");
+  await t.write("ours");
+  assert.equal(readFileSync(path, "utf8"), "theirs");
+  const broken = localTransport(path, ownFs(path, new Error("disk full")));
   await broken.read();
-  await assert.rejects(broken.write("hub's"), /disk full/);
-  assert.equal(readFileSync(path, "utf8"), "mirror's");
+  await assert.rejects(broken.write("ours"), /disk full/);
+  assert.equal(readFileSync(path, "utf8"), "theirs");
 });
