@@ -145,8 +145,9 @@ a summary of its agent's work.
   agent with the job's `message` as its argument (a box you emptied has the issue read when it starts); a space on
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
   (`{id, item, branch, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
-  `ai.prompt` names write the message from the issue, and answers in `cc.start.message` (`{id, message, error}`), which
-  the box shows and you edit. `until` is how long the dialog keeps waiting (a minute; five with an AI prompt writer), so
+  `ai.prompt` names write the message from the issue, and answers in `cc.start.message` (`{id, message, error, pr}`),
+  which the box shows and you edit, `pr` being the sentence the tick adds or drops. `until` is how long the dialog keeps
+  waiting (a minute; five with an AI prompt writer), so
   an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step with the other
   destination asks again (so does coming back after a read that failed, which is also what an answer with a fallback
   message and an error counts as); the generated text goes while
@@ -194,7 +195,8 @@ a summary of its agent's work.
     the job waits for that answer as long as the ask's own deadline allows, and drops the ask if that passes, so the
     queued one can't be built on top of the message the job makes instead. It also answers `cc.start.ask` as
     `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL,
-    the suggested branch, the issue in tags, the note and the tail.
+    the suggested branch, the issue in tags, the note and the tail. `prSentence` there is the tail's delivery sentence on
+    its own, which the answer carries as `pr` for Start's tick.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by

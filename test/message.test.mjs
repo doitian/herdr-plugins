@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { composeMessage } from "../mods/cc-sync/message.js";
+import { composeMessage, prSentence, NOTES } from "../mods/cc-sync/message.js";
 
 const sol = {
   provider: "linear", identifier: "SOL-8", title: "Switch from Aliyun Bailian 节省计划 to OpenCode Go",
@@ -44,6 +44,13 @@ test("a tab in the repo has no suggested branch, and an issue without comments h
   const said = composeMessage(sol, "", read({ comments: [] }));
   assert.ok(!said.includes("Suggested branch name"));
   assert.ok(!said.includes("<comments>"));
+});
+
+test("the PR sentence is the delivery, a sentence of its own after the notes one", () => {
+  assert.equal(prSentence(sol), 'When done, open a PR titled "SOL-8: …" and stop.');
+  assert.equal(prSentence({ ...sol, provider: "github", number: 57, repo: "acme/api" }), "When done, open a PR that closes #57 and stop.");
+  assert.equal(composeMessage(sol, "b", read()).split("\n\n").at(-1), `${NOTES} ${prSentence(sol)}`);
+  assert.equal(composeMessage(sol, "b", null).split("\n\n").at(-1), `${NOTES} ${prSentence(sol)}`);
 });
 
 test("a Jira ticket names its project, a GitHub issue its repo, and the title stays on one line", () => {

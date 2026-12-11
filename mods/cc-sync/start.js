@@ -11,7 +11,7 @@ import { copyText } from "./clipboard.js";
 import { fullIssue as linearIssue } from "./linear.js";
 import { fullIssue as jiraIssue } from "./jira.js";
 import { fullIssue as githubIssue } from "./github.js";
-import { composeMessage, commentsText } from "./message.js";
+import { composeMessage, commentsText, prSentence } from "./message.js";
 
 const JOBS = "cc.start.jobs";
 // A job left in shared state this long waited for cc-sync to be mounted (another layout): the person has moved on.
@@ -52,13 +52,15 @@ async function fetchPr(main, item, on) {
   return (r.stderr || "").trim() || `Couldn't fetch PR #${item.number}.`;
 }
 
-// The agent's first message: the whole issue, read now, in the format message.js writes. A failed read still starts,
-// saying what's missing; the error is for the dialog to show, and "" when the read worked.
+// The agent's first message: the whole issue, read now, in the format message.js writes, and the sentence that asks for
+// the PR on its own (`pr`), for Start's dialog to toggle. A failed read still starts, saying what's missing; the error
+// is for the dialog to show, and "" when the read worked.
 async function firstMessage(item, branch, settings) {
   if (item.provider === "review") {
-    return { message: [`Review pull request ${item.identifier}: ${item.title}\n${item.url}`,
-      `This checkout is on its branch. Read the description and the diff (gh pr view ${item.number}, gh pr diff ${item.number}), then review it for correctness, risks and missing tests. Report what you find here; don't push, comment or approve unless asked.`].join("\n\n"), error: "" };
+    return { pr: "", error: "", message: [`Review pull request ${item.identifier}: ${item.title}\n${item.url}`,
+      `This checkout is on its branch. Read the description and the diff (gh pr view ${item.number}, gh pr diff ${item.number}), then review it for correctness, risks and missing tests. Report what you find here; don't push, comment or approve unless asked.`].join("\n\n") };
   }
+  const pr = prSentence(item);
   let full = null, error = "";
   try {
     full = settings.demo ? { description: item.description ?? "", comments: [] }
@@ -66,7 +68,7 @@ async function firstMessage(item, branch, settings) {
       : item.provider === "github" ? await githubIssue(item)
       : await linearIssue(settings.linear.apiKey, item.identifier);
   } catch (e) { error = String(e?.message ?? e).slice(0, 300); }
-  if (!full) return { message: composeMessage(item, branch, null), error };
+  if (!full) return { message: composeMessage(item, branch, null), error, pr };
   if (!full) return composeMessage(item, branch, null);
   // With settings' ai.prompt naming an agent, that agent writes the message from the issue (cc-tasks' cc-task.mjs
   // prompt); if that fails, the issue goes as it is.
@@ -78,7 +80,7 @@ async function firstMessage(item, branch, settings) {
     const r = await exec("node", [`${appHome()}/mods/cc-tasks/cc-task.mjs`, "prompt", JSON.stringify({ ai, title: `${item.identifier}: ${item.title}`, issue })], { timeout: 240_000 }).catch(() => null);
     try { written = r?.code === 0 ? JSON.parse(r.stdout.trim().split("\n").pop()).prompt : ""; } catch {}
   }
-  return { message: composeMessage(item, branch, full, written), error: "" };
+  return { message: composeMessage(item, branch, full, written), error: "", pr };
 }
 
 // An agent's command with its model and first message. Most take `--model <model>` and the message as an argument;
@@ -135,7 +137,7 @@ export class StartJobs {
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared("cc.start.ask", null);
     this.building = true;
     const build = (async () => {
-      try { const m = await firstMessage(ask.item, ask.branch, host.settings); return { id: ask.id, message: m.message, error: m.error }; }
+      try { const m = await firstMessage(ask.item, ask.branch, host.settings); return { id: ask.id, message: m.message, error: m.error, pr: m.pr }; }
       catch (e) { return { id: ask.id, error: String(e?.message ?? e).slice(0, 300) }; }
     })();
     // Kept where a job can find it: Start before the answer arrives waits for this build instead of reading (and, with

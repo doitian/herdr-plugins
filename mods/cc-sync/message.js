@@ -24,13 +24,18 @@ const comment = (c) => `${c.author?.name || "Someone"}, ${String(c.createdAt ?? 
 // An issue's comments oldest first, as both the tags and an agent writing the message from them show it.
 export const commentsText = (comments) => (comments ?? []).map(comment).join("\n\n");
 
+// What the message asks for at the end: notes as it goes, then the PR that is the delivery. Start's dialog toggles the
+// PR one, so it is a sentence of its own.
+export const NOTES = "Keep notes on your plan, decisions and assumptions as you go.";
+export const prSentence = (item) => `When done, open a PR ${item.provider === "github" ? `that closes #${item.number}` : `titled "${item.identifier}: …"`} and stop.`;
+
 // `full` is the issue read when Start opens ({description, comments, partial}), null when that read failed; `written`
 // is the message an agent settings' ai.prompt wrote from it, which replaces the issue in tags with its own prose.
 export function composeMessage(item, branch, full, written = "") {
   const source = SOURCE[item.provider] ?? "the tracker";
   const head = `Work on ${source} issue ${item.identifier}: ${item.url}`;
   const branchLine = branch ? `Suggested branch name: ${branch}` : "";
-  const tail = `Keep notes on your plan, decisions and assumptions as you go. When done, open a PR ${item.provider === "github" ? `that closes #${item.number}` : `titled "${item.identifier}: …"`} and stop.`;
+  const tail = `${NOTES} ${prSentence(item)}`;
   if (!full) {
     const start = (item.description ?? "").trim(), title = oneLine(item.title);
     return [head, branchLine, `The full issue couldn't be loaded from ${source} when this started${title ? `: "${title}"` : ""}. Read it at its URL first (description, comments, attachments); if you can't, stop and say so.`,

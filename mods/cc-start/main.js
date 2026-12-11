@@ -85,6 +85,9 @@ export default class Start extends View {
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
     this.message = TextareaState.new({ rows: 12, placeholder: "Reading the issue…" });
+    // The box is the message, so the tick that adds or drops its PR sentence is drawn from what is in it.
+    this.message.on("change", (_e, cx) => cx.notify());
+    this.pr = "";
     // Whether the box holds cc-sync's answer yet: "asking", "done" or "failed" (Start reads the issue itself then).
     this.messageState = "asking";
     this.messageError = "";
@@ -173,6 +176,7 @@ export default class Start extends View {
           // An answer with a fallback message shows it, but counts as a failed read: going back asks again.
           this.messageState = answer.message && !answer.error ? "done" : "failed";
           this.messageError = answer.error ?? "";
+          this.pr = answer.pr ?? "";
           // Anything typed while the issue was being read stays: it is the message now.
           if (answer.message && this.untouched()) {
             this.message.set_value(answer.message);
@@ -191,6 +195,17 @@ export default class Start extends View {
   // Whether the box still holds what the last answer wrote.
   untouched() {
     return this.message.value().trim() === this.drafted.trim();
+  }
+
+  // The PR sentence in the prompt, on or off: the box is the message, so this changes its text, and a tick drawn from
+  // the text says which it is. A box you edited stays edited, so a change of destination won't refill it over this.
+  togglePr() {
+    if (!this.pr) return;
+    const text = this.message.value(), drop = text.includes(this.pr);
+    const next = drop ? text.replace(this.pr, "").replace(/\n{3,}/g, "\n\n").trimEnd()
+      : [text.trimEnd(), this.pr].filter(Boolean).join("\n\n");
+    if (this.untouched()) this.drafted = next;
+    this.message.set_value(next);
   }
 
   // What the box holds, said under it.
@@ -257,6 +272,12 @@ export default class Start extends View {
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
       .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled && action(cx)).child(text);
+    // A tick and its label: what the message carries, or which tracker move it asks for.
+    const tick = (id, top, text, on, action) => h_flex().id(id).pt(top).gap(8).items_center().cursor_pointer()
+      .on_click((_e, cx) => { action(); cx.notify(); })
+      .child(div().size(14).rounded(3).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
+        .text_size(10).text_color(t.accent_foreground).text_center().child(on ? "✓" : ""))
+      .child(div().text_size(12.5).child(text));
     // A step's content is laid out afresh: it fits again until it says otherwise.
     const go = (step, cx) => { this.step = step; this.fieldsFit = true; if (step === 2) this.ask(cx); cx.notify(); };
 
@@ -314,11 +335,8 @@ export default class Start extends View {
           .child(heading(this.agent === "shell" ? "PROMPT, COPIED WHEN THE SHELL OPENS" : "FIRST MESSAGE"))
           .child(div().h(240).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.message).size_full().text_size(12.5)))
           .child(div().pt(6).text_size(11.5).text_color(this.messageError || this.messageState === "failed" ? t.blocked : t.dim).child(this.messageNote(item)))
-          .when(item.provider === "linear" || item.provider === "jira", (el) => el.child(h_flex().id("move").pt(14).gap(8).items_center().cursor_pointer()
-            .on_click((_e, cx) => { this.move = !this.move; cx.notify(); })
-            .child(div().size(14).rounded(3).border_1().border_color(this.move ? t.accent : t.input).bg(this.move ? t.accent : t.background)
-              .text_size(10).text_color(t.accent_foreground).text_center().child(this.move ? "✓" : ""))
-            .child(div().text_size(12.5).child(`Move ${item.identifier} to In Progress`))))
+          .when(Boolean(this.pr), (el) => el.child(tick("pr", 10, "Open a PR when done", this.message.value().includes(this.pr), () => this.togglePr())))
+          .when(item.provider === "linear" || item.provider === "jira", (el) => el.child(tick("move", 14, `Move ${item.identifier} to In Progress`, this.move, () => { this.move = !this.move; })))
           .child(div().pt(14).text_size(11.5).text_color(t.dim).child(summary))))
       .child(h_flex().pt(18).gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Starts in the background; a toast says when it's ready"))
