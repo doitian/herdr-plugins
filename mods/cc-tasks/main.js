@@ -768,7 +768,9 @@ export default class Tasks extends View {
           .child(a.offline ? AGENT.offline : AGENT[a.status] ?? a.status)))
       .child(h_flex().pl(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
         .when(Boolean(a.machine), (el) => el.child(ui.host(a.machine, `${task.key}-${a.address}`)))
-        .child(div().flex_none().max_w(190).truncate().tooltip(a.branch).child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
+        .child(div().flex_none().max_w(190).truncate()
+          .when(typeof a.branch === "string" && Boolean(a.branch), (el) => el.tooltip(a.branch))
+          .child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
         .when(gitBits(a.git).length > 0, (el) => el.child(ui.gitState(a.git, `git-${task.key}-${a.address}`)))
         .child(div().flex_1())
         // Its terminal's address as hc takes it from this computer (t42, or d9l/t42 on another one); a click copies it.
