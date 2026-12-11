@@ -6,15 +6,17 @@ works on none of those, as one list in stages: **In progress**, **In review**, *
 **To do**, plus **Offline** while a machine with agents can't be reached. The task of the pane you are in is marked and scrolled to. Click a task for its details: its agents,
 its branch's pull request, your notes and a summary of the agent's work.
 
-![Command Center: the task list](preview.png)
+![Command Center: the task list](https://github.com/doitian/herdr-plugins/releases/download/preview/preview.png)
 
-![A task's details](docs/details.png)
+![A task's details](https://github.com/doitian/herdr-plugins/releases/download/preview/details.png)
 
 Runs on macOS, Windows and Linux. Needs the Herdr app, Node, `gh` signed in, and Claude Code for summaries. Linear is read
 with a personal API key and Jira with a site URL, email and API token.
 
 Both screenshots are made by `node scripts/preview.mjs` from made-up data (`scripts/preview/demo.json`) in a
-separate Herdr window with its own home folder and herdr-core, so it never touches your spaces or logins.
+separate Herdr window with its own home folder and herdr-core, so it never touches your spaces or logins. They
+are kept out of git: `--upload` replaces the assets of the
+[`preview` release](https://github.com/doitian/herdr-plugins/releases/tag/preview), which these images link to.
 
 ## Install
 

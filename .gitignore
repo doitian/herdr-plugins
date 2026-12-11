@@ -5,3 +5,5 @@ node_modules/
 # Files Herdr writes into installed mod folders
 jsconfig.json
 *.d.ts
+# Screenshots from scripts/preview.mjs; README shows them from the preview release
+.preview/
