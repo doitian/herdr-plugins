@@ -190,10 +190,11 @@ a summary of its agent's work.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
     (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`); the job's `message`
     is the box's text, and a job without one gets an issue read then (with a branch only when it makes a worktree) —
-    unless the dialog was still reading it, which its `askId` names: then the job waits for that build instead of
-    reading the issue (and running an AI prompt writer) a second time. It
-    also answers `cc.start.ask` as `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's
-    first paragraph with its URL, the suggested branch, the issue in tags, the note and the tail.
+    unless the dialog was still reading it or its ask still waited behind another build, which its `askId` names: then
+    the job waits for that answer (a minute at most, and not at all once the ask is gone) instead of reading the issue
+    and running an AI prompt writer a second time. It also answers `cc.start.ask` as `cc.start.message`,
+    `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL, the suggested
+    branch, the issue in tags, the note and the tail.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by

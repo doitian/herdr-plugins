@@ -157,6 +157,21 @@ export class StartJobs {
     });
   }
 
+  // The answer to the ask a job names: its build while that runs, the message it published after, or the one still to
+  // come while the ask waits in the queue behind another build. Null when nothing is coming, so a Start after the ask
+  // was dropped reads the issue itself rather than waiting.
+  async answerOf(id, cx) {
+    for (let i = 0; i < 240; i++) {
+      const build = this.builds.get(id);
+      if (build) return build;
+      const answer = shared("cc.start.message");
+      if (answer?.id === id) return answer;
+      if (shared("cc.start.ask")?.id !== id) return null;
+      await cx.sleep(250);
+    }
+    return null;
+  }
+
   // Returns an error or "".
   async run(job, cx, host) {
     const { item } = job, settings = host.settings, on = job.machine ?? null;
@@ -178,10 +193,11 @@ export class StartJobs {
       }
     }
     // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts, with no
-    // branch suggested for a tab, which starts on the branch the repo has checked out. A dialog still reading it hands
-    // the build over (`askId`), so an early Start doesn't read it again.
-    const pending = job.askId ? this.builds.get(job.askId) : null;
-    const message = job.message?.trim() || (pending && (await pending).message) || (await firstMessage(item, job.where === "worktree" ? job.branch : "", settings)).message;
+    // branch suggested for a tab, which starts on the branch the repo has checked out. A dialog still reading it, or
+    // waiting in the queue with its ask, hands that over by id (`askId`), so an early Start doesn't read the issue — and
+    // run an AI prompt writer — a second time.
+    const message = job.message?.trim() || (job.askId && (await this.answerOf(job.askId, cx))?.message)
+      || (await firstMessage(item, job.where === "worktree" ? job.branch : "", settings)).message;
     let argv, copied = "";
     if (job.agent) {
       const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, message });
