@@ -232,7 +232,9 @@ computer's own settings and state. The files never shrink: a choice for a task t
 - for Claude Code, plan mode, auto mode or ask first;
 - the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, the branch Start will
   use, then the issue's title, description and comments in tags, then what to do at the end. `cc-sync` reads the issue
-  when the box appears, so keep it as it is, edit it, or keep its first paragraph and write your own;
+  when the box appears, so keep it as it is, edit it, or keep its first paragraph and write your own. Going back for
+  the other destination (a worktree instead of a tab, say) reads it again and refills the box, unless you have edited
+  it;
 - for Linear and Jira, whether to move the issue to In Progress.
 
 The dialog closes at once. In the background, `cc-sync` makes the worktree on that host, where Herdr's own New

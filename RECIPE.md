@@ -146,7 +146,11 @@ a summary of its agent's work.
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
   (`{id, item, branch, at}`) for that message: `cc-sync` reads the whole issue, or has the agent settings' `ai.prompt`
   names write the message from the issue, and answers in `cc.start.message` (`{id, message, error}`), which the box shows
-  and you edit. Toasts: "Starting …", "… is ready" (click to go there), "… didn't start".
+  and you edit. Coming back to the step with the other destination asks again (and so does coming back after a read
+  that failed), refilling the box only if you haven't edited it; a build a newer ask overtook is dropped, so the answer
+  kept is the newest one's. A tab job's fallback
+  message suggests no branch: it starts on the one the repo has checked out. Toasts: "Starting …", "… is ready"
+  (click to go there), "… didn't start".
 - ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button show or hide the column (`layout.toggle {id: "tasks"}`).
 
 ## Built from
@@ -181,9 +185,9 @@ a summary of its agent's work.
     15 s, and every 5 minutes all the same; another machine's every 15 s; none while the window isn't shown.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
     (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`); the job's `message`
-    is the box's text, and a job without one gets an issue read then. It also answers `cc.start.ask` as
-    `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's first paragraph with its URL,
-    the suggested branch, the issue in tags, the note and the tail.
+    is the box's text, and a job without one gets an issue read then (with a branch only when it makes a worktree). It
+    also answers `cc.start.ask` as `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's
+    first paragraph with its URL, the suggested branch, the issue in tags, the note and the tail.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
@@ -225,7 +229,8 @@ a summary of its agent's work.
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the box's
-  text as `message`; step 2 asks `cc.start.ask` and polls `cc.start.message` for its id, and fills the box with it.
+  text as `message`; step 2 asks `cc.start.ask` and polls `cc.start.message` for its id, fills the box with it if it is
+  as it left it, and asks again when the step comes back with the other destination.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,
   `worktree`, `menu`, `new-menu`; icons from `workspace-chrome`.
@@ -237,8 +242,8 @@ a summary of its agent's work.
 - A dialog's tasks die with it: work that must outlive Start runs in `cc-sync`, asked through shared state, and is
   taken off the queue only when done. The first message is built when Start's second step opens, not when it starts: an
   ask whose dialog closed first is dropped after a minute, `cc.start.message` keeps the last answer (a dialog takes
-  only the one with its own id), and a dialog that waits a minute for it (five, with an AI prompt writer) leaves the
-  box empty, which has Start read the issue itself.
+  only the one with its own id, and a build a newer ask overtook isn't published), and a dialog that waits a minute for
+  it (five, with an AI prompt writer) leaves the box empty, which has Start read the issue itself.
 - Shipped `sheet-tabs` draws buttons only for Files and Changes and hides the panel on a space switch when its
   child isn't one of them: Tasks is a column of its own, not a child of `panel-body`.
 - `setShared` works in a `cx.spawn` task or a handler; spread the previous value first when publishing.

@@ -89,6 +89,8 @@ export default class Start extends View {
     this.messageState = "asking";
     this.messageError = "";
     this.reqId = "";
+    this.drafted = ""; // the text the last answer wrote, so what you typed is told apart
+    this.askedWhere = ""; // the destination that draft was built for
     // Scrolling needs a height and the content-sized box never scrolls, so the fields measure themselves: laid out to
     // their content at first (a short step keeps the dialog small), and once they fill the room the window leaves they
     // take exactly that and scroll. They measure when their box is laid out or changes size (fit()).
@@ -140,27 +142,46 @@ export default class Start extends View {
   }
 
   // The message is built where the tokens are (cc-sync): the dialog asks for it when step 2 opens and polls for the
-  // answer, since a dialog's own tasks run only while it is open. A read that fails, or an agent settings' ai.prompt
-  // names that takes its time, leaves the box as it is and Start leaves cc-sync to read the issue when it starts.
+  // answer, since a dialog's own tasks run only while it is open. Coming back to the step after a change of
+  // destination asks again, unless you have edited the box: then your words are the message. A read that fails, or an
+  // agent settings' ai.prompt names that takes its time, leaves the box as it is and Start leaves cc-sync to read the
+  // issue when it starts.
   ask(cx) {
-    if (this.reqId) return;
+    // One ask per destination, and one more after a read that failed; none once you have edited the box: your words
+    // are the message then.
+    const asked = this.reqId && this.askedWhere === this.where && this.messageState !== "failed";
+    if (asked || !this.untouched()) return;
     const item = props().item, id = `${Date.now()}-${item.identifier}`, writer = shared("cc.settings")?.ai?.prompt?.agent;
     this.reqId = id;
+    this.askedWhere = this.where;
+    this.messageState = "asking";
     setShared("cc.start.ask", { id, at: Date.now(), item, branch: this.where === "worktree" ? branchOf(item) : "" });
     cx.spawn(async (cx) => {
       for (let waited = 0; waited < (writer ? 300_000 : 60_000); waited += 250) {
+        // A destination that changed meanwhile has asked again: that answer is the one to show.
+        if (this.reqId !== id) return;
         const answer = shared("cc.start.message");
         if (answer?.id === id) {
           this.messageState = answer.message ? "done" : "failed";
           this.messageError = answer.error ?? "";
-          if (answer.message) this.message.set_value(answer.message);
+          // Anything typed while the issue was being read stays: it is the message now.
+          if (answer.message && this.untouched()) {
+            this.message.set_value(answer.message);
+            this.drafted = answer.message;
+          }
           return cx.notify();
         }
         await cx.sleep(250);
       }
+      if (this.reqId !== id) return;
       this.messageState = "failed";
       cx.notify();
     });
+  }
+
+  // Whether the box still holds what the last answer wrote.
+  untouched() {
+    return this.message.value().trim() === this.drafted.trim();
   }
 
   // What the box holds, said under it.

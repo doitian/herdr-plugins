@@ -130,8 +130,11 @@ export class StartJobs {
       let answer;
       try { const m = await firstMessage(ask.item, ask.branch, host.settings); answer = { id: ask.id, message: m.message, error: m.error }; }
       catch (e) { answer = { id: ask.id, error: String(e?.message ?? e).slice(0, 300) }; }
-      setShared("cc.start.message", answer);
-      if (shared("cc.start.ask")?.id === ask.id) setShared("cc.start.ask", null);
+      // A newer ask may have finished first: its answer is the one to keep, and this dialog isn't waiting for this one.
+      if (this.answered === ask.id) {
+        setShared("cc.start.message", answer);
+        if (shared("cc.start.ask")?.id === ask.id) setShared("cc.start.ask", null);
+      }
       cx.notify();
     });
   }
@@ -156,8 +159,9 @@ export class StartJobs {
         setup = String((own ?? settings).worktree.setup ?? "").trim();
       }
     }
-    // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts.
-    const message = job.message?.trim() || (await firstMessage(item, job.branch, settings)).message;
+    // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts, with no
+    // branch suggested for a tab, which starts on the branch the repo has checked out.
+    const message = job.message?.trim() || (await firstMessage(item, job.where === "worktree" ? job.branch : "", settings)).message;
     let argv, copied = "";
     if (job.agent) {
       const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, message });
