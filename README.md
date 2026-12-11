@@ -270,8 +270,9 @@ listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHu
 `<space>.md` with a `## <tab>` section. The Notes section shows the file's Markdown, and Description the issue's,
 as rich text: headings, lists, checkboxes, code and links.
 
-- **Open notes** opens the file in your editor, in a new tab; quitting the editor closes the tab. For notes on
-  another computer the tab opens in the agent's space and stays as a shell after you quit.
+- **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
+  shown; quitting the editor closes the tab. For notes on another computer the tab opens in the agent's space and
+  stays as a shell after you quit.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.

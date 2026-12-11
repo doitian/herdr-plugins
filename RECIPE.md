@@ -205,9 +205,9 @@ a summary of its agent's work.
   from its first line. An agent that can't be read, or whose run fails, keeps its last part and is named.
   The terminal id there is the address after its last `/`. `notesOf` takes a remote agent only when no agent here
   is in a repo, and only while its machine is reachable; its files are read with `readTextFile(path, {on})` each
-  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space; here it is `terminal.open`
-  with `launch.js`, `exec` on a Unix shell and the editor in a shell that exits after it on Windows. Each AI job is
-  one run without tools of the agent settings' `ai` names for it
+  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space; here it is `tab.new` in a
+  space here (`open.js`), with `launch.js`'s argv: `exec` on a Unix shell, the editor in a shell that exits after it
+  on Windows. Each AI job is one run without tools of the agent settings' `ai` names for it
   (`claude -p --json-schema`, `pi -p --no-session --no-tools`, or `opencode run --archived`), Claude Code with Haiku
   when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
@@ -259,8 +259,10 @@ a summary of its agent's work.
   Open notes and the settings file run `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A mod may not
   import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike). A remote host's
   OS is asked once with `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped
-  the same way. The settings file gets its tab in a space here, not the shown space when that is another machine's
-  (`open.js`), or the editor would run there with the wrong file and shell.
+  the same way. Files here (the settings file, Open notes) get their tab in a space here, not the shown space when
+  that is another machine's: each mod's own `open.js` (`test/open-here.test.mjs` keeps them alike) picks the shown
+  space when it is here, else the first here, else a new space here (`space.new`'s `machine` empty, or a click would
+  make it on the shown space's machine).
 - Linear's personal API key goes in `Authorization` with no `Bearer`; GraphQL errors can come with HTTP 200.
   Jira Cloud search is `POST /rest/api/3/search/jql`; `openSprints()` errors on boards without sprints.
 - `user-review-requested:@me` is direct requests; `review-requested:@me` includes teams (often dozens).
