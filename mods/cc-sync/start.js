@@ -93,7 +93,7 @@ function agentArgv({ key, run }, { mode, model, message }) {
 
 // One job at a time: the person sees the space when it opens, not before.
 export class StartJobs {
-  constructor() { this.running = false; this.answered = ""; this.building = false; }
+  constructor() { this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); }
 
   // Call when shared state changes. `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
   check(cx, host) {
@@ -134,17 +134,26 @@ export class StartJobs {
     // is one whose dialog closed, not one that queued behind a slow build.
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared("cc.start.ask", null);
     this.building = true;
+    const build = (async () => {
+      try { const m = await firstMessage(ask.item, ask.branch, host.settings); return { id: ask.id, message: m.message, error: m.error }; }
+      catch (e) { return { id: ask.id, error: String(e?.message ?? e).slice(0, 300) }; }
+    })();
+    // Kept where a job can find it: Start before the answer arrives waits for this build instead of reading (and, with
+    // an AI prompt writer, paying for) the issue a second time.
+    this.builds.set(ask.id, build);
     cx.spawn(async (cx) => {
-      let answer;
-      try { const m = await firstMessage(ask.item, ask.branch, host.settings); answer = { id: ask.id, message: m.message, error: m.error }; }
-      catch (e) { answer = { id: ask.id, error: String(e?.message ?? e).slice(0, 300) }; }
-      // A newer ask may have finished first: its answer is the one to keep, and this dialog isn't waiting for this one.
-      if (this.answered === ask.id) {
-        setShared("cc.start.message", answer);
-        if (shared("cc.start.ask")?.id === ask.id) setShared("cc.start.ask", null);
+      try {
+        const answer = await build;
+        // A newer ask may have finished first: its answer is the one to keep, and this dialog isn't waiting for this one.
+        if (this.answered === ask.id) {
+          setShared("cc.start.message", answer);
+          if (shared("cc.start.ask")?.id === ask.id) setShared("cc.start.ask", null);
+        }
+      } finally {
+        if (this.builds.get(ask.id) === build) this.builds.delete(ask.id);
+        this.building = false;
+        cx.notify();
       }
-      this.building = false;
-      cx.notify();
     });
   }
 
@@ -169,8 +178,10 @@ export class StartJobs {
       }
     }
     // What the dialog showed, as you left it; a message you emptied has cc-sync read the issue when it starts, with no
-    // branch suggested for a tab, which starts on the branch the repo has checked out.
-    const message = job.message?.trim() || (await firstMessage(item, job.where === "worktree" ? job.branch : "", settings)).message;
+    // branch suggested for a tab, which starts on the branch the repo has checked out. A dialog still reading it hands
+    // the build over (`askId`), so an early Start doesn't read it again.
+    const pending = job.askId ? this.builds.get(job.askId) : null;
+    const message = job.message?.trim() || (pending && (await pending).message) || (await firstMessage(item, job.where === "worktree" ? job.branch : "", settings)).message;
     let argv, copied = "";
     if (job.agent) {
       const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, message });

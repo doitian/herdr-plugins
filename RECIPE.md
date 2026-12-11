@@ -189,7 +189,9 @@ a summary of its agent's work.
     15 s, and every 5 minutes all the same; another machine's every 15 s; none while the window isn't shown.
   - `start.js`: jobs from shared `cc.start.jobs`, one at a time, removed when done, on the machine each job names
     (`exec`/`readTextFile` with `on`, the machine's own `worktree.setup`, `space.new`'s `machine`); the job's `message`
-    is the box's text, and a job without one gets an issue read then (with a branch only when it makes a worktree). It
+    is the box's text, and a job without one gets an issue read then (with a branch only when it makes a worktree) —
+    unless the dialog was still reading it, which its `askId` names: then the job waits for that build instead of
+    reading the issue (and running an AI prompt writer) a second time. It
     also answers `cc.start.ask` as `cc.start.message`, `message.js`'s `composeMessage` writing the message: the issue's
     first paragraph with its URL, the suggested branch, the issue in tags, the note and the tail.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
@@ -233,8 +235,8 @@ a summary of its agent's work.
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the box's
-  text as `message`; step 2 asks `cc.start.ask` and polls `cc.start.message` for its id, fills the box with it if it is
-  as it left it, and asks again when the step comes back with the other destination.
+  text as `message` and the ask's id as `askId`; step 2 asks `cc.start.ask` and polls `cc.start.message` for its id,
+  fills the box with it if it is as it left it, and asks again when the step comes back with the other destination.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,
   `worktree`, `menu`, `new-menu`; icons from `workspace-chrome`.
