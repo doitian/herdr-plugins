@@ -37,15 +37,16 @@ test("GitHub issues and reviews match only in their repo", () => {
   assert.ok(!onBranch(review, "feature", null));
 });
 
-test("a task without agents is To do, whatever its tracker or PR says; one its tracker finished is not listed", () => {
+test("a task without agents is To do, unless its PR is merged; one its tracker finished is not listed", () => {
   const data = { linear: { issues: [linear("A-1"), linear("A-2", { stateType: "started", state: "In Progress" }), linear("A-4"),
     linear("A-7", { stateType: "completed", state: "Done" }), linear("A-8", { stateType: "canceled", state: "Won't do" })] },
     github: { prs: [prOf("a-4-x", "merged")], issues: [{ provider: "github", identifier: "acme/api#7", number: 7, repo: "acme/api", title: "i" }],
       reviews: [{ provider: "review", identifier: "acme/api#8", number: 8, repo: "acme/api", title: "r", branch: "b", pr: prOf("b", "open") }] } };
   const tasks = buildTasks(data, live());
-  assert.deepEqual(stages(tasks), { "linear:A-1": "todo", "linear:A-2": "todo", "linear:A-4": "todo", "github:acme/api#7": "todo", "review:acme/api#8": "todo" });
+  assert.deepEqual(stages(tasks), { "linear:A-1": "todo", "linear:A-2": "todo", "linear:A-4": "review", "github:acme/api#7": "todo", "review:acme/api#8": "todo" });
   assert.equal(tasks.find((t) => t.key === "linear:A-4").pr.state, "merged");
-  assert.ok(tasks.every((t) => !t.movable));
+  // Only the one whose PR is merged has somewhere to move.
+  assert.deepEqual(tasks.filter((t) => t.movable).map((t) => t.key), ["linear:A-4"]);
 });
 
 test("agents join their issue; the rest are tasks of their own", () => {
@@ -83,7 +84,7 @@ test("Ready and Shipped are set by hand, and end when an agent works again", () 
     const [task] = buildTasks(data(chosen), l);
     return [task.stage, Boolean(task.movable)];
   };
-  assert.deepEqual(of(undefined, "idle", 100), ["review", true]); // a merged PR moves nothing by itself
+  assert.deepEqual(of(undefined, "idle", 100), ["review", true]);
   assert.deepEqual(of({ stage: "ready", at: 200 }, "idle", 100), ["ready", true]);
   assert.deepEqual(of({ stage: "ready", at: 200 }, "working", 300), ["progress", false]);
   assert.deepEqual(of({ stage: "ready", at: 200 }, "idle", 400), ["review", true]); // it worked and stopped: review it again
@@ -92,8 +93,18 @@ test("Ready and Shipped are set by hand, and end when an agent works again", () 
   assert.deepEqual(of({ stage: "shipped", at: 200 }, "done", 150), ["shipped", true]);
   assert.deepEqual(of({ stage: "shipped", at: 200 }), ["shipped", true]); // its agents are gone: it stays
   assert.deepEqual(of("ready", "idle", 400), ["ready", true]); // stored before stages had a time
-  assert.deepEqual(of({ stage: "review", at: 200 }), ["todo", false]);
+  assert.deepEqual(of(undefined), ["review", true]); // a merged PR keeps it in the manual stages without an agent
+  assert.deepEqual(of({ stage: "review", at: 200 }), ["review", true]);
 });
+
+test("a merged PR keeps an agentless task in the manual stages", () => {
+  const data = (prs) => ({ linear: { issues: [linear("A-1")] }, repos: repos(1), github: { prs } });
+  const of = (prs) => { const [task] = buildTasks(data(prs), live()); return [task.stage, task.movable]; };
+  assert.deepEqual(of([]), ["todo", false]);
+  assert.deepEqual(of([prOf("a-1-x", "closed")]), ["todo", false]);
+  assert.deepEqual(of([prOf("a-1-x", "merged")]), ["review", true]);
+});
+
 
 test("a finished issue hides the agents on its branch too", () => {
   const tasks = buildTasks({ jira: { issues: [{ ...linear("SC-9", { stateType: "completed" }), provider: "jira" }] }, repos: repos(2) }, live(["idle", "sc-9-x"], ["idle", "main"]));
@@ -225,6 +236,46 @@ test("a parent the tracker gives comes before one chosen here, when that parent 
   assert.deepEqual(of({}), { "A-1": [null, false], "A-2": ["A-1", true], "A-3": [null, false], "A-4": [null, false] });
   // Chosen here: A-2 under A-4 loses to the tracker's A-1; A-3, whose tracker parent isn't listed, takes it.
   assert.deepEqual(of({ "linear:A-2": "linear:A-4", "linear:A-3": "linear:A-4" }), { "A-1": [null, false], "A-2": ["A-1", true], "A-4": [null, false], "A-3": ["A-4", false] });
+});
+
+test("a Jira epic is the parent of its Story and of the Story's Sub-task", () => {
+  const jira = (identifier, level, parent) => ({ ...linear(identifier, { parent }), provider: "jira", level });
+  const issues = [jira("SC-1", 1), jira("SC-2", 0, "SC-1"), jira("SC-3", -1, "SC-1")];
+  const of = (parents) => Object.fromEntries(buildTasks({ jira: { issues }, parents, repos: repos(2) }, live())
+    .map((t) => [t.item.identifier, t.parent?.item.identifier ?? null]));
+  const want = { "SC-1": null, "SC-2": "SC-1", "SC-3": "SC-1" };
+  assert.deepEqual(of(undefined), want);
+  // A parent chosen here doesn't take a ticket out from under its epic.
+  assert.deepEqual(of({ "jira:SC-3": "jira:SC-2" }), want);
+});
+
+test("a Jira Story with a child of its own stays out from under its epic: two levels at most", () => {
+  const jira = (identifier, level, parent) => ({ ...linear(identifier, { parent }), provider: "jira", level });
+  const data = { jira: { issues: [jira("SC-1", 1), jira("SC-2", 0, "SC-1")] }, linear: { issues: [linear("A-1")] },
+    parents: { "linear:A-1": "jira:SC-2" }, repos: repos(2) };
+  const of = Object.fromEntries(buildTasks(data, live()).map((t) => [t.key, t.parent?.key ?? null]));
+  // SC-2 stays out of SC-1 to hold A-1, so SC-1 has no children left and is not listed.
+  assert.deepEqual(of, { "jira:SC-2": null, "linear:A-1": "jira:SC-2" });
+});
+
+test("a parent with no agent of its own follows its children's stages", () => {
+  const issues = [linear("A-1"), linear("A-2"), linear("A-3")];
+  const parents = { "linear:A-2": "linear:A-1", "linear:A-3": "linear:A-1" };
+  const of = (prs) => Object.fromEntries(buildTasks({ linear: { issues }, repos: repos(3), parents, github: { prs } }, live())
+    .map((t) => [t.item.identifier, [t.stage, t.movable]]));
+  assert.deepEqual(of([]), { "A-1": ["todo", false], "A-2": ["todo", false], "A-3": ["todo", false] });
+  // A child's merged PR puts it In review; its parent, with no agent, follows and the other child stands there too.
+  assert.deepEqual(of([prOf("a-2-x", "merged")]), { "A-1": ["review", true], "A-2": ["review", false], "A-3": ["review", false] });
+});
+
+test("an epic with no children is not listed, unless an agent is on it", () => {
+  const epic = (identifier, level = 1, parent) => ({ ...linear(identifier, { parent }), provider: "jira", level });
+  const of = (issues, agents = []) => buildTasks({ jira: { issues }, repos: repos(2) }, live(...agents)).map((t) => t.key);
+  assert.deepEqual(of([epic("SC-1")]), []);
+  assert.deepEqual(of([epic("SC-1")], [["idle", "sc-1-x"]]), ["jira:SC-1"]);
+  // A ticket that is not an epic stays, with or without children.
+  assert.deepEqual(of([epic("SC-1", 0)]), ["jira:SC-1"]);
+  assert.deepEqual(of([epic("SC-1"), epic("SC-2", 0, "SC-1")]), ["jira:SC-1", "jira:SC-2"]);
 });
 
 test("In review is stored as a stage of its own, and tasks that are gone drop out", () => {

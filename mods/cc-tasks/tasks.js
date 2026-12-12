@@ -76,17 +76,19 @@ const PR_ORDER = ["open", "draft", "merged", "closed"];
 // Whether a key as someone types it names the item: short (fiber#931) or with the owner, in any case.
 const named = (item, key) => label(item).toLowerCase() === key || item.identifier.toLowerCase() === key;
 const finished = (item) => item?.stateType === "completed" || item?.stateType === "canceled";
+// A task whose PR is merged has nothing left to wait for: it stays in the manual stages, even without an agent.
+const merged = (task) => task.pr?.state === "merged";
 
 // The agents' states come first, the most pressing one winning (an agent on an offline machine has none): an agent that needs you makes the task In progress
 // and marked `needsYou`, which lists it ahead of the rest there; else a working agent makes it In progress.
 // Otherwise any manual stage you put it in but the first holds, until an agent works again: what it did then is to
 // review, so the task comes back to the first one. Without agents it stays where you put it. Otherwise the first with
-// an agent (idle, or finished), To do without one.
+// an agent (idle, or finished), or the first when its PR is merged even without an agent; To do otherwise.
 // manual: the manual stages' ids, in order. chosen: { stage, at }; an agent whose state changed after `at` has worked
 // since. A bare stage (how it was first stored) has no time and holds. A stage the settings no longer have is the first
 // one, and the task is movable there as in any stage you put it in: a task whose stage was taken away comes back to
 // it, with or without agents.
-function stageOf(agents, chosen, manual) {
+function stageOf(agents, chosen, manual, merged = false) {
   const at = (stage, movable = false, needsYou = false) => ({ stage, movable, needsYou });
   // An agent on a machine that is offline says nothing now: what Herdr last heard of it doesn't count.
   const here = agents.filter((a) => !a.offline);
@@ -96,6 +98,7 @@ function stageOf(agents, chosen, manual) {
   if (picked && !manual.includes(picked)) return at(manual[0], true);
   const stage = picked ?? manual[0];
   if (manual.indexOf(stage) > 0 && agents.every((a) => (a.since ?? 0) <= since)) return at(stage, true);
+  if (merged) return at(manual[0], true);
   if (agents.length && !here.length) return at("offline");
   return here.length ? at(manual[0], true) : at("todo");
 }
@@ -179,13 +182,13 @@ export function buildTasks(data, live) {
     task.prs = found.filter((p, n) => found.findIndex((q) => q.url === p.url) === n)
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
-    Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual), { notes: notesOf(task, teams), rank: rank(task), parent: null, children: [] });
+    Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual, merged(task)), { notes: notesOf(task, teams), rank: rank(task), parent: null, children: [] });
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.
   }).filter((task) => !finished(task.item) && !ignored(task.item)).sort(byRank);
 
-  // A task's parent is the one its tracker gives it (Linear's parent issue; Jira's parent, an Epic for a Story or a
-  // Story for a Sub-task), when that one is listed too; else the one chosen here, data.parents:
+  // A task's parent is the one its tracker gives it (Linear's parent issue; Jira's epic, which a Sub-task takes from
+  // its Story), when that one is listed too; else the one chosen here, data.parents:
   // { <child's key>: <parent's key> }. Two levels at most: a task that is someone's parent is nobody's child. A parent stands where the agents of the whole family put it (its own and its children's), with its own
   // stage chosen by hand; its children stand with it, right after it in the list, each still marked by its own agents.
   const byKey = new Map(all.map((task) => [task.key, task]));
@@ -207,15 +210,28 @@ export function buildTasks(data, live) {
   for (const parent of all) {
     if (!parent.children.length) continue;
     const family = [...parent.agents, ...parent.children.flatMap((child) => child.agents)];
-    Object.assign(parent, stageOf(family, data.chosen?.[parent.key], manual), { rank: rank(parent, family), family });
+    // Where a child stands on its own, for its mark: its agents, or its merged PR when it has none.
+    const own = new Map(parent.children.map((child) => [child, stageOf(child.agents, undefined, manual, merged(child)).stage]));
+    const base = stageOf(family, data.chosen?.[parent.key], manual, merged(parent));
+    let stage = base.stage, movable = base.movable;
+    // Without an agent of its own, a parent is as far along as its children: the earliest manual stage any of them
+    // stands in, once none of their agents is working.
+    if (!parent.agents.length && stage === "todo") {
+      const found = [...own.values()].filter((s) => manual.includes(s)).map((s) => manual.indexOf(s));
+      if (found.length) { stage = manual[Math.min(...found)]; movable = true; }
+    }
+    Object.assign(parent, { ...base, stage, movable, rank: rank(parent, family), family });
     // `own` is what a child's mark shows: where its own agents alone would put it (To do, In progress, Offline),
     // except that one whose agents have all stopped stands in whatever manual stage its parent does.
     for (const child of parent.children) {
-      const own = stageOf(child.agents, undefined, manual).stage;
-      Object.assign(child, { own: own === manual[0] && manual.includes(parent.stage) ? parent.stage : own, stage: parent.stage, movable: false });
+      const mine = own.get(child);
+      Object.assign(child, { own: mine === manual[0] && manual.includes(stage) ? stage : mine, stage, movable: false });
     }
   }
-  return all.filter((task) => !task.parent).sort(byRank).flatMap((task) => [task, ...task.children]);
+  // An epic with no children left (their parents were changed) is no task of its own: it goes, unless one of its
+  // agents is still on it.
+  const emptyEpic = (task) => task.item?.provider === "jira" && task.item.level === 1 && !task.children.length && !task.agents.length;
+  return all.filter((task) => !task.parent && !emptyEpic(task)).sort(byRank).flatMap((task) => [task, ...task.children]);
 }
 
 // Shared "cc.stage" once `key` is put in `stage` at `at`. The first manual stage is kept as a stage too, not as no

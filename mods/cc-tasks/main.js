@@ -24,6 +24,11 @@ const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : 
 const filesId = (n) => `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.key}`;
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
+// A Jira epic is a ticket that groups others: Jira's levels put it above a Story (1) and a Sub-task (-1).
+const isEpic = (item) => item?.provider === "jira" && item.level === 1;
+// An epic's row says what it is with Jira's own mark, so it stands apart from the tickets it holds even with none of
+// them listed beside it.
+const epicTag = (t) => div().flex_none().flex().items_center().tooltip("Epic").child(svg("mods/cc-tasks/epic.svg").size(13).text_color(t.accent));
 const STEP = { done: ["✓", "done"], now: ["◐", "working"], todo: ["○", "dim"] };
 const KIND = { decision: ["DECISION", "accent"], assumption: ["ASSUMPTION", "working"], you_said: ["YOU SAID", "done"] };
 // Linear's and Jira's priorities on one scale, as both trackers name them; 0 is none.
@@ -388,15 +393,27 @@ export default class Tasks extends View {
   }
 
   // What the popup offers, narrowed by what is typed. For an agent: its branch's task again, no task, or any issue
-  // or PR; `value` is what the label is set to. For a task: no parent, or any other task that is nobody's child;
-  // `value` is the parent's key.
+  // or PR; `value` is what the label is set to. For a task: the parent its own provider gives it first, then no
+  // parent, or any other task that is nobody's child; `value` is the parent's key.
   choices() {
     const tasks = allTasks(), of = props().parent;
     const matches = (x) => !this.query || `${x.item ? `${label(x.item)} ${x.item.identifier}` : ""} ${x.title}`.toLowerCase().includes(this.query);
     const found = tasks.filter((x) => (of ? x.key !== of.key && !x.parent : x.item) && matches(x))
-      .map((x) => ({ value: of ? x.key : x.item.identifier, key: x.item ? label(x.item) : "", title: x.title }));
-    if (this.query) return found;
-    return [...(of ? [{ value: "", title: "No parent" }] : [{ value: "", title: "By its branch (automatic)" }, { value: "none", title: "No task: on its own" }]), ...found];
+      .map((x) => ({ value: of ? x.key : x.item.identifier, key: x.item ? label(x.item) : "", title: x.title, epic: isEpic(x.item) }));
+    // The parent the task has now, the tracker's or one set here, stays first even while the list is narrowed: it is
+    // the one to come back to.
+    const pinKey = of?.tracked || of?.current;
+    const tracker = pinKey && tasks.find((x) => x.key === pinKey);
+    const pinned = tracker
+      ? [{ value: tracker.key, key: tracker.item ? label(tracker.item) : "", title: tracker.title, epic: isEpic(tracker.item), from: SOURCE[tracker.item?.provider] ?? "" }]
+      : [];
+    const rest = found.filter((c) => !pinned.some((p) => p.value === c.value));
+    if (this.query) return [...pinned, ...rest];
+    return [
+      ...pinned,
+      ...(of ? [{ value: "", title: "No parent" }] : [{ value: "", title: "By its branch (automatic)" }, { value: "none", title: "No task: on its own" }]),
+      ...rest,
+    ];
   }
 
   // A label is set before the popup goes: closing it stops what this copy has under way.
@@ -446,6 +463,8 @@ export default class Tasks extends View {
           .on_click((_e, cx) => this.choose(cx, c))
           .when(Boolean(c.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child(c.key)))
           .child(div().flex_1().min_w(0).truncate().when(!c.key, (el) => el.text_color(t.muted)).child(c.title))
+          .when(Boolean(c.epic), (el) => el.child(epicTag(t)))
+          .when(Boolean(c.from), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`from ${c.from}`)))
           .when(linked(c), (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)))))
         .when(!choices.length, (el) => el.child(div().p(8).text_color(t.dim).child("No task matches."))));
   }
@@ -507,6 +526,7 @@ export default class Tasks extends View {
     if (this.role === "create") return this.creator(t);
     const settings = shared("cc.settings") ?? {};
     const stages = manualStages(settings.stages);
+    const stageName = (id) => stageList(stages).find(([s]) => s === id)?.[1] ?? id;
     const sources = ["linear", "jira", "github"].map((name) => ({ name, ...(settings[name] ?? {}), ...(shared(`cc.${name}`) ?? {}) }));
     const tasks = allTasks();
     // The active task is the one of the pane you are in. Moving to another pane makes the list scroll to its task,
@@ -611,15 +631,18 @@ export default class Tasks extends View {
       const { item, prs } = task, on = active === task || (folded && task.children.includes(active)), status = state(task), pri = PRIORITY[item?.priority], when = due(item);
       const first = task.agents[0];
       const tags = labelsOf(item);
+      // A parent with no agent shows the stage its children put it in, not its own tracker state.
+      const family = task.children.length ? stageName(task.stage) : "";
       const who = task.agents.length > 1 ? `${task.agents.length} agents · ${first.spaceName}`
         : first ? [first.label !== task.title && first.label, first.spaceName].filter(Boolean).join(" · ")
-        : item.provider === "review" ? `Review asked by ${item.author}` : [item.state, item.project || item.repo].filter(Boolean).join(" · ");
+        : item.provider === "review" ? `Review asked by ${item.author}` : [family || item.state, item.project || item.repo].filter(Boolean).join(" · ");
       // A right click opens what the task has: Start and Open in the browser for an issue, linking and a new ticket
       // for an agent on no task, a parent to set, the stages for one that can be moved by hand.
       const menu = () => {
         const movable = Boolean(task.movable), agent = item ? null : first;
         // A task with children of its own can't be given a parent: two levels at most.
-        const parent = kids ? null : { key: task.key, title: task.title, current: task.parent?.key ?? "" };
+        const parent = kids ? null : { key: task.key, title: task.title, current: task.parent?.key ?? "",
+          tracked: task.parentTracked ? task.parent.key : "" };
         const above = (item || agent ? 2 : 0) + (parent ? 1 : 0), rows = above + (movable ? manual().length : 0);
         if (rows) openOverlay({ mod: "cc-tasks", kind: "popup", width: 190, height: rows * 30 + 10 + (above && movable ? 9 : 0),
           props: { menu: { key: task.key, stage: task.stage, movable, item, agents: task.agents.length, parent,
@@ -650,6 +673,7 @@ export default class Tasks extends View {
           // keeps the slot empty so titles line up.
           .child(div().w(18).h(22).flex_none().flex().items_center().justify_center().children([lead].filter(Boolean)))
           .child(div().id(`title-${task.key}`).flex_1().min_w(0).truncate().text_size(13).font_medium().tooltip(task.title).child(task.title))
+          .when(isEpic(item), (el) => el.child(epicTag(t)))
           // How many children it has, with a chevron that says whether they are shown.
           .when(kids > 0, (el) => el.child(h_flex().id(`fold-${task.key}`).flex_none().h(20).px(5).gap(3).items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
             .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(folded ? "Show its subtasks" : "Hide its subtasks").on_mouse_down("left", stop).on_click(fold)
@@ -811,6 +835,7 @@ export default class Tasks extends View {
         .child(h_flex().gap(8).items_start()
           .child(div().w(10).h(18).flex_none().flex().items_center().justify_center().child(ui.mark(task)))
           .child(div().flex_1().min_w(0).text_size(14).font_semibold().child(task.title))
+          .when(isEpic(item), (el) => el.child(epicTag(t)))
           .when(Boolean(item), (el) => el.child(ui.icon("cc-open-issue", "mods/cc-tasks/open.svg", `Open in ${SOURCE[item.provider]}`, () => ui.browse(item.url)))))
         .when(Boolean(item), (el) => el.child(h_flex().pl(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .child(ui.key(item, "accent")).child([item.provider === "review" ? "Review requested" : SOURCE[item.provider], item.project].filter(Boolean).join(" · "))))
@@ -823,7 +848,8 @@ export default class Tasks extends View {
             .when(Boolean(task.parent?.item), (el) => el.child(div().flex_none().text_color(t.accent).child(label(task.parent.item))))
             .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(task.parent?.title ?? ""))))
           .when(!task.parent, (el) => el.child(div().flex_1()))
-          .child(action("parent", task.parent ? "Change parent…" : "Set parent…", () => parentOf({ key: task.key, title: task.title, current: task.parent?.key ?? "" })))))
+          .child(action("parent", task.parent ? "Change parent…" : "Set parent…", () => parentOf({ key: task.key, title: task.title, current: task.parent?.key ?? "",
+            tracked: task.parentTracked ? task.parent.key : "" })))))
         .child(v_flex().px(10).py(8).gap(7).rounded(8).bg(t.raised).text_size(12)
           .child(h_flex().gap(8).items_center()
             .child(ui.dot(stageColor(stages, task.stage))).child(div().font_medium().child(stage?.[1] ?? task.stage))

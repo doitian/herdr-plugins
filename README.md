@@ -98,10 +98,11 @@ Merged, checks, and review state.
 The sidebar shows one view at a time, picked in its header:
 
 - **Tasks**, the list. Each task is two to four lines: its agent's app icon, or its tracker's mark while no agent is
-  on it, then its title, with the dot of where
+  on it, then its title (a Jira epic carries its lightning bolt beside it), with the dot of where
   it stands for you at the end of that line; then who is on it (and, for agents on another computer, that
   computer's name as this Herdr knows it in `hc machine ls`), what needs you ("needs you", "finished"), its
-  priority and due date, and its key; then, when it has any, its labels on a line of their own; then, for a task with
+  priority and due date, and its key; with no agent it names its tracker state and project instead, or for a parent
+  the stage its children put it in; then, when it has any, its labels on a line of their own; then, for a task with
   a branch or a PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
@@ -130,16 +131,18 @@ In progress, Offline and To do are the sidebar's own; the stages you move a task
 | Stage | A task is there when |
 |---|---|
 | In progress | one of its agents needs you (those come first, marked "needs you") or is working |
-| In review | it has agents, and they are idle or have finished: the first of your stages, where a task is without a choice |
+| In review | its PR is merged, or it has agents and they are idle or have finished: the first of your stages, where a task is without a choice |
 | Ready | you put it there |
 | Shipped | you put it there |
-| Offline | all its agents are on a machine that can't be reached now (shown only then, before To do) |
-| To do | it has no agent |
+| Offline | all its agents are on a machine that can't be reached now, and no PR of it is merged (shown only then, before To do) |
+| To do | it has no agent and no merged PR |
 
 Open the details of a task that isn't In progress or To do and pick **In review**, **Ready** or **Shipped** under
 "Move to". Every stage but the first holds until one of the task's agents works again: the task is then In progress,
 and when the agent stops it is back In review, since there is something new to review. A task stays where you put it
-after its agents' tabs are closed. A PR's state moves nothing by itself; it is shown on the task for you to act on.
+after its agents' tabs are closed. A merged PR puts a task whose agents aren't working in the first of your stages,
+or in the one you moved it to, so it can be reviewed and moved on when its agent's tab is gone; an open or closed PR
+moves nothing by itself, and a merged one moves nothing while an agent works.
 
 `stages` is a list, in the order the stages follow, of `{ "id", "name", "color" }`:
 
@@ -160,19 +163,23 @@ stages. A task keeps its stage by `id`, so to rename a stage keep its id and cha
 from the list takes its tasks to the first stage. (In progress, Offline and To do are the sidebar's own: an entry with
 one of their ids is ignored, and a file with no `stages`, or nothing usable in it, uses the three above.)
 
-A task's parent is the one its tracker gives it, when that one is in the list too: Linear's parent issue, or
-Jira's parent (an Epic for a Story, a Story for a Sub-task). Otherwise it is the one you set: **Set parent…** in its
-details or in its right-click menu opens the same search box over your tasks. For two issues of one tracker the
-choice is set there as well, so the tracker stays the record: Linear takes any issue as a parent, Jira only one a
-level up, and a choice Jira can't hold (a Story under a Story, say) is kept in the sidebar only. "No parent" clears
-the tracker's too. There are two levels at most, so a task with children can't have a parent and a child can't be
-one. Children are listed under their parent, indented, and stand in the stage it is in; each child's dot still shows
-its own state, from its own agents: working, needs you, to do. A child whose agents have stopped shows its parent's
-In review, Ready or Shipped. The parent's stage comes
-from the agents of the whole family, its own and its children's, and a stage you move a task to is set on the parent. A line
-runs from a parent's row down to each child. The count at the end of a parent's row says how many children it has, with a chevron that
-shows whether they are folded. Click the count to fold and unfold them. A parent's details list them under Subtasks, and a
-child's details name its parent.
+A task's parent is the one its tracker gives it, when that one is in the list too: Linear's parent issue, or Jira's
+epic, which is read along with the tickets (a Sub-task takes its Story's epic; its Story is not a parent), so a Jira
+ticket that has an epic always shows it. Otherwise it is the one you set: **Set parent…** in its details or in its
+right-click menu opens the same search box over your tasks. For two issues of one tracker the choice is set there as
+well, so the tracker stays the record: Linear takes any issue as a parent, Jira only one a level up, and a choice Jira
+can't hold (a Story under a Story, or a Sub-task under an Epic, say) is kept in the sidebar only. A ticket its epic
+already holds shows that epic, whatever you choose. "No parent" clears the tracker's too. There are two levels at
+most, so a task with children can't have a parent and a child can't be one. Children are listed under their parent,
+indented, and stand in the stage it is in; each child's dot still shows its own state, from its own agents: working,
+needs you, to do. A child whose agents have stopped shows its parent's In review, Ready or Shipped. The parent's stage
+comes from the agents of the whole family, its own and its children's; with no agent of its own it follows where its
+children stand, so it is In review when one of them is (a merged PR counts) and To do only when they all are. A stage
+you move a task to is set on the parent. An epic with no children left, such as one whose children you moved under
+another parent, is not listed unless an agent is on it. A line runs from a parent's row down to each child. The count
+at the end of a parent's row says how many
+children it has, with a chevron that shows whether they are folded. Click the count to fold and unfold them. A
+parent's details list them under Subtasks, and a child's details name its parent.
 
 A task its tracker calls done (or cancelled) is not listed, nor are the agents on its branch; the same goes for a
 task whose key is in settings' `ignore`. An agent that is a

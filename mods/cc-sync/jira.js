@@ -1,5 +1,6 @@
 // Jira Cloud's REST API with a site URL, email and API token from settings (id.atlassian.com → Security → API
-// tokens). The list is the active sprint, grouped by status for a kanban; moveToStarted runs only from Start.
+// tokens). The list is the active sprint and the epics its tickets are under, grouped by status for a kanban;
+// moveToStarted runs only from Start.
 
 import { JIRA_JQL } from "./settings.js";
 
@@ -136,8 +137,9 @@ function shape(cfg, issue, custom = []) {
     project: f.project?.name ?? "",
     // Jira's labels are bare words, with no colour of their own.
     labels: (Array.isArray(f.labels) ? f.labels : []).map((name) => ({ name, color: null })),
+    // A Sub-task's parent names its Story, not the Epic; sprintIssues keeps only the Epic.
     parent: f.parent?.key ?? "",
-    // Jira takes a parent only one level up: an Epic (1) for a Story or Task (0), one of those for a Sub-task (-1).
+    // Jira's levels: an Epic (1), a Story or Task (0), a Sub-task (-1).
     level: f.issuetype?.hierarchyLevel ?? 0,
     custom: custom.map(({ name, id }) => {
       const value = customValue(f[id]);
@@ -146,15 +148,74 @@ function shape(cfg, issue, custom = []) {
   };
 }
 
+// The epic an issue is under: its parent when that is an Epic (level 1), or for a Sub-task, whose parent is a Story,
+// the Story's parent. `known` maps a key to the issue read for it. Only an Epic is a parent here.
+export function epicOf(issue, known) {
+  if (!issue?.parent || issue.level === 1) return "";
+  const parent = known.get(issue.parent);
+  if (!parent) return "";
+  return parent.level === 1 ? parent.identifier : parent.parent || "";
+}
+
+// The issues these keys name, whatever the sprint or assignee: an epic is usually in neither. One key Jira won't
+// return fails that search's whole answer, so a failed batch is tried one key at a time.
+async function byKey(cfg, keys) {
+  const found = new Map();
+  const unique = [...new Set(keys.filter(Boolean))];
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50);
+    try {
+      for (const issue of await search(cfg, `key in (${chunk.join(", ")})`)) found.set(issue.identifier, issue);
+    } catch (e) {
+      // A key Jira won't return fails the batch, so it is tried alone; one it won't return is left out. Any other
+      // failure fails the read, so the last good list stands.
+      if (e.notConfigured || !/answered 400\b/.test(e.message ?? "")) throw e;
+      if (chunk.length === 1) continue;
+      for (const key of chunk) {
+        try { for (const issue of await search(cfg, `key in (${key})`)) found.set(issue.identifier, issue); } catch {}
+      }
+    }
+  }
+  return found;
+}
+
+// Gives each ticket the epic it is under, and adds those epics to the list: an epic is usually neither in your sprint
+// nor assigned to you, yet it is what its tickets hang from in the sidebar. `read` reads the issues these keys name.
+export async function withEpics(cfg, issues, read = byKey) {
+  const known = new Map(issues.map((issue) => [issue.identifier, issue]));
+  const parentKeys = [...new Set(issues.map((issue) => issue.parent).filter((key) => key && !known.has(key)))];
+  for (const [key, issue] of await read(cfg, parentKeys)) known.set(key, issue);
+  const resolved = new Map(issues.map((issue) => [issue.identifier, epicOf(issue, known)]));
+  const epics = new Set([...resolved.values()].filter(Boolean));
+  const missing = [...epics].filter((key) => !known.has(key));
+  for (const [key, issue] of await read(cfg, missing)) known.set(key, issue);
+  const added = [], listed = new Set(issues.map((issue) => issue.identifier));
+  for (const key of epics) {
+    const epic = known.get(key);
+    if (epic?.level !== 1) continue;
+    if (!listed.has(key)) added.push({ ...epic, parent: "" });
+  }
+  // A ticket hangs from an epic, or from nothing: a parent that isn't a read Epic is no parent here.
+  for (const issue of issues) {
+    const epic = resolved.get(issue.identifier);
+    issue.parent = known.get(epic)?.level === 1 ? epic : "";
+  }
+  return [...issues, ...added];
+}
+
 // openSprints() errors on boards without sprints; that error is surfaced rather than hidden as an empty sprint.
 // `linked` are keys agents are linked to by hand (a ticket made for one, say): they are read too, sprint or not. A
 // key Jira doesn't know fails the whole search, so that one is tried again without them.
 export async function sprintIssues(cfg, linked = []) {
   const base = (cfg?.jql ?? "").trim() || JIRA_JQL;
-  if (!linked.length) return search(cfg, base);
-  const [, filter, order = ""] = base.match(/^(.*?)(\s+order\s+by\s+.*)?$/is);
-  try { return await search(cfg, `(${filter}) OR key in (${linked.join(", ")})${order}`); }
-  catch (e) { if (e.notConfigured) throw e; return search(cfg, base); }
+  let issues;
+  if (!linked.length) issues = await search(cfg, base);
+  else {
+    const [, filter, order = ""] = base.match(/^(.*?)(\s+order\s+by\s+.*)?$/is);
+    try { issues = await search(cfg, `(${filter}) OR key in (${linked.join(", ")})${order}`); }
+    catch (e) { if (e.notConfigured) throw e; issues = await search(cfg, base); }
+  }
+  return withEpics(cfg, issues);
 }
 
 async function search(cfg, jql) {
