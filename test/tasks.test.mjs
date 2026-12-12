@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, onBranch, sourceOf, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, onBranch, sourceOf, highPriority, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -18,6 +18,13 @@ function live(...agents) {
 }
 const repos = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`/code/${i}`, { root: `/code/${i}`, main: "/code/api", slugs: ["me/api", "acme/api"] }]));
 const stages = (tasks) => Object.fromEntries(tasks.map((t) => [t.key, t.stage]));
+
+test("High priority is Urgent and High tickets, not agents or lower priorities", () => {
+  const of = (item) => highPriority({ item });
+  assert.deepEqual([1, 2, 3, 4, 0].map((priority) => of(linear("A-1", { priority }))), [true, true, false, false, false]);
+  assert.equal(of(null), false);
+  assert.equal(highPriority({ item: null, agents: [] }), false);
+});
 
 test("an issue key matches a branch as a whole word", () => {
   assert.ok(onBranch(linear("SC-12"), "sc-12-fix-login"));

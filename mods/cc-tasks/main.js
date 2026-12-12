@@ -10,7 +10,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, sourceOf, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, sourceOf, highPriority, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
@@ -597,23 +597,26 @@ export default class Tasks extends View {
     if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
       : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
-    // No pill on shows everything; with some on, only their tasks. A source that is turned off has no pill.
+    // No pill on shows everything; with some on, only their tasks. The High priority pill narrows whatever is shown.
     const pills = FILTERS.filter(([id]) => settings[id]?.enabled !== false);
     const wanted = pills.filter(([id]) => this.filter.has(id)).map(([id]) => id);
-    const match = (x) => (!wanted.length || wanted.includes(sourceOf(x)))
+    const high = this.filter.has("high");
+    const match = (x) => (!wanted.length || wanted.includes(sourceOf(x))) && (!high || highPriority(x))
       && (!this.query || `${x.item ? label(x.item) : ""} ${x.item?.identifier ?? ""} ${x.title}`.toLowerCase().includes(this.query));
     // A family shows together: a parent with the children that match, a child with the parent that does.
     const shown = tasks.filter((x) => match(x) || (x.parent && match(x.parent)) || x.children.some(match));
-    const pill = ([id, name]) => {
+    const pill = ([id, name, tip]) => {
       const on = this.filter.has(id);
-      return h_flex().id(`filter-${id}`).flex_none().h(24).px(10).gap(6).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
+      const count = id === "high" ? tasks.filter(highPriority).length : tasks.filter((x) => sourceOf(x) === id).length;
+      return h_flex().id(`filter-${id}`).flex_none().h(24).px(8).gap(4).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
         .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+        .when(Boolean(tip), (el) => el.tooltip(tip))
         .on_click((_e, cx) => {
           if (on) this.filter.delete(id); else this.filter.add(id);
           localStorage.setItem("filter", JSON.stringify([...this.filter]));
           cx.notify();
         })
-        .child(name).child(div().text_color(t.dim).child(String(tasks.filter((x) => sourceOf(x) === id).length)));
+        .child(name).child(div().text_color(t.dim).child(String(count)));
     };
 
     // Two lines: what it is, then who is on it and how its PR stands, with its key at the end.
@@ -733,7 +736,7 @@ export default class Tasks extends View {
     return root(
       v_flex().flex_none().px(10).pt(10).pb(8).gap(8).border_b(1).border_color(t.border)
         .child(Input.new(this.search).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.raised).text_size(12.5))
-        .child(h_flex().gap(6).flex_wrap().children(pills.map(pill))),
+        .child(h_flex().gap(5).children([...pills, ["high", "High", "Urgent or High priority"]].map(pill))),
       v_flex().id("cc-tasks-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(10).children(rows.map((r) => r.el)));
   }
 

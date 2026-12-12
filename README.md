@@ -122,8 +122,9 @@ The sidebar shows one view at a time, picked in its header:
   agents, the one of the pane you are in is marked.
 
 The pills under the header filter the list: **Linear**, **Jira**, **GitHub** (issues, reviews, and agents whose
-branch has a PR) and **No task** (agents with neither an issue nor a PR), each with its count. With none on,
-everything shows; a source that is turned off has no pill.
+branch has a PR) and **No task** (agents with neither an issue nor a PR), each with its count, plus **High**
+(Urgent and High tickets, which narrows whatever else is on). With none on, everything shows; a source that is
+turned off has no pill.
 
 The workflow the stages follow: start a task with an agent, review what it did, mark it ready, get it shipped.
 In progress, Offline and To do are the sidebar's own; the stages you move a task to by hand are settings' `stages`.

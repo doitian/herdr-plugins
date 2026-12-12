@@ -63,6 +63,8 @@ export function onBranch(item, branch, slugs) {
 // an agent with neither an issue nor a PR.
 export const FILTERS = [["linear", "Linear"], ["jira", "Jira"], ["github", "GitHub"], ["none", "No task"]];
 export const sourceOf = (task) => task.item ? (task.item.provider === "review" ? "github" : task.item.provider) : task.pr ? "github" : "none";
+// The High priority pill: Urgent and High as the trackers number them, on an issue (not an agent's own task).
+export const highPriority = (task) => Boolean(task.item && task.item.priority > 0 && task.item.priority <= 2);
 
 // A task's key as the sidebar shows it: ENG-412 as it is, a GitHub issue or PR as repo#12.
 // Where an agent runs: its space, and the machine it is on when that isn't this computer, by the name this Herdr
