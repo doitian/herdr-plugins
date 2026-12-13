@@ -601,28 +601,30 @@ export default class Tasks extends View {
   // it to one and making it a ticket; a parent to set; the stages it can be moved to, the current one ticked.
   // menu: { key, stage, starred, movable, item, agents, agent, create, parent }.
   menu(t) {
-    const m = props().menu, stages = manual();
-    // The action first: closing the popup stops what this copy has under way.
-    const row = (id, mark, name, action, ticked) => h_flex().id(`menu-${id}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
-      .hover((st) => st.bg(t.selected)).on_click(() => { action(); closeOverlay(props().overlay); })
+    const m = props().menu, stages = manual(), overlay = props().overlay;
+    // The action first: closing the popup stops what this copy has under way. One that opens another overlay closes
+    // this popup first instead: an overlay closed after the next one opened takes the keyboard with it, and the new
+    // one's field would wait for a click.
+    const row = (id, mark, name, action, { ticked = false, opens = false } = {}) => h_flex().id(`menu-${id}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
+      .hover((st) => st.bg(t.selected)).on_click(() => { if (opens) closeOverlay(overlay); action(); if (!opens) closeOverlay(overlay); })
       .child(div().w(14).flex_none().flex().justify_center().child(mark)).child(div().flex_1().child(name))
-      .when(Boolean(ticked), (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)));
+      .when(ticked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)));
     const actions = [
       row("star", svg(STAR(m.starred)).size(13).text_color(m.starred ? t.accent : t.muted),
         m.starred ? "Unstar" : "Star", () => setStar(m.key, !m.starred)),
       ...(m.item ? [
         row("start", svg(ICON("plus")).size(13).text_color(t.muted), m.agents ? "Start another…" : "Start work…",
-          () => openOverlay({ mod: "cc-start", kind: "dialog", width: 600, props: { item: m.item } })),
+          () => openOverlay({ mod: "cc-start", kind: "dialog", width: 600, props: { item: m.item } }), { opens: true }),
       ] : m.agent ? [
-        row("link", svg(ICON("git-branch")).size(13).text_color(t.muted), "Link to a task…", () => linkTo(m.agent)),
-        row("create", svg(ICON("square-pen")).size(13).text_color(t.muted), "Create a ticket…", () => createTicket(m.create)),
+        row("link", svg(ICON("git-branch")).size(13).text_color(t.muted), "Link to a task…", () => linkTo(m.agent), { opens: true }),
+        row("create", svg(ICON("square-pen")).size(13).text_color(t.muted), "Create a ticket…", () => createTicket(m.create), { opens: true }),
       ] : []),
     ];
-    if (m.parent) actions.push(row("parent", svg(ICON("layers")).size(13).text_color(t.muted), m.parent.current ? "Change parent…" : "Set parent…", () => parentOf(m.parent)));
+    if (m.parent) actions.push(row("parent", svg(ICON("layers")).size(13).text_color(t.muted), m.parent.current ? "Change parent…" : "Set parent…", () => parentOf(m.parent), { opens: true }));
     // Opening it in the browser comes after what acts on the task.
     if (m.item) actions.push(row("browse", svg("mods/cc-tasks/open.svg").size(13).text_color(t.muted), `Open in ${SOURCE[m.item.provider]}`, () => browse(m.item.url)));
     const moves = !m.movable ? [] : stages.map(({ id, name }) =>
-      row(`move-${id}`, div().size(8).rounded(4).bg(t[stageColor(stages, id)] ?? t.dim), name, () => setStage(m.key, id), id === m.stage));
+      row(`move-${id}`, div().size(8).rounded(4).bg(t[stageColor(stages, id)] ?? t.dim), name, () => setStage(m.key, id), { ticked: id === m.stage }));
     return v_flex().w_full().p(5).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .children(actions).when(actions.length > 0 && moves.length > 0, (el) => el.child(div().h(1).mx(4).my(4).flex_none().bg(t.border))).children(moves);
   }
