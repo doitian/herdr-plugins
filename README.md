@@ -196,7 +196,10 @@ indented, and stand in the stage it is in; each child's dot still shows its own 
 needs you, to do. A child whose agents have stopped shows its parent's In review, Ready or Shipped. The parent's stage
 comes from the agents of the whole family, its own and its children's; with no agent of its own it follows where its
 children stand, so it is In review when one of them is (a merged PR counts) and To do only when they all are. A stage
-you move a task to is set on the parent. An epic with no children left, such as one whose children you moved under
+you move a task to is set on the parent. A task you give another parent carries the stage its family stood in over
+to it, once the list shows it there, when its new parent has no children and no choice of its own; a parent whose last
+child moves away, with no agent of its own, drops its choice: To do, or In review when its PR is merged. An epic with no
+children left, such as one whose children you moved under
 another parent, is not listed unless an agent is on it. A line runs from a parent's row down to each child. The count
 at the end of a parent's row says how many
 children it has, with a chevron that shows whether they are folded. Click the count to fold and unfold them. A

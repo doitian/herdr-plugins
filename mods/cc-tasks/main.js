@@ -11,7 +11,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextStar, nextParents, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
@@ -157,6 +157,9 @@ function setParent(key, parent, live) {
 }
 // of: { key, title, current }, the task and its parent's key now ("" for none).
 const parentOf = (of) => openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { parent: of } });
+// The parent changes the list has yet to show, by task key: { was, to, stage, at }. The stages of the parents move
+// once the task is listed under its new one, so a change a tracker turns down, which never shows, moves nothing.
+const REPARENT = "cc.reparent";
 
 // A ticket for a task that is only an agent: drafted from that agent's transcript, made by cc-sync.
 const createFor = (task) => {
@@ -251,6 +254,11 @@ export default class Tasks extends View {
       for (const k of Object.keys(this.files)) if (this.files[k].on) this.files[k].stale = true;
       cx.notify();
     });
+    // A parent change the list has yet to show, while one waits: once it does, both parents' stages follow it.
+    cx.timer.every(1_000, (cx) => {
+      if (!Object.keys(shared(REPARENT) ?? {}).length) return;
+      if (this.recalibrate(this.allTasks())) cx.notify();
+    });
     // `cc-tasks.list` and `cc-tasks.details` (a key, or `herdr-app do`) switch the view, as the header's tabs do.
     cx.spawn(async (cx) => {
       for (;;) { const c = await nextCommand(); if (c === "list" || c === "details") this.show(c); cx.notify(); }
@@ -277,6 +285,18 @@ export default class Tasks extends View {
       { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
     this.remember(tasks, kept);
     return tasks;
+  }
+
+  // A task that changed parent takes the stage its family stood in over to the new one, and the parent it left, with
+  // no children of that family left in it, drops its own choice. Read off the list rather than the popup's tick: the
+  // choice is only real once the task is listed under its new parent, which a tracker's refusal keeps from happening.
+  // Answers whether it wrote anything.
+  recalibrate(tasks) {
+    const stage = shared("cc.stage"), settled = settleStages(stage, shared(REPARENT), tasks, manual().map((s) => s.id));
+    if (!settled.changed) return false;
+    setShared(REPARENT, settled.pending);
+    if (settled.stage !== stage) setShared("cc.stage", settled.stage);
+    return true;
   }
 
   // What Herdr runs now is remembered for when it is gone: `kept` is what was remembered before, less a record a live
@@ -548,14 +568,21 @@ export default class Tasks extends View {
   choose(cx, choice) {
     if (!choice || this.busy) return;
     if (props().parent) {
-      const tasks = this.allTasks(), child = tasks.find((x) => x.key === props().parent.key)?.item, parent = tasks.find((x) => x.key === choice.value)?.item;
-      setParent(props().parent.key, choice.value, new Set(tasks.map((x) => x.key)));
+      const tasks = this.allTasks(), key = props().parent.key, live = new Set(tasks.map((x) => x.key));
+      const task = tasks.find((x) => x.key === key), child = task?.item, parent = tasks.find((x) => x.key === choice.value)?.item;
+      const was = task?.parent?.key ?? "", to = choice.value || "";
+      setParent(key, choice.value, live);
+      // The stage its family stands in goes with the task once the list shows it under its new parent: see `recalibrate`.
+      if (task) setShared(REPARENT, nextReparent(shared(REPARENT), { key, was, to, stage: task.stage, at: Date.now() }));
       // Two issues of one tracker: cc-sync sets it there as well, where the sidebar reads it back from. Jira takes
       // a parent only one level up, so anything else stays here. "No parent" clears the one the tracker has.
       const there = child && (child.provider === "linear" || child.provider === "jira")
         && (choice.value ? parent?.provider === child.provider && (child.provider !== "jira" || (parent.level ?? 0) === (child.level ?? 0) + 1) : Boolean(child.parent));
       if (there) setShared("cc.parent.jobs", [...(shared("cc.parent.jobs") ?? []),
         { id: `${Date.now()}`, provider: child.provider, child: child.identifier, parent: choice.value ? parent.identifier : null }]);
+      // A change the list already shows, for a task no tracker holds, moves the stages right away; one the tracker
+      // holds does so once it reads it back, which the panel's timer waits for.
+      this.recalibrate(this.allTasks());
       return closeOverlay(props().overlay);
     }
     this.busy = true;

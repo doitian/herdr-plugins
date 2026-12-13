@@ -316,6 +316,84 @@ export function nextStage(prev, key, stage, live, at) {
   return next;
 }
 
+// A stage entry as { stage, at }. A bare stage (how it was first stored) has no time, so it is the oldest choice.
+const entryOf = (prev, key) => { const v = prev?.[key]; return typeof v === "string" ? { stage: v, at: 0 } : { stage: v?.stage, at: v?.at ?? 0 }; };
+
+// Shared "cc.stage" once `key`, which stood in `stage` when it was given its parent at `at`, moves under `to` ("" for
+// none). A family's stage is its work's, so a stage past the first goes with the task: to a new parent that has no
+// children of its own (`others`) and no choice of its own, or to the task itself when it is left on its own and has no
+// choice of its own made since. Nothing changes when there is nothing past the first to carry; `prev` comes back as it
+// is.
+export function carryStage(prev, { key, to, stage, others, manual, live, at }) {
+  const target = to || key, mine = entryOf(prev, target);
+  if (!manual.includes(stage) || stage === manual[0]) return prev;
+  // A choice of a parent's own is a stage past the first: the first one, and one the settings no longer have, is none.
+  const picked = Boolean(mine.stage) && mine.stage !== manual[0] && manual.includes(mine.stage);
+  if (to ? others || picked : mine.at > at) return prev;
+  return nextStage(prev, target, stage, live, at);
+}
+
+// Shared "cc.stage" once the parent `was` loses its last child at `at`: `siblings` are the children it keeps, `agents`
+// what runs on it (closed ones too). A choice of its own goes back to the first stage, where a task is without one: it
+// has nothing left of the family that choice was about. One made after `at` is the newer choice, and one on a task
+// with work of its own may be about that work, so both stay. The list is no help here: a parent it dropped, as an epic
+// with no children is, must not come back with the choice it lost, so no entry is pruned.
+export function resetStage(prev, { was, siblings, agents, manual, at }) {
+  const left = entryOf(prev, was);
+  if (!left.stage || left.stage === manual[0] || siblings || agents || left.at > at) return prev;
+  return nextStage(prev, was, manual[0], null, at);
+}
+
+// Shared "cc.reparent" once `key` is given `parent` after standing under `was` (task keys) in `stage`, at `at`: a
+// choice for the list to settle, or none for one that changes nothing or goes back to where it was, which drops what
+// another pick left waiting.
+export function nextReparent(prev, { key, was, to, stage, at }) {
+  const next = { ...(prev ?? {}) };
+  delete next[key];
+  if (was !== to) next[key] = { was, to, stage, at };
+  return next;
+}
+
+// `pending` ({ <key>: { was, to, stage, at } }, the parent choices the list has yet to show) against the tasks as it
+// has them now: the ones it shows under their new parent, with the stage the task stood in, and the keys to drop, those
+// it still doesn't show and that were chosen longer ago than `keep` (5 minutes, for a tracker that turned the change
+// down). One it shows is taken however late it is: the stage helpers keep a newer choice anyway.
+export function settleReparents(pending, tasks, now = Date.now(), keep = 5 * 60_000) {
+  const shown = [], drop = [];
+  for (const [key, p] of Object.entries(pending ?? {})) {
+    if (tasks.some((task) => task.key === key && (task.parent?.key ?? "") === p.to)) shown.push({ key, ...p });
+    else if (!Number.isFinite(p?.at) || now - p.at >= keep) drop.push(key);
+  }
+  return { shown, drop };
+}
+
+// Shared "cc.stage" and "cc.reparent" once the list settles the parent choices it now shows: `chosen` and `pending`
+// ({ <key>: { was, to, stage, at } }), the tasks as it has them, and the manual stages' ids. The ones it shows move both
+// parents' stages (see carryStage and resetStage); the others wait, and `keep` (5 minutes) drops the ones a tracker
+// never made real. Answers the two next values and whether either changed.
+export function settleStages(chosen, pending, tasks, manual, now = Date.now(), keep = 5 * 60_000) {
+  const { shown, drop } = settleReparents(pending, tasks, now, keep);
+  if (!shown.length && !drop.length) return { stage: chosen, pending, changed: false };
+  const live = new Set(tasks.map((x) => x.key)), arriving = {};
+  // A parent this settles is kept through the carries, even one the list no longer has, so the reset still finds it.
+  const kept = new Set([...live, ...shown.map((x) => x.was)]);
+  for (const { to } of shown) if (to) arriving[to] = (arriving[to] ?? 0) + 1;
+  let stage = chosen;
+  for (const { key, to, stage: stood, at } of shown) {
+    // A child arriving now is not one the new parent had of its own.
+    const into = tasks.find((x) => x.key === to);
+    stage = carryStage(stage, { key, to, stage: stood, at, live: kept, manual, others: into ? Math.max(0, into.children.length - (arriving[to] ?? 0)) : 0 });
+  }
+  // The parents left behind are done last: what resetStage writes for one the list no longer has is not pruned then.
+  for (const { was, at } of shown) {
+    const left = tasks.find((x) => x.key === was);
+    stage = resetStage(stage, { was, at, manual, siblings: left?.children.length ?? 0, agents: left ? left.agents.length + (left.closed?.length ?? 0) : 0 });
+  }
+  const rest = { ...pending };
+  for (const key of [...shown.map((x) => x.key), ...drop]) delete rest[key];
+  return { stage, pending: rest, changed: true };
+}
+
 // Shared "cc.parents" ({ <child's key>: <parent's key> }) and "cc.parentsAt" (when each was chosen) once `key` is
 // given `parent`. "No parent" is kept as "", which names no task, for the same reason as In review above. With
 // `live`, the entries of tasks that are gone drop out; the others keep their times.

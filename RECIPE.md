@@ -111,7 +111,13 @@ a summary of its agent's work.
   one above the child's), toasting how it went. Two levels: a task that is a
   parent is nobody's child. A parent's stage, mark and "needs you" come from its family's agents with its own
   stage chosen by hand; children take the parent's stage and can't be moved, but keep their own mark (by their own agents: To do's
-  colour without any; with idle ones the parent's stage). A folded parent (kept in `localStorage`)
+  colour without any; with idle ones the parent's stage). A task that changes parent takes the family's stage with
+  it, once the list shows it under the new parent: shared `cc.reparent` holds the choice until then, and
+  `settleReparents` drops one five minutes old, as a parent a tracker refused never shows. `settleStages` then has
+  `carryStage` set a stage past the first on a new parent with no children and no choice of its own, or on the task
+  itself when it is left on its own, and `resetStage` put a parent whose last child moves away, with no agent of its
+  own, back to the first stage; a stage chosen after the move is the newer choice and stays. A folded parent (kept in
+  `localStorage`)
   is marked as the active task when the active one is among its children. Details: Subtasks on a parent, "Part of"
   on a child.
 - Offline: an agent in a space whose machine's `machines()` layout is `unavailable` has no state; a task whose

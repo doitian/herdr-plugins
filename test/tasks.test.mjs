@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, nextStage, nextStar, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -358,6 +358,119 @@ test("In review is stored as a stage of its own, and tasks that are gone drop ou
   assert.deepEqual(nextStage(undefined, "linear:A-1", "ready", null, 500), { "linear:A-1": { stage: "ready", at: 500 } });
   const [task] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: nextStage(prev, "linear:A-1", "review", null, 500) }, live(["idle", "a-1-x"]));
   assert.deepEqual([task.stage, task.movable], ["review", true]);
+});
+
+test("a stage past the first goes with the task to a new parent that has none of its own", () => {
+  const manual = ["review", "ready", "shipped"], live = new Set(["linear:A-1", "linear:A-2", "linear:A-3"]);
+  const prev = { "linear:A-1": { stage: "ready", at: 10 }, "linear:A-2": { stage: "shipped", at: 5 } };
+  const of = (more = {}, from = prev) => carryStage(from, { key: "linear:A-2", to: "linear:A-3", stage: "ready", others: 0, manual, live, at: 20, ...more });
+  // The work stood in Ready under A-1; under A-3, which has no child of its own, it stands there still.
+  assert.deepEqual(of(), { "linear:A-1": { stage: "ready", at: 10 }, "linear:A-2": { stage: "shipped", at: 5 }, "linear:A-3": { stage: "ready", at: 20 } });
+  // Left on its own, the task keeps it, unless its own entry is a choice made since.
+  assert.deepEqual(of({ to: "" }), { "linear:A-1": { stage: "ready", at: 10 }, "linear:A-2": { stage: "ready", at: 20 } });
+  const since = { "linear:A-2": { stage: "shipped", at: 30 } };
+  assert.equal(of({ to: "" }, since), since);
+  // A new parent with children of its own, or with a choice of its own, keeps it: the task stands where they do.
+  assert.equal(of({ others: 2 }), prev);
+  const kept = { "linear:A-2": { stage: "shipped", at: 5 }, "linear:A-3": { stage: "shipped", at: 5 } };
+  assert.equal(of({}, kept), kept);
+  const newer = { "linear:A-3": { stage: "shipped", at: 30 } };
+  assert.equal(of({}, newer), newer);
+  // The first stage, and one the settings no longer have, is where a task is without a choice, so the move wins.
+  for (const stage of ["review", "qa"])
+    assert.deepEqual(of({}, { "linear:A-3": { stage, at: 5 } }), { "linear:A-3": { stage: "ready", at: 20 } });
+  // Nothing past the first to carry.
+  assert.equal(of({ stage: "review" }), prev);
+  assert.equal(of({ stage: "todo" }), prev);
+});
+
+test("a parent whose last child leaves drops its choice, unless it has work of its own", () => {
+  const manual = ["review", "ready", "shipped"], prev = { "linear:A-1": { stage: "ready", at: 10 } };
+  const of = (more = {}, from = prev) => resetStage(from, { was: "linear:A-1", siblings: 0, agents: 0, manual, at: 20, ...more });
+  // Nothing of that family is left in it: back to the first stage, where a task is without a choice.
+  assert.deepEqual(of(), { "linear:A-1": { stage: "review", at: 20 } });
+  // A child it keeps, an agent of its own, and a choice made after the move all say something of its own.
+  assert.equal(of({ siblings: 1 }), prev);
+  assert.equal(of({ agents: 1 }), prev);
+  assert.equal(of({ at: 5 }), prev);
+  // One it is already without a choice in, and one the settings no longer have.
+  const first = { "linear:A-1": { stage: "review", at: 10 } };
+  assert.equal(of({}, first), first);
+  assert.deepEqual(of({}, { "linear:A-1": { stage: "qa", at: 10 } }), { "linear:A-1": { stage: "review", at: 20 } });
+  // A parent the list no longer has must not come back with the choice it lost: it is reset all the same, and the rest
+  // of the stages are left as they are.
+  assert.deepEqual(of({}, { "linear:A-1": { stage: "ready", at: 10 }, "tab:t1": { stage: "ready", at: 10 } }),
+    { "linear:A-1": { stage: "review", at: 20 }, "tab:t1": { stage: "ready", at: 10 } });
+  // A task that had no parent has no parent to reset, and nothing is kept under an empty key.
+  assert.deepEqual(resetStage({ "linear:A-1": { stage: "ready", at: 10 } }, { was: "", siblings: 0, agents: 0, manual, at: 20 }),
+    { "linear:A-1": { stage: "ready", at: 10 } });
+});
+
+test("settling the list moves both parents' stages, children arriving together into an empty one", () => {
+  const issues = [linear("A-1"), linear("A-2"), linear("A-3"), linear("A-4")], ids = manualStages(undefined).map((s) => s.id);
+  const chosen = { "linear:A-1": { stage: "ready", at: 100 } }, parents = { "linear:A-2": "linear:A-4", "linear:A-3": "linear:A-4" };
+  const pending = { "linear:A-2": { was: "linear:A-1", to: "linear:A-4", stage: "ready", at: 200 },
+    "linear:A-3": { was: "linear:A-1", to: "linear:A-4", stage: "ready", at: 200 } };
+  // Still under A-1 in the list: nothing to settle, and nothing of it is touched.
+  const before = buildTasks({ linear: { issues }, repos: repos(3), chosen, parents: { "linear:A-2": "linear:A-1", "linear:A-3": "linear:A-1" } }, live());
+  assert.deepEqual(settleStages(chosen, pending, before, ids, 300), { stage: chosen, pending, changed: false });
+  // A-2 and A-3 both left the Ready family for A-4, and neither was A-4's own: Ready goes with them, and A-1, with
+  // nothing left and no agent, goes back to the first stage.
+  const tasks = buildTasks({ linear: { issues }, repos: repos(3), parents, chosen }, live());
+  assert.deepEqual(tasks.map((t) => [t.item.identifier, t.stage]), [["A-1", "ready"], ["A-4", "todo"], ["A-2", "todo"], ["A-3", "todo"]]);
+  const settled = settleStages(chosen, pending, tasks, ids, 300);
+  assert.deepEqual(settled, { stage: { "linear:A-1": { stage: "review", at: 200 }, "linear:A-4": { stage: "ready", at: 200 } }, pending: {}, changed: true });
+  assert.deepEqual(buildTasks({ linear: { issues }, repos: repos(3), parents, chosen: settled.stage }, live()).map((t) => [t.item.identifier, t.stage]),
+    [["A-4", "ready"], ["A-2", "ready"], ["A-3", "ready"], ["A-1", "todo"]]);
+  // No stage set at all yet: the carry makes the first.
+  assert.deepEqual(settleStages(undefined, pending, tasks, ids, 300).stage, { "linear:A-4": { stage: "ready", at: 200 } });
+});
+
+test("a parent the list no longer has drops its choice too, so it doesn't come back with it", () => {
+  const issues = [linear("A-1"), linear("A-2"), linear("A-3")], ids = manualStages(undefined).map((s) => s.id);
+  const chosen = { "linear:A-1": { stage: "ready", at: 100 } }, parents = { "linear:A-2": "linear:A-3" };
+  const pending = { "linear:A-2": { was: "linear:A-1", to: "linear:A-3", stage: "ready", at: 200 } };
+  // A-1 is ignored, so it is not listed; A-2 is A-3's now.
+  const tasks = buildTasks({ linear: { issues }, repos: repos(2), parents, chosen, ignore: ["A-1"] }, live());
+  assert.ok(!tasks.some((t) => t.key === "linear:A-1"));
+  assert.deepEqual(settleStages(chosen, pending, tasks, ids, 300).stage,
+    { "linear:A-1": { stage: "review", at: 200 }, "linear:A-3": { stage: "ready", at: 200 } });
+});
+
+test("a parent choice counts once the list shows it, and one the tracker never confirms goes", () => {
+  const listed = (parent) => [{ key: "linear:A-2", parent: parent ? { key: parent } : null }];
+  const pending = {
+    "linear:A-2": { was: "linear:A-1", to: "linear:A-3", stage: "ready", at: 100 },
+    "linear:A-4": { was: "", to: "linear:A-5", stage: "ready", at: 100 },
+  };
+  // Still under A-1: the choice is not real yet, and it is no reason to drop it either.
+  assert.deepEqual(settleReparents(pending, listed("linear:A-1"), 200), { shown: [], drop: [] });
+  // Listed under A-3: it holds, while A-4, not listed, waits.
+  assert.deepEqual(settleReparents(pending, listed("linear:A-3"), 200),
+    { shown: [{ key: "linear:A-2", was: "linear:A-1", to: "linear:A-3", stage: "ready", at: 100 }], drop: [] });
+  // Five minutes on, one the list never showed, as a parent a tracker refused leaves it, is dropped.
+  assert.deepEqual(settleReparents(pending, listed("linear:A-1"), 100 + 5 * 60_000), { shown: [], drop: ["linear:A-2", "linear:A-4"] });
+  // One the list does show is taken however late: the choice's own time is what keeps a later stage, not the clock.
+  assert.deepEqual(settleReparents(pending, listed("linear:A-3"), 100 + 6 * 60_000),
+    { shown: [{ key: "linear:A-2", was: "linear:A-1", to: "linear:A-3", stage: "ready", at: 100 }], drop: ["linear:A-4"] });
+  // "No parent" is a parent choice too.
+  assert.equal(settleReparents({ "linear:A-2": { was: "linear:A-1", to: "", stage: "ready", at: 100 } }, listed(null), 200).shown.length, 1);
+  // A task its tracker still holds under A-1 is not where it was given, whatever cc.parents says: the list decides.
+  const held = buildTasks({ linear: { issues: [linear("A-1"), linear("A-2", { parent: "A-1" }), linear("A-3")] },
+    parents: { "linear:A-2": "linear:A-3" }, parentsAt: { "linear:A-2": 100 } }, live());
+  assert.deepEqual(settleReparents(pending, held, 200), { shown: [], drop: [] });
+});
+
+test("a parent choice replaces the one that waited, and going back to where it was drops it", () => {
+  const waiting = { "linear:A-2": { was: "linear:A-1", to: "linear:A-3", stage: "ready", at: 100 } };
+  assert.deepEqual(nextReparent(waiting, { key: "linear:A-2", was: "linear:A-3", to: "linear:A-1", stage: "ready", at: 200 }),
+    { "linear:A-2": { was: "linear:A-3", to: "linear:A-1", stage: "ready", at: 200 } });
+  // Back where it was, or nowhere: nothing of the pick is left to settle.
+  assert.deepEqual(nextReparent(waiting, { key: "linear:A-2", was: "linear:A-3", to: "linear:A-3", stage: "ready", at: 200 }), {});
+  assert.deepEqual(nextReparent(waiting, { key: "linear:A-2", was: "", to: "", stage: "todo", at: 200 }), {});
+  // Another task's choice is none of its business.
+  assert.deepEqual(nextReparent(waiting, { key: "linear:A-4", was: "", to: "linear:A-1", stage: "todo", at: 200 }),
+    { ...waiting, "linear:A-4": { was: "", to: "linear:A-1", stage: "todo", at: 200 } });
 });
 
 test("No parent is stored as an empty parent with its time; other choices keep theirs", () => {
