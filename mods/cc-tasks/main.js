@@ -695,12 +695,12 @@ export default class Tasks extends View {
     // A parent's is its whole family's: its own agents and its children's.
     const state = (task) => URGENT.find((status) => (task.family ?? task.agents).some((a) => !a.offline && a.status === status)) ?? null;
     const tone = (task) => state(task) ?? stageColor(stages, task.own ?? task.stage);
-    // The mark is the star too: a starred task shows a star in place of its dot (or spinner), so the slot says both
-    // what it is and that it leads its stage. The star keeps the colour the dot would have (the stage's, or what needs
-    // you or finished), and is drawn a little larger than the dot: its points leave gaps a disc fills, and at the dot's
-    // size it reads smaller.
-    const mark = (task) => task.starred ? svg(STAR(true)).size(12).flex_none().text_color(t[tone(task)])
-      : state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900) : dot(tone(task));
+    // The mark is the star too: a starred task shows a star in place of its dot, so the slot says both what it is and
+    // that it leads its stage. The spinner still wins while an agent works: that the agent runs is the news, and a star
+    // would hide it. The star keeps the colour the dot would have (the stage's, or what needs you or finished), and is
+    // drawn a little larger than the dot: its points leave gaps a disc fills, and at the dot's size it reads smaller.
+    const mark = (task) => state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900)
+      : task.starred ? svg(STAR(true)).size(12).flex_none().text_color(t[tone(task)]) : dot(tone(task));
     // Clicking the mark stars or unstars the task. It is no target for the row's click: starring must not open the
     // details.
     const markBox = (task, w = 12, h = 20) => div().id(`mark-${task.key}`).w(w).h(h).flex_none().flex().items_center().justify_center().rounded(3)
@@ -834,8 +834,8 @@ export default class Tasks extends View {
             .child(String(kids)).child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(10))))
           .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…")))
           // Where it stands for you, at the end of the line as the builtin panel puts it: a dot, a spinner while it
-          // works, or the star while it is starred. A click there stars or unstars the task; the count's chevron is
-          // what folds a parent's children.
+          // works (even while starred), or else the star while it is starred. A click there stars or unstars the task;
+          // the count's chevron is what folds a parent's children.
           .child(markBox(task)))
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .children(hostsOf(task.agents).map((name) => host(name, task.key)))

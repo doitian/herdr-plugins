@@ -101,7 +101,9 @@ The sidebar shows one view at a time, picked in its header:
 - **Tasks**, the list. Each task is two to four lines: its agent's app icon, or its tracker's mark while no agent is
   on it, then its title (a Jira epic carries its lightning bolt beside it), and at the end of that line the dot of
   where it stands for you: a click turns it into a star of the dot's colour, which keeps the task ahead of the rest of
-  its stage, and a click on the star turns it back to the dot; then who is on it (and, for agents on another computer,
+  its stage, and a click on the star turns it back to the dot; while an agent on it (or, for a parent, on one of its
+  children) works and none of them needs you, the spinner shows in place of either, and a click there stars or unstars
+  it (so the star shows once that agent stops); then who is on it (and, for agents on another computer,
   that
   computer's name as this Herdr knows it in `hc machine ls`), what needs you ("needs you", "finished"), its
   priority and due date, and its key; with no agent it names its tracker state and project instead, or for a parent

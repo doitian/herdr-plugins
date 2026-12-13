@@ -32,10 +32,11 @@ a summary of its agent's work.
     its first line, and that count folds its children when clicked. First its agent's app icon from the program
     table, or while no agent is on it its tracker's mark (`muted`, 13 px), in an 18 px slot (as the builtin Agents
     panel leads a row; a task with neither keeps the slot empty) and its title, 13 px medium, with its mark at the
-    end of the line: a spinner in `working` while an agent works, else an 8 px dot, `blocked`
+    end of the line: a spinner in `working` while an agent works and none needs you, else an 8 px dot — `blocked`
     when one needs you, `done` when one finished, else the stage's colour — or, while the task is starred, a star in
-    that same colour in its place. The mark is the star's switch too: a click stars or unstars the task (a hover gives it the
-    `hover` background), without opening the details. Then in
+    that same colour in the dot's place. The spinner wins over the star, so a starred task whose agent works shows the
+    spinner, and its star comes back once the agent stops. The mark is the star's switch either way: a click stars or
+    unstars the task (a hover gives it the `hover` background), without opening the details. Then in
     `dim` 11.5 px: who is on it (the tab's name or the agent's title, and the space; "3 agents"; for a task without
     agents its tracker state and project), "needs you" or "finished",
     Urgent / High / Medium / Low (`blocked`, `working`, `dim`), the due date, and at the end its key (`ENG-412`,
@@ -50,7 +51,7 @@ a summary of its agent's work.
     popup, each part when it applies: Star / Unstar, Start work… / Start another… and Open in Linear/Jira/GitHub
     (or, for an agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages you can move it
     to, as settings have them (a dot in its colour, the name, a tick on the current one).
-  - **The details**: the mark (the star while the task is starred, a click toggling it), the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
+  - **The details**: the mark (the spinner while an agent works, else the star while the task is starred, a click toggling it), the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
     its source and project; all its labels as pills; a `raised` box with the stage, priority and due date, a line per PR (`PR #88`, Open /
     Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title), a line
     with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
