@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, nextStage, nextStar, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -80,6 +80,72 @@ test("tasks that need you come first In progress", () => {
   const data = { linear: { issues: [linear("A-1", { priority: 1 }), linear("A-2", { priority: 4 })] }, repos: repos(3) };
   const tasks = buildTasks(data, live(["working", "a-1-x"], ["blocked", "a-2-x"], ["working", "main"]));
   assert.deepEqual(tasks.filter((t) => t.stage === "progress").map((t) => t.key), ["linear:A-2", "linear:A-1", "tab:tab2"]);
+});
+
+test("a starred task leads its stage", () => {
+  const data = { linear: { issues: [linear("A-1"), linear("A-2")] }, repos: repos(2), starred: ["linear:A-2"] };
+  const keys = (l) => buildTasks(data, l).map((t) => [t.key, t.starred]);
+  assert.deepEqual(keys(live()), [["linear:A-2", true], ["linear:A-1", false]]);
+  assert.deepEqual(keys(live(["idle", "a-1-x"], ["idle", "a-2-x"])), [["linear:A-2", true], ["linear:A-1", false]]);
+  // Ahead of the task that needs you too: the star is the first thing a stage goes by.
+  assert.deepEqual(keys(live(["blocked", "a-1-x"], ["idle", "a-2-x"])).map(([key]) => key), ["linear:A-2", "linear:A-1"]);
+});
+
+test("To do puts the tasks due today or overdue first, then by priority", () => {
+  const data = { now: new Date(2026, 0, 15).getTime(), linear: { issues: [
+    linear("A-1", { priority: 1 }),
+    linear("A-2", { priority: 4, dueDate: "2026-01-10" }),
+    linear("A-3", { priority: 3, dueDate: "2026-01-15" }),
+    linear("A-4", { priority: 2, dueDate: "2026-02-20" }),
+    linear("A-5", { priority: 2, dueDate: "2026-01-12" }),
+  ] } };
+  // Overdue and due today by priority, then the rest by priority, the sooner due date first among equals.
+  assert.deepEqual(buildTasks(data, live()).map((t) => t.key), ["linear:A-5", "linear:A-3", "linear:A-2", "linear:A-1", "linear:A-4"]);
+});
+
+test("the other stages put the tasks that need you first, then those whose agents moved most recently", () => {
+  const data = { linear: { issues: [linear("A-1"), linear("A-2"), linear("A-3")] }, repos: repos(3) };
+  const l = live(["idle", "a-1-x"], ["done", "a-2-x"], ["blocked", "a-3-x"]);
+  [500, 100, 400].forEach((since, i) => { l.agents[i].since = since; });
+  assert.deepEqual(buildTasks(data, l).map((t) => t.key), ["linear:A-3", "linear:A-1", "linear:A-2"]);
+});
+
+test("a starred child sorts first among its siblings, never out of its family", () => {
+  const data = { linear: { issues: [linear("A-1"), linear("A-2"), linear("A-3")] },
+    parents: { "linear:A-2": "linear:A-1", "linear:A-3": "linear:A-1" }, starred: ["linear:A-3"] };
+  assert.deepEqual(buildTasks(data, live()).map((t) => [t.key, Boolean(t.parent)]),
+    [["linear:A-1", false], ["linear:A-3", true], ["linear:A-2", true]]);
+});
+
+test("each stage is ordered on its own, on the rule of that stage", () => {
+  const data = { now: new Date(2026, 0, 15).getTime(), starred: ["linear:A-4"], repos: repos(2),
+    linear: { issues: [linear("A-1"), linear("A-2"), linear("A-3"), linear("A-4")] },
+    chosen: { "linear:A-3": { stage: "ready", at: 100 }, "linear:A-4": { stage: "ready", at: 100 } } };
+  const l = live(["idle", "a-1-x"], ["idle", "a-2-x"]);
+  [20, 10].forEach((since, i) => { l.agents[i].since = since; });
+  const tasks = buildTasks(data, l);
+  const of = (id) => tasks.filter((t) => t.stage === id).map((t) => t.key);
+  // In review goes by the agents' latest state change, Ready by the star.
+  assert.deepEqual(of("review"), ["linear:A-1", "linear:A-2"]);
+  assert.deepEqual(of("ready"), ["linear:A-4", "linear:A-3"]);
+});
+
+test("a parent standing where its children put it is ordered by that stage's rule", () => {
+  const data = { linear: { issues: [linear("A-1"), linear("A-2"), linear("A-3", { priority: 1 })] }, repos: repos(2),
+    parents: { "linear:A-2": "linear:A-1" }, chosen: { "linear:A-1": { stage: "ready", at: 200 }, "linear:A-3": { stage: "ready", at: 200 } } };
+  const l = live(["idle", "a-2-x"]);
+  l.agents[0].since = 50;
+  // The family's activity, not the parent's own (it has no agent), puts it before the more urgent A-3.
+  assert.deepEqual(buildTasks(data, l).map((t) => [t.key, t.stage]),
+    [["linear:A-1", "ready"], ["linear:A-2", "ready"], ["linear:A-3", "ready"]]);
+});
+
+test("a star is stored as the keys of the tasks you starred, sorted, and kept while a task isn't listed", () => {
+  assert.deepEqual(nextStar(undefined, "jira:SC-2", true), ["jira:SC-2"]);
+  assert.deepEqual(nextStar(["jira:SC-2"], "linear:A-1", true), ["jira:SC-2", "linear:A-1"]);
+  assert.deepEqual(nextStar(["jira:SC-2", "linear:A-1"], "jira:SC-2", false), ["linear:A-1"]);
+  assert.deepEqual(nextStar(["linear:A-1", "jira:SC-2"], "linear:A-1", true), ["jira:SC-2", "linear:A-1"]);
+  assert.deepEqual(nextStar(null, "tab:t1", true), ["tab:t1"]);
 });
 
 test("Ready and Shipped are set by hand, and end when an agent works again", () => {

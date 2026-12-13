@@ -126,11 +126,27 @@ function notesOf(agents, item, teams) {
   return { ...base, key: `${slug(lead.spaceName)}--${slug(lead.tabName)}`, file: `${slug(lead.spaceName)}.md`, section: lead.tabName, heading: lead.spaceName };
 }
 
-const URGENCY = { blocked: 0, done: 1, working: 2, idle: 3 };
-const rank = (task, agents = task.agents) => [Math.min(4, ...agents.map((a) => (a.offline ? 4 : URGENCY[a.status] ?? 3))), task.item ? task.item.priority || 5 : 6, task.item?.dueDate || "9"];
-const byRank = (a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || String(a.rank[2]).localeCompare(String(b.rank[2]));
+const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");
+// When a task's agents last changed state, and none if they haven't: a stage lists the work that just moved first.
+const activity = (agents) => Math.max(0, ...agents.map((a) => (!a.offline && Number.isFinite(a.since) ? a.since : 0)));
+// A due date as the number its day sorts by (20260115), and 0 without one.
+const dayOf = (item) => Number(String(item?.dueDate ?? "").slice(0, 10).replace(/-/g, "")) || 0;
+const today = (now) => { const d = new Date(now); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+const NO_DAY = 99999999;
+// Where a task comes in its stage. Starred tasks lead, and one that needs you before the work that merely moved
+// recently. To do puts the tasks due today or overdue before the rest, then by priority; the other stages put the ones
+// whose agents moved most recently first. Then by priority, and by the sooner due date.
+function rank(task, day, agents = task.agents) {
+  const star = task.starred ? 0 : 1, due = dayOf(task.item), priority = task.item?.priority || (task.item ? 5 : 6);
+  if (task.stage === "todo") return [star, due && due <= day ? 0 : 1, priority, due || NO_DAY];
+  return [star, needsYou(agents) ? 0 : 1, -activity(agents), priority, due || NO_DAY];
+}
+// A stage's key has four slots in To do, five elsewhere; only the order within a stage is read, the list grouping the
+// tasks by stage, so a slot the other key lacks counts as none.
+const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0);
 
-// data: { linear, jira, github, repos, git, chosen, stages, ignore, parents } from shared state; live: { agents, panes, spaces, links, closed } from
+// data: { linear, jira, github, repos, git, chosen, starred, stages, ignore, parents } from shared state (and `now`, which
+// the tests set to keep To do's due dates still); live: { agents, panes, spaces, links, closed } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
 // task whatever its branch, or with "none" to no task but its own. closed: the agents Herdr no longer runs, as the sidebar last
 // saw them ({ address, app, program, programKey, icon, tint, space, spaceName, tab, tabName, machine, label, cwd, branch, repo, link }).
@@ -140,6 +156,9 @@ export function buildTasks(data, live) {
   const gh = data.github ?? {};
   // A task put in a stage the settings no longer have is in the first one.
   const manual = manualStages(data.stages).map((s) => s.id);
+  // The tasks you starred, which lead their stage.
+  const stars = new Set(Array.isArray(data.starred) ? data.starred : []);
+  const day = today(data.now ?? Date.now());
   // Settings' ignore list names tasks by key, short (fiber#931) or with the owner (nervosnetwork/fiber#931).
   const ignore = (Array.isArray(data.ignore) ? data.ignore : []).map((key) => String(key).trim().toLowerCase());
   const ignored = (item) => Boolean(item) && ignore.some((key) => named(item, key));
@@ -200,7 +219,8 @@ export function buildTasks(data, live) {
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
     Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual, merged(task)),
-      { notes: notesOf([...agents, ...(task.closed ?? [])], item, teams), rank: rank(task), parent: null, children: [] });
+      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams), parent: null, children: [] });
+    task.rank = rank(task, day);
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.
   }).filter((task) => !finished(task.item) && !ignored(task.item)).sort(byRank);
@@ -238,13 +258,17 @@ export function buildTasks(data, live) {
       const found = [...own.values()].filter((s) => manual.includes(s)).map((s) => manual.indexOf(s));
       if (found.length) { stage = manual[Math.min(...found)]; movable = true; }
     }
-    Object.assign(parent, { ...base, stage, movable, rank: rank(parent, family), family });
+    Object.assign(parent, { ...base, stage, movable, family });
+    parent.rank = rank(parent, day, family);
     // `own` is what a child's mark shows: where its own agents alone would put it (To do, In progress, Offline),
     // except that one whose agents have all stopped stands in whatever manual stage its parent does.
     for (const child of parent.children) {
       const mine = own.get(child);
       Object.assign(child, { own: mine === manual[0] && manual.includes(stage) ? stage : mine, stage, movable: false });
+      child.rank = rank(child, day);
     }
+    // A child's star leads its siblings; it can't leave its family.
+    parent.children.sort(byRank);
   }
   // An epic with no children left (their parents were changed) is no task of its own: it goes, unless an agent is
   // still on it, closed or not.
@@ -271,6 +295,14 @@ export function goneAgents(seen, live, offline = [], now = Date.now(), keep = 30
     closed.push({ ...record, address, closed: true });
   }
   return { closed, kept };
+}
+
+// Shared "cc.starred" (the keys of the tasks you starred, sorted) once `key` is starred or not. A key stays while its
+// task isn't listed (a filter hides it, or one fetched again comes back): the star is yours, not the list's.
+export function nextStar(prev, key, on) {
+  const keys = new Set(Array.isArray(prev) ? prev : []);
+  if (on) keys.add(key); else keys.delete(key);
+  return [...keys].sort();
 }
 
 // Shared "cc.stage" once `key` is put in `stage` at `at`. The first manual stage is kept as a stage too, not as no

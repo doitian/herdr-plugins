@@ -11,13 +11,14 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextStar, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
+const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
 // Runs here; what it does on another machine (`on`) it does there through hc itself.
 const taskScript = (command, arg, opts) => exec("node", [SCRIPT(), command, JSON.stringify(arg)], opts);
@@ -124,6 +125,11 @@ function notesSection(text, section) {
 
 function setStage(key, stage, live) {
   setShared("cc.stage", nextStage(shared("cc.stage"), key, stage, live, Date.now()));
+}
+
+// Starred tasks lead their stage, in every window.
+function setStar(key, on) {
+  setShared("cc.starred", nextStar(shared("cc.starred"), key, on));
 }
 
 // An agent belongs to the task its terminal's `cc.task` label names (a key as the sidebar shows it, or "none"),
@@ -266,7 +272,8 @@ export default class Tasks extends View {
       ? goneAgents(this.known, live, offline, Date.now(), SEEN_DAYS * 86400_000)
       : { closed: [], kept: this.known };
     const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
-      repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages },
+      repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
+      ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages },
       { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
     this.remember(tasks, kept);
     return tasks;
@@ -590,9 +597,9 @@ export default class Tasks extends View {
         .when(!choices.length, (el) => el.child(div().p(8).text_color(t.dim).child("No task matches."))));
   }
 
-  // A task's right-click menu: Start and Open in the browser for an issue, or for an agent on no task linking it to
-  // one and making it a ticket; a parent to set; the stages it can be moved to, the current one ticked.
-  // menu: { key, stage, movable, item, agents, agent, create, parent }.
+  // A task's right-click menu: its star, Start and Open in the browser for an issue, or for an agent on no task linking
+  // it to one and making it a ticket; a parent to set; the stages it can be moved to, the current one ticked.
+  // menu: { key, stage, starred, movable, item, agents, agent, create, parent }.
   menu(t) {
     const m = props().menu, stages = manual();
     // The action first: closing the popup stops what this copy has under way.
@@ -600,13 +607,17 @@ export default class Tasks extends View {
       .hover((st) => st.bg(t.selected)).on_click(() => { action(); closeOverlay(props().overlay); })
       .child(div().w(14).flex_none().flex().justify_center().child(mark)).child(div().flex_1().child(name))
       .when(Boolean(ticked), (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)));
-    const actions = m.item ? [
-      row("start", svg(ICON("plus")).size(13).text_color(t.muted), m.agents ? "Start another…" : "Start work…",
-        () => openOverlay({ mod: "cc-start", kind: "dialog", width: 600, props: { item: m.item } })),
-    ] : m.agent ? [
-      row("link", svg(ICON("git-branch")).size(13).text_color(t.muted), "Link to a task…", () => linkTo(m.agent)),
-      row("create", svg(ICON("square-pen")).size(13).text_color(t.muted), "Create a ticket…", () => createTicket(m.create)),
-    ] : [];
+    const actions = [
+      row("star", svg(STAR(m.starred)).size(13).text_color(m.starred ? t.accent : t.muted),
+        m.starred ? "Unstar" : "Star", () => setStar(m.key, !m.starred)),
+      ...(m.item ? [
+        row("start", svg(ICON("plus")).size(13).text_color(t.muted), m.agents ? "Start another…" : "Start work…",
+          () => openOverlay({ mod: "cc-start", kind: "dialog", width: 600, props: { item: m.item } })),
+      ] : m.agent ? [
+        row("link", svg(ICON("git-branch")).size(13).text_color(t.muted), "Link to a task…", () => linkTo(m.agent)),
+        row("create", svg(ICON("square-pen")).size(13).text_color(t.muted), "Create a ticket…", () => createTicket(m.create)),
+      ] : []),
+    ];
     if (m.parent) actions.push(row("parent", svg(ICON("layers")).size(13).text_color(t.muted), m.parent.current ? "Change parent…" : "Set parent…", () => parentOf(m.parent)));
     // Opening it in the browser comes after what acts on the task.
     if (m.item) actions.push(row("browse", svg("mods/cc-tasks/open.svg").size(13).text_color(t.muted), `Open in ${SOURCE[m.item.provider]}`, () => browse(m.item.url)));
@@ -682,7 +693,18 @@ export default class Tasks extends View {
     // A parent's is its whole family's: its own agents and its children's.
     const state = (task) => URGENT.find((status) => (task.family ?? task.agents).some((a) => !a.offline && a.status === status)) ?? null;
     const tone = (task) => state(task) ?? stageColor(stages, task.own ?? task.stage);
-    const mark = (task) => state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900) : dot(tone(task));
+    // The mark is the star too: a starred task shows a star in place of its dot (or spinner), so the slot says both
+    // what it is and that it leads its stage. The star keeps the colour the dot would have (the stage's, or what needs
+    // you or finished), and is drawn a little larger than the dot: its points leave gaps a disc fills, and at the dot's
+    // size it reads smaller.
+    const mark = (task) => task.starred ? svg(STAR(true)).size(12).flex_none().text_color(t[tone(task)])
+      : state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900) : dot(tone(task));
+    // Clicking the mark stars or unstars the task. It is no target for the row's click: starring must not open the
+    // details.
+    const markBox = (task, w = 12, h = 20) => div().id(`mark-${task.key}`).w(w).h(h).flex_none().flex().items_center().justify_center().rounded(3)
+      .cursor_pointer().tooltip(task.starred ? "Unstar" : "Star").hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); setStar(task.key, !task.starred); cx.notify(); })
+      .child(mark(task));
     // A task's key (ENG-412, docs#57), which opens the issue or PR in the browser.
     const key = (item, tone) => div().id(`key-${item.provider}-${item.identifier}`).flex_none().text_size(11).text_color(t[tone]).cursor_pointer()
       .hover((s) => s.text_color(t.accent)).tooltip(`Open in ${SOURCE[item.provider]}`).on_mouse_down("left", stop)
@@ -718,7 +740,7 @@ export default class Tasks extends View {
     const root = (...children) => v_flex().id("cc-tasks").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
       .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children);
 
-    if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
+    if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, markBox, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
       : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
     // No pill on shows everything; with some on, only their tasks. The High priority pill narrows whatever is shown.
@@ -766,16 +788,16 @@ export default class Tasks extends View {
         : first ? [first.label !== task.title && first.label, first.spaceName].filter(Boolean).join(" · ")
         : gone.length ? `${gone.length} closed · ${gone[0].spaceName ?? gone[0].label}`
         : item.provider === "review" ? `Review asked by ${item.author}` : [family || item.state, item.project || item.repo].filter(Boolean).join(" · ");
-      // A right click opens what the task has: Start and Open in the browser for an issue, linking and a new ticket
-      // for an agent on no task, a parent to set, the stages for one that can be moved by hand.
+      // A right click opens what the task has: its star, Start and Open in the browser for an issue, linking and a new
+      // ticket for an agent on no task, a parent to set, the stages for one that can be moved by hand.
       const menu = () => {
         const movable = Boolean(task.movable), agent = item ? null : first;
         // A task with children of its own can't be given a parent: two levels at most.
         const parent = kids ? null : { key: task.key, title: task.title, current: task.parent?.key ?? "",
           tracked: task.parentTracked ? task.parent.key : "" };
-        const above = (item || agent ? 2 : 0) + (parent ? 1 : 0), rows = above + (movable ? manual().length : 0);
+        const above = 1 + (item || agent ? 2 : 0) + (parent ? 1 : 0), rows = above + (movable ? manual().length : 0);
         if (rows) openOverlay({ mod: "cc-tasks", kind: "popup", width: 190, height: rows * 30 + 10 + (above && movable ? 9 : 0),
-          props: { menu: { key: task.key, stage: task.stage, movable, item, agents: task.agents.length, parent,
+          props: { menu: { key: task.key, stage: task.stage, starred: Boolean(task.starred), movable, item, agents: task.agents.length, parent,
             agent: agent && { address: agent.address, label: agent.label, link: agent.link }, create: agent && createFor(task) } } });
       };
       // Its agent's app icon leads the row, or its ticket provider's while no agent is on it; a child's stands a step
@@ -809,9 +831,10 @@ export default class Tasks extends View {
             .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(folded ? "Show its subtasks" : "Hide its subtasks").on_mouse_down("left", stop).on_click(fold)
             .child(String(kids)).child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(10))))
           .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…")))
-          // Where it stands for you, at the end of the line as the builtin panel puts it: a dot, or a spinner while
-          // it works. It is no target: the count's chevron is what folds a parent's children.
-          .child(div().id(`mark-${task.key}`).w(10).flex_none().flex().items_center().justify_center().child(mark(task))))
+          // Where it stands for you, at the end of the line as the builtin panel puts it: a dot, a spinner while it
+          // works, or the star while it is starred. A click there stars or unstars the task; the count's chevron is
+          // what folds a parent's children.
+          .child(markBox(task)))
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .children(hostsOf(task.agents).map((name) => host(name, task.key)))
           .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.machine ? `${a.label} (on ${a.machine})` : a.label).join(", ") || who).child(who))
@@ -985,7 +1008,7 @@ export default class Tasks extends View {
     return v_flex().id("cc-task-details").flex_1().min_h(0).overflow_y_scrollbar()
       .child(v_flex().flex_none().px(12).pt(12).pb(12).gap(8)
         .child(h_flex().gap(8).items_start()
-          .child(div().w(10).h(18).flex_none().flex().items_center().justify_center().child(ui.mark(task)))
+          .child(ui.markBox(task, 14, 18))
           .child(div().flex_1().min_w(0).text_size(14).font_semibold().child(task.title))
           .when(isEpic(item), (el) => el.child(epicTag(t)))
           .when(Boolean(item), (el) => el.child(ui.icon("cc-open-issue", "mods/cc-tasks/open.svg", `Open in ${SOURCE[item.provider]}`, () => ui.browse(item.url)))))

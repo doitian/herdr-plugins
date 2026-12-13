@@ -32,9 +32,10 @@ a summary of its agent's work.
     its first line, and that count folds its children when clicked. First its agent's app icon from the program
     table, or while no agent is on it its tracker's mark (`muted`, 13 px), in an 18 px slot (as the builtin Agents
     panel leads a row; a task with neither keeps the slot empty) and its title, 13 px medium, with its mark at the
-    end of the line: a spinner in `working` while an
-    agent works, else an 8 px dot, `blocked`
-    when one needs you, `done` when one finished, else the stage's colour. Then in
+    end of the line: a spinner in `working` while an agent works, else an 8 px dot, `blocked`
+    when one needs you, `done` when one finished, else the stage's colour — or, while the task is starred, a star in
+    that same colour in its place. The mark is the star's switch too: a click stars or unstars the task (a hover gives it the
+    `hover` background), without opening the details. Then in
     `dim` 11.5 px: who is on it (the tab's name or the agent's title, and the space; "3 agents"; for a task without
     agents its tracker state and project), "needs you" or "finished",
     Urgent / High / Medium / Low (`blocked`, `working`, `dim`), the due date, and at the end its key (`ENG-412`,
@@ -46,10 +47,10 @@ a summary of its agent's work.
     `#88 ✓ #91 ✗`, more as `+1`). The task of the pane you are in has a `selected` background with 8 px corners; rows are 8 px in from
     the sides. The agent text, the branch and each PR number show their full names in a tooltip.
   - A task being started says "starting…" at the end of its first line. A right click on a task opens a 190 px
-    popup, each part when it applies: Start work… / Start another… and Open in Linear/Jira/GitHub (or, for an
-    agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages you can move it to, as
-    settings have them (a dot in its colour, the name, a tick on the current one).
-  - **The details**: the mark, the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
+    popup, each part when it applies: Star / Unstar, Start work… / Start another… and Open in Linear/Jira/GitHub
+    (or, for an agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages you can move it
+    to, as settings have them (a dot in its colour, the name, a tick on the current one).
+  - **The details**: the mark (the star while the task is starred, a click toggling it), the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
     its source and project; all its labels as pills; a `raised` box with the stage, priority and due date, a line per PR (`PR #88`, Open /
     Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title), a line
     with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
@@ -91,7 +92,7 @@ a summary of its agent's work.
 
 ## How it behaves
 
-- Stage: an agent `blocked` → In progress and "needs you", listed first there; else an agent `working` → In
+- Stage: an agent `blocked` → In progress and "needs you", listed first there after the starred tasks; else an agent `working` → In
   progress. Otherwise any stage you put it in by hand but the first (`cc.stage`, `{key: {stage, at}}`, the stage `id`
   from settings' `stages`; the first is kept as `{stage: <its id>, at}`, `"review"` by default) holds while no
   agent's `since` is
@@ -132,7 +133,13 @@ a summary of its agent's work.
   (tree edits, tested by `node --test`) does that and the reverse; the tab row's button and `cc-tasks.toggle`
   hide the column while zoomed by restoring `main` first. An agent row in Details leaves the zoom before focusing its
   terminal. The keys are `cc-tasks.toggle` now, and the installer updates the earlier `layout.toggle:tasks` binding.
-- Within a stage: tasks with a blocked agent first, then finished, working, idle; then by priority and due date.
+- Within a stage: starred tasks first, then, in To do, the tasks due today or overdue (the soonest first among equal
+  priorities) before the rest; elsewhere the ones that need you, then the ones whose agents moved most recently (the
+  latest `since` among its live agents, or its family's for a parent). Then by priority and the sooner due date. A
+  child's star orders it among its siblings, as the same rule does: it never leaves its family.
+- The star is shared `cc.starred`, a sorted array of task keys, set from a task's mark (in the list and in its
+  details) or the menu's Star / Unstar. A key stays while its task is not listed (filtered, or not fetched). Not
+  synced between hosts.
 - An agent joins the task its terminal's `cc.task` label names (a key as shown, with or without the owner; "none"
   for no task), else the first task whose branch matches (see README's table); otherwise its tab is a task of its
   own, titled with the tab's name, or the agent's title when nobody named the tab.
@@ -243,7 +250,8 @@ a summary of its agent's work.
   when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
   is the link popup (`props: { link: {…} }`). Links are read from `terminals()`' `labels`.
-  The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it. Notes and an
+  The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it; the star is shared
+  `cc.starred`. Notes and an
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the box's

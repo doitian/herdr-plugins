@@ -99,8 +99,10 @@ Merged, checks, and review state.
 The sidebar shows one view at a time, picked in its header:
 
 - **Tasks**, the list. Each task is two to four lines: its agent's app icon, or its tracker's mark while no agent is
-  on it, then its title (a Jira epic carries its lightning bolt beside it), with the dot of where
-  it stands for you at the end of that line; then who is on it (and, for agents on another computer, that
+  on it, then its title (a Jira epic carries its lightning bolt beside it), and at the end of that line the dot of
+  where it stands for you: a click turns it into a star of the dot's colour, which keeps the task ahead of the rest of
+  its stage, and a click on the star turns it back to the dot; then who is on it (and, for agents on another computer,
+  that
   computer's name as this Herdr knows it in `hc machine ls`), what needs you ("needs you", "finished"), its
   priority and due date, and its key; with no agent it names its tracker state and project instead, or for a parent
   the stage its children put it in; then, when it has any, its labels on a line of their own; then, for a task with
@@ -108,9 +110,9 @@ The sidebar shows one view at a time, picked in its header:
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
   or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
-  A right click on a task opens a menu: the stages to move it to (In review, Ready and Shipped as they come), Set
-  parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create
-  a ticket.
+  A right click on a task opens a menu: Star (Unstar while it is starred), the stages to move it to (In review,
+  Ready and Shipped as they come), Set parent, and for an issue or PR, Start and Open in the browser; for an agent
+  on no task, Link to a task and Create a ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
   (click one to go to its terminal; **Start work** is here; each in two lines, its app's icon, its name and PR, with
@@ -141,7 +143,7 @@ In progress, Offline and To do are the sidebar's own; the stages you move a task
 
 | Stage | A task is there when |
 |---|---|
-| In progress | one of its agents needs you (those come first, marked "needs you") or is working |
+| In progress | one of its agents needs you (marked "needs you", and ahead of the stage's other tasks) or is working |
 | In review | its PR is merged, or it has agents and they are idle or have finished: the first of your stages, where a task is without a choice |
 | Ready | you put it there |
 | Shipped | you put it there |
@@ -154,6 +156,11 @@ and when the agent stops it is back In review, since there is something new to r
 after its agents' tabs are closed. A merged PR puts a task whose agents aren't working in the first of your stages,
 or in the one you moved it to, so it can be reviewed and moved on when its agent's tab is gone; an open or closed PR
 moves nothing by itself, and a merged one moves nothing while an agent works.
+
+A stage lists starred tasks first. **To do** puts the tasks that are due today or overdue before the rest, then goes
+by priority; the other stages put the tasks that need you first, then the ones whose agents moved most recently, and
+fall back to priority and the sooner due date. Within a family, a starred child comes before its siblings; it stays
+under its parent either way.
 
 `stages` is a list, in the order the stages follow, of `{ "id", "name", "color" }`:
 
@@ -222,7 +229,9 @@ through a third running Herdr that both can reach. Every file has one writer, so
 
 Each task's stage and parent go by the last choice made, on whichever computer, so the computers' clocks should be
 roughly right; a time later than the reader's own clock counts as now. The first stage and "No parent" are choices
-too, so they win over an older later stage or parent. A stage's id is kept, not its name, so a stage another computer has and this
+too, so they win over an older later stage or parent. A star is not synced: it lives in the app's own shared state
+(`cc.starred`), so every window of that Herdr app shows it and another computer doesn't. A stage's id is kept, not
+its name, so a stage another computer has and this
 one doesn't shows here in this one's first stage (and is back where it was once this computer's `stages` has it). A
 computer that can't be reached is skipped, says so once, and is merged
 with when it is back. Another app's file that doesn't parse is left out until it does. `"sync": { "enabled": false }`
