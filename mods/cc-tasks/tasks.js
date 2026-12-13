@@ -1,5 +1,6 @@
-// One list of tasks from everything cc-sync fetched and every agent Herdr runs, each in a stage. No Herdr imports:
-// the sidebar passes the live data in, and test/tasks.test.mjs runs this under Node.
+// One list of tasks from everything cc-sync fetched and every agent Herdr runs, each in a stage. An agent Herdr no
+// longer runs stays on its task, in `task.closed`, and decides nothing of it. No Herdr imports: the sidebar passes the
+// live data in, and test/tasks.test.mjs runs this under Node.
 
 // The workflow: start a task with an agent (To do → In progress), review what it did, mark it ready, get its PR merged
 // and out. A task its tracker calls done is not listed. To do is shown last, under the work that is under way; before
@@ -107,12 +108,13 @@ function stageOf(agents, chosen, manual, merged = false) {
 
 // Where a task's notes and summary live, in the repo of its first agent in one, one on this computer before one on a
 // machine that can be reached (`machine` then names it): <repo>/.agents/tasks/<ISSUE>.md for an issue or PR, else
-// <space>.md with a "## <tab>" section. null without such an agent. A branch named after an issue that is no longer
-// listed (finished, or out of the sprint) keeps that issue's file: `teams` are the known key prefixes ("eng", "sc").
-function notesOf(task, teams) {
-  const lead = task.agents.find((a) => !a.machine && a.repo?.root) ?? task.agents.find((a) => !a.offline && a.repo?.root);
+// <space>.md with a "## <tab>" section. null without such an agent. A closed agent's folder counts too: the notes are
+// the task's, and its worktree may still be there. A branch named after an issue that is no longer listed (finished,
+// or out of the sprint) keeps that issue's file: `teams` are the known key prefixes ("eng", "sc").
+function notesOf(agents, item, teams) {
+  const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root);
   if (!lead) return null;
-  const { item } = task, base = { root: lead.repo.root, agent: lead, machine: lead.machine };
+  const base = { root: lead.repo.root, agent: lead, machine: lead.machine };
   if (item?.provider === "linear" || item?.provider === "jira")
     return { ...base, key: item.identifier, file: `${item.identifier}.md`, section: null, heading: `${item.identifier}: ${item.title}` };
   if (item) {
@@ -128,10 +130,12 @@ const URGENCY = { blocked: 0, done: 1, working: 2, idle: 3 };
 const rank = (task, agents = task.agents) => [Math.min(4, ...agents.map((a) => (a.offline ? 4 : URGENCY[a.status] ?? 3))), task.item ? task.item.priority || 5 : 6, task.item?.dueDate || "9"];
 const byRank = (a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || String(a.rank[2]).localeCompare(String(b.rank[2]));
 
-// data: { linear, jira, github, repos, git, chosen, stages, ignore, parents } from shared state; live: { agents, panes, spaces, links } from
+// data: { linear, jira, github, repos, git, chosen, stages, ignore, parents } from shared state; live: { agents, panes, spaces, links, closed } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
-// task whatever its branch, or with "none" to no task but its own. git: { <repo key>: { branch, upstream, ahead, behind, changed } } as
-// cc-sync reads it, keyed like repos. stages: settings' manual stages, as manualStages returns them.
+// task whatever its branch, or with "none" to no task but its own. closed: the agents Herdr no longer runs, as the sidebar last
+// saw them ({ address, app, program, programKey, icon, tint, space, spaceName, tab, tabName, machine, label, cwd, branch, repo, link }).
+// git: { <repo key>: { branch, upstream, ahead, behind, changed } } as cc-sync reads it, keyed like repos. stages: settings'
+// manual stages, as manualStages returns them.
 export function buildTasks(data, live) {
   const gh = data.github ?? {};
   // A task put in a stage the settings no longer have is in the first one.
@@ -157,7 +161,7 @@ export function buildTasks(data, live) {
     // What cc-sync last read of its checkout: uncommitted files, and how far its branch is from its upstream.
     const git = pane?.cwd ? data.git?.[repoKey(pane.cwd, space.machine)] ?? null : null;
     const agent = { address: a.address, status: a.status, since: a.since ?? null, app: a.app ?? a.program?.key, program: a.program?.name,
-      icon: a.program?.icon ?? null, tint: a.program?.tint ?? true,
+      programKey: a.program?.key ?? a.app ?? null, icon: a.program?.icon ?? null, tint: a.program?.tint ?? true,
       space: space.id, spaceName: space.name, tab: tab.id, tabName: tab.name, machine: space.machine ?? null,
       offline: Boolean(space.machine) && (live.offline ?? []).includes(space.machine),
       // What tells it apart in a list: the tab's name, or for a tab nobody named, what the agent calls its work.
@@ -174,6 +178,17 @@ export function buildTasks(data, live) {
     task.agents.push(agent);
   }
 
+  // The agents Herdr no longer runs stay on their task: it is where their work was, and where a click starts them
+  // again. They join it as the live ones do, by hand or by branch, or the tab's own task while a live agent holds it.
+  // They decide nothing of the task: its stage, its rank and its notes' lead are its live agents'. One that a live
+  // agent's own tab also holds is still shown: two agents in one folder are two agents.
+  for (const closed of live.closed ?? []) {
+    const task = (closed.link && tasks.find((t) => named(t.item, closed.link)))
+      || (closed.link === "none" ? null : tasks.find((t) => onBranch(t.item, closed.branch, closed.repo?.slugs)))
+      || (closed.tab ? own.get(closed.tab) : null);
+    if (task) (task.closed ??= []).push({ ...closed, closed: true });
+  }
+
   const all = [...tasks, ...own.values()].map((task) => {
     const { item, agents } = task;
     // Its PRs: each agent's branch's, and for an issue any other whose branch is named after it, unless that one
@@ -184,7 +199,8 @@ export function buildTasks(data, live) {
     task.prs = found.filter((p, n) => found.findIndex((q) => q.url === p.url) === n)
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
-    Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual, merged(task)), { notes: notesOf(task, teams), rank: rank(task), parent: null, children: [] });
+    Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual, merged(task)),
+      { notes: notesOf([...agents, ...(task.closed ?? [])], item, teams), rank: rank(task), parent: null, children: [] });
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.
   }).filter((task) => !finished(task.item) && !ignored(task.item)).sort(byRank);
@@ -230,10 +246,31 @@ export function buildTasks(data, live) {
       Object.assign(child, { own: mine === manual[0] && manual.includes(stage) ? stage : mine, stage, movable: false });
     }
   }
-  // An epic with no children left (their parents were changed) is no task of its own: it goes, unless one of its
-  // agents is still on it.
-  const emptyEpic = (task) => task.item?.provider === "jira" && task.item.level === 1 && !task.children.length && !task.agents.length;
+  // An epic with no children left (their parents were changed) is no task of its own: it goes, unless an agent is
+  // still on it, closed or not.
+  const emptyEpic = (task) => task.item?.provider === "jira" && task.item.level === 1 && !task.children.length && !task.agents.length && !task.closed?.length;
   return all.filter((task) => !task.parent && !emptyEpic(task)).sort(byRank).flatMap((task) => [task, ...task.children]);
+}
+
+// The agents Herdr no longer runs, from what was last seen of them (`seen`: { <address>: what it was, `at`, when it
+// was last live, and `resumedAs`, the terminal a resume made of it }) and the live ones. A machine that can't be
+// reached says nothing of its agents: they are out of sight, not gone, and are kept as they were. A record is dropped
+// once it is older than `keep` (a month), and one whose resumed terminal runs is its agent now. Answers `closed`
+// ({ ...what it was, address, closed: true }) and `kept`, the records to save.
+export function goneAgents(seen, live, offline = [], now = Date.now(), keep = 30 * 86400_000) {
+  const addresses = new Set(live.map((a) => a.address));
+  const closed = [], kept = {};
+  for (const [address, record] of Object.entries(seen ?? {})) {
+    // A live agent is remembered from what it is now, not from what it was.
+    if (addresses.has(address)) continue;
+    // A resume that runs is this agent's work: a slow start, or a window reloaded while it waited, makes no second one.
+    if (record.resumedAs && addresses.has(record.resumedAs)) continue;
+    if (record.machine && offline.includes(record.machine)) { kept[address] = record; continue; }
+    if (now - (record.at ?? 0) > keep) continue;
+    kept[address] = record;
+    closed.push({ ...record, address, closed: true });
+  }
+  return { closed, kept };
 }
 
 // Shared "cc.stage" once `key` is put in `stage` at `at`. The first manual stage is kept as a stage too, not as no

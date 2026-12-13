@@ -121,6 +121,15 @@ The sidebar shows one view at a time, picked in its header:
   first agent's pane forward, unless you are already in a pane of one of its agents; when a task has several
   agents, the one of the pane you are in is marked.
 
+A tab you close doesn't take its agent out of its task. The details keep it, greyed under the agents that still
+run, with its name, space and branch and **Resume**; a click starts that agent again in its folder, in a tab of its
+space while that is still there or in a space of its own, carrying on the conversation it closed on where its
+program can (Claude Code, pi, OpenCode and Grok continue the folder's last session, Codex its last; others start
+fresh). The task it was linked to by hand goes with it, and its greyed row goes once the agent is running; one that
+doesn't start keeps it for another try. A right click on a greyed row forgets it. What the sidebar saw of an agent
+while it ran is kept in the window's own storage for a month, not in the task's files, so every Herdr window keeps
+its own. An agent whose task was its own tab goes with that tab.
+
 The pills under the header filter the list: **Linear**, **Jira**, **GitHub** (issues, reviews, and agents whose
 branch has a PR) and **No task** (agents with neither an issue nor a PR), each with its count, plus **High**
 (Urgent and High tickets, which narrows whatever else is on). With none on, everything shows; a source that is

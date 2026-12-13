@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, onBranch, sourceOf, highPriority, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, nextStage, nextParents, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -382,4 +382,82 @@ test("settings' stages get an id from their name, keep the first of a repeated i
 
 test("the stages a new settings file gets are cc-tasks' own defaults", () => {
   assert.deepEqual(DEFAULTS.stages, DEFAULT_STAGES);
+});
+// An agent Herdr no longer runs, as the sidebar last saw it.
+const closedAgent = (address, branch, more = {}) => ({ address, app: "claude-code", program: "Claude Code", programKey: "claude",
+  icon: "icons/claude.svg", tint: false, space: "s", spaceName: "api", tab: "tab0", tabName: "tab 0", machine: null,
+  label: "agent", cwd: "/code/0", branch, repo: { root: "/code/0", main: "/code/0", slugs: ["acme/api"] }, link: null, at: 1, ...more });
+
+test("a closed agent stays on its task, greyed, and decides nothing of it", () => {
+  const data = { linear: { issues: [linear("A-1")] }, repos: repos(1) };
+  const gone = closedAgent("t9", "a-1-x");
+  const [task] = buildTasks(data, { ...live(), closed: [gone] });
+  // It is no live agent: the task is To do, where its live agents (none) leave it, and cannot be moved.
+  assert.deepEqual([task.stage, task.movable, task.agents.length], ["todo", false, 0]);
+  assert.deepEqual(task.closed.map((a) => [a.address, a.closed, a.branch]), [["t9", true, "a-1-x"]]);
+  // With a live agent beside it, it comes after, and the live one still decides.
+  const [busy] = buildTasks(data, { ...live(["idle", "a-1-x"]), closed: [gone] });
+  assert.deepEqual([busy.stage, busy.agents.map((a) => a.address), busy.closed.map((a) => a.address)], ["review", ["t0"], ["t9"]]);
+});
+
+test("a closed agent joins by its link by hand, and stays beside a live agent of the same program in the same folder", () => {
+  const data = { linear: { issues: [linear("A-1"), linear("A-2")] }, repos: repos(2) };
+  const linked = closedAgent("t8", "none-of-ours", { link: "a-2" });
+  let tasks = buildTasks(data, { ...live(), closed: [linked] });
+  assert.deepEqual(tasks.map((t) => [t.key, (t.closed ?? []).map((a) => a.address)]), [["linear:A-1", []], ["linear:A-2", ["t8"]]]);
+  // Two agents of one program in one folder are two agents: the one that closed is no successor of the one that runs.
+  const was = live(["idle", "a-1-x"]);
+  was.agents[0].app = "claude-code";
+  tasks = buildTasks(data, { ...was, closed: [closedAgent("t9", "a-1-x", { app: "claude-code", cwd: "/code/0" })] });
+  assert.deepEqual(tasks.find((t) => t.key === "linear:A-1")?.closed?.map((a) => a.address), ["t9"]);
+});
+
+test("a closed agent joins the tab's task while a live agent holds it, and its task keeps its notes", () => {
+  const l = live(["idle", "main"]);
+  const sibling = closedAgent("t9", "main", { tab: "tab0", label: "helper" });
+  const [own] = buildTasks({ repos: repos(1) }, { ...l, closed: [sibling] });
+  assert.deepEqual([own.key, own.closed.map((a) => a.address), own.stage], ["tab:tab0", ["t9"], "review"]);
+  // Its folder is where the notes are when no live agent has one: the task keeps Notes.
+  const [issue] = buildTasks({ linear: { issues: [linear("A-1")] }, repos: repos(1) }, { ...live(), closed: [closedAgent("t9", "a-1-x")] });
+  assert.deepEqual([issue.notes.key, issue.notes.root, issue.notes.agent.address], ["A-1", "/code/0", "t9"]);
+});
+
+test("a closed agent is no live agent in its family either", () => {
+  const issues = [linear("A-1"), linear("A-2")];
+  const data = { linear: { issues }, repos: repos(1), parents: { "linear:A-2": "linear:A-1" } };
+  const closed = [closedAgent("t9", "a-2-x", { tab: "tab2" })];
+  const tasks = buildTasks(data, { ...live(), closed });
+  assert.deepEqual(tasks.map((t) => [t.key, t.stage]), [["linear:A-1", "todo"], ["linear:A-2", "todo"]]);
+  // An epic with only a closed agent on it is still listed: it is where that agent worked.
+  const epic = { ...linear("SC-1"), provider: "jira", level: 1 };
+  assert.deepEqual(buildTasks({ jira: { issues: [epic] } }, { ...live(), closed: [closedAgent("t9", "sc-1-x")] }).map((t) => t.key), ["jira:SC-1"]);
+});
+
+test("goneAgents answers what Herdr no longer runs, keeps the ones out of sight, and drops an old record", () => {
+  const now = 1_000_000_000_000, day = 86_400_000;
+  const seen = {
+    t1: closedAgent("t1", "a-1-x", { at: now - day }),
+    t2: closedAgent("t2", "a-1-x", { at: now - day, machine: "d9l", space: "r" }),
+    t3: closedAgent("t3", "a-1-x", { at: now - 40 * day }),
+    t4: closedAgent("t4", "a-1-x", { at: now - day }),
+  };
+  const liveOnes = [{ address: "t4" }];
+  const { closed, kept } = goneAgents(seen, liveOnes, ["d9l"], now, 30 * day);
+  // t1 is gone, t2 is on a machine that can't be reached (out of sight, not gone), t3 is a month old, t4 runs now.
+  assert.deepEqual(closed.map((a) => [a.address, a.closed]), [["t1", true]]);
+  // The store keeps what is shown and what is out of sight; a record a month old is dropped from both.
+  assert.deepEqual(Object.keys(kept).sort(), ["t1", "t2"]);
+  assert.deepEqual(goneAgents({}, [], [], now, 30 * day), { closed: [], kept: {} });
+});
+
+test("a record whose resumed terminal runs is that agent's work, not a second one", () => {
+  const now = 1_000_000_000_000, day = 86_400_000;
+  const seen = {
+    t1: closedAgent("t1", "a-1-x", { at: now - day, resumedAs: "t9" }),
+    t2: closedAgent("t2", "a-1-x", { at: now - day, resumedAs: "t8" }),
+  };
+  const { closed, kept } = goneAgents(seen, [{ address: "t9" }], [], now, 30 * day);
+  // t1's resume runs: the record is neither shown nor kept. t2's terminal never reported, so it stays to try again.
+  assert.deepEqual(closed.map((a) => a.address), ["t2"]);
+  assert.deepEqual(Object.keys(kept), ["t2"]);
 });

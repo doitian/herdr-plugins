@@ -2,6 +2,7 @@
 // the kind. One view at a time, picked in its header: the list, in stages, with the task of the pane you are in
 // marked and scrolled to; or the details of one task (its agents, PR, your notes and a summary of the agent's work,
 // from <repo>/.agents/tasks/). Clicking a task opens its details; moving to another pane shows that pane's task.
+// An agent Herdr no longer runs stays on its task, greyed in its details, to be started again with a click.
 // cc-sync fetches; this reads shared state and Herdr's live data. With props { button: true } it is the Tasks button
 // at the end of the tab row instead; with props { menu: {…} } a task's popup menu (its Move button, or a right
 // click on it); with props { link: {…} } or { parent: {…} } the popup that links an agent to a task, or gives a
@@ -9,8 +10,8 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
-import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, sourceOf, highPriority, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
+import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
@@ -119,6 +120,14 @@ function setStage(key, stage, live) {
 // else to the one its branch names. The label is the terminal's own, so it lasts as long as the agent, every Herdr
 // window sees it, and an agent can set it itself: hc label $HC_TERMINAL_ID cc.task=SC-1234
 const LINK = "cc.task";
+// An agent Herdr no longer runs stays on the task it was on: what was seen of it is kept (`seen`, in localStorage) and
+// the details show it greyed, a click starting it again. A record goes after a month, or when a live agent of the same
+// program in the same folder takes its place; the terminal itself is gone, so nothing is lost with it.
+const SEEN = "seen";
+const SEEN_DAYS = 30;
+// How an agent carries on the conversation it closed on: the flags its own command takes. Others start afresh, which
+// is still a resume of the work, if not of the words.
+const CONTINUE = { claude: ["--continue"], pi: ["--continue"], opencode: ["--continue"], grok: ["--continue"], codex: ["resume", "--last"] };
 // An issue's labels as { name, color }; what was fetched before labels had colours is bare names.
 const labelsOf = (item) => (item?.labels ?? []).map((l) => (typeof l === "string" ? { name: l, color: null } : l));
 const linkTo = (agent) => openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330,
@@ -156,17 +165,33 @@ const pic = (a, size, color) => !a?.icon ? null
     .child(a.tint ? svg(a.icon).size(size).text_color(color) : image(a.icon).w(size).h(size));
 const TYPES = ["Story", "Task", "Bug", "Chore"];
 
-function allTasks() {
-  const settings = shared("cc.settings") ?? {};
-  const links = Object.fromEntries(terminals().filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
-  return buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
-    repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages },
-    { agents: agents(), panes: panes(), spaces: spaces(), links, offline: machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name) });
-}
+// An agent as the store keeps it: what the sidebar shows and needs to start it again, and nothing of its work's state.
+const snapshot = (a) => ({ app: a.app, program: a.program, programKey: a.programKey, icon: a.icon, tint: a.tint, space: a.space,
+  spaceName: a.spaceName, tab: a.tab, tabName: a.tabName, machine: a.machine, label: a.label, cwd: a.cwd, branch: a.branch, repo: a.repo, link: a.link });
 
 export default class Tasks extends View {
+  // Every agent this sidebar has seen, as it was when last seen, by address (`seen` in localStorage).
+  seenStore() {
+    if (this.known) return this.known;
+    let store = {};
+    try { store = JSON.parse(localStorage.getItem(SEEN) ?? "{}"); } catch { /* a store nobody can read is no store */ }
+    this.known = store && typeof store === "object" && !Array.isArray(store) ? store : {};
+    return this.known;
+  }
+
+  saveSeen() {
+    localStorage.setItem(SEEN, JSON.stringify(this.known));
+  }
+
   init(_props, cx) {
     this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.link || props()?.parent ? "pick" : props()?.create ? "create" : "panel";
+    this.known = this.seenStore();
+    this.resuming = new Set();
+    // The terminals resumes made: a second resume in the same folder must not find, and label, the first one's.
+    this.claimed = new Set();
+    // Herdr's agents arrive a moment after the window: until then, every recorded one would look gone.
+    this.settled = false;
+    cx.spawn(async (cx) => { await cx.sleep(2000); this.settled = true; cx.notify(); });
     if (this.role === "create") this.initCreate(cx);
     if (this.role === "pick") {
       this.query = "";
@@ -220,6 +245,92 @@ export default class Tasks extends View {
     this.view = view;
     if (view === "list") this.reveal = true;
     localStorage.setItem("view", view);
+  }
+
+  allTasks() {
+    const settings = shared("cc.settings") ?? {};
+    const links = Object.fromEntries(terminals().filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
+    const live = agents(), offline = machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name);
+    // The agents Herdr no longer runs, from the last time it did; none while the window is still filling in.
+    const { closed, kept } = this.settled && spaces().length
+      ? goneAgents(this.known, live, offline, Date.now(), SEEN_DAYS * 86400_000)
+      : { closed: [], kept: this.known };
+    const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
+      repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages },
+      { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
+    this.remember(tasks, kept);
+    return tasks;
+  }
+
+  // What Herdr runs now is remembered for when it is gone: `kept` is what was remembered before, less a record a live
+  // agent answers for (that address runs again, so it is this agent's, not a lost one).
+  remember(tasks, kept) {
+    const now = Date.now(), living = tasks.flatMap((task) => task.agents), next = {};
+    const addresses = new Set(living.map((a) => a.address));
+    for (const [address, record] of Object.entries(kept)) if (!addresses.has(address)) next[address] = record;
+    for (const a of living) {
+      const was = this.known[a.address], snap = snapshot(a);
+      const same = was && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...snap, at: 0 });
+      next[a.address] = { ...snap, at: same ? was.at ?? now : now };
+    }
+    if (JSON.stringify(next) === JSON.stringify(this.known)) return;
+    this.known = next;
+    this.saveSeen();
+  }
+
+  // A closed agent starts again where it worked, in a tab of its space while that is still there, else in a space of
+  // its own, carrying on its conversation where its program can. Its link by hand goes with it. Its record goes once
+  // the agent itself is running; one that makes no terminal, or a program that dies at once, keeps it to try again.
+  resume(cx, a) {
+    if (this.resuming.has(a.address)) return;
+    this.resuming.add(a.address);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const on = a.machine ?? null, fail = (why) => notify({ title: `${a.label} didn't resume`, body: why, level: "error", timeout: 20_000 });
+      try {
+        if (on && machines().find((m) => m.name === on)?.layout === "unavailable") return fail(`${on} can't be reached now.`);
+        const known = await knownAgents(on ? { on } : undefined).catch(() => null);
+        if (!known) return fail(`couldn't ask ${on ?? "this computer"} which agents it has.`);
+        const program = known.find((p) => p.key && p.key === a.programKey) ?? null;
+        if (!program?.run?.length) return fail(`${a.program ?? a.app ?? "Its program"} isn't installed there any more.`);
+        if (!a.cwd) return fail("Its folder is unknown.");
+        // A folder that can't be asked about is taken to be there: the tab would report it otherwise.
+        const there = await exec("test", ["-d", a.cwd], { on }).then((r) => r.code === 0, () => true);
+        if (!there) return fail(`${a.cwd} is gone.`);
+        const argv = [...program.run, ...(CONTINUE[program.key] ?? [])];
+        const before = new Set([...terminals().map((t) => t.address), ...this.claimed]);
+        const space = spaces().find((s) => s.id === a.space && (s.machine ?? null) === on);
+        if (space) run("tab.new", { space: space.id, folder: a.cwd, name: a.tabName || a.label, argv, focus: true });
+        else run("space.new", { folder: a.cwd, tab: a.tabName || a.label, argv, focus: true, ...(on ? { machine: on } : {}) });
+        // The app makes the terminal a moment later, and the program reports a moment after that: it is found by its
+        // new address and its folder, and takes the link the closed agent had, so that it is on the same task again.
+        let made = null;
+        for (let i = 0; i < 60 && !made; i++) {
+          await cx.sleep(250);
+          made = terminals().find((t) => !before.has(t.address) && t.cwd === a.cwd) ?? null;
+        }
+        if (!made) return fail("Herdr made no terminal for it.");
+        this.claimed.add(made.address);
+        // The record names the terminal it became: once that runs, the record goes, however long the program took to
+        // report and whether or not this window was reloaded while it waited.
+        if (this.known[a.address]) { this.known[a.address] = { ...this.known[a.address], resumedAs: made.address }; this.saveSeen(); }
+        if (a.link && a.link !== "none") await hc(["label", made.address, `${LINK}=${a.link}`]).catch(() => null);
+        for (let i = 0; i < 80 && !agents().some((x) => x.address === made.address); i++) await cx.sleep(250);
+        if (!agents().some((x) => x.address === made.address)) return fail("its program isn't running; its record is kept.");
+        delete this.known[a.address];
+        this.saveSeen();
+      } catch (e) {
+        fail(String(e?.message ?? e));
+      } finally {
+        this.resuming.delete(a.address);
+        cx.notify();
+      }
+    });
+  }
+
+  forget(a) {
+    delete this.known[a.address];
+    this.saveSeen();
   }
 
   // Notes and summary of a task, read once and again whenever its folder changes. Another computer's folder can't be
@@ -396,7 +507,7 @@ export default class Tasks extends View {
   // or PR; `value` is what the label is set to. For a task: the parent its own provider gives it first, then no
   // parent, or any other task that is nobody's child; `value` is the parent's key.
   choices() {
-    const tasks = allTasks(), of = props().parent;
+    const tasks = this.allTasks(), of = props().parent;
     const matches = (x) => !this.query || `${x.item ? `${label(x.item)} ${x.item.identifier}` : ""} ${x.title}`.toLowerCase().includes(this.query);
     const found = tasks.filter((x) => (of ? x.key !== of.key && !x.parent : x.item) && matches(x))
       .map((x) => ({ value: of ? x.key : x.item.identifier, key: x.item ? label(x.item) : "", title: x.title, epic: isEpic(x.item) }));
@@ -420,7 +531,7 @@ export default class Tasks extends View {
   choose(cx, choice) {
     if (!choice || this.busy) return;
     if (props().parent) {
-      const tasks = allTasks(), child = tasks.find((x) => x.key === props().parent.key)?.item, parent = tasks.find((x) => x.key === choice.value)?.item;
+      const tasks = this.allTasks(), child = tasks.find((x) => x.key === props().parent.key)?.item, parent = tasks.find((x) => x.key === choice.value)?.item;
       setParent(props().parent.key, choice.value, new Set(tasks.map((x) => x.key)));
       // Two issues of one tracker: cc-sync sets it there as well, where the sidebar reads it back from. Jira takes
       // a parent only one level up, so anything else stays here. "No parent" clears the one the tracker has.
@@ -528,7 +639,7 @@ export default class Tasks extends View {
     const stages = manualStages(settings.stages);
     const stageName = (id) => stageList(stages).find(([s]) => s === id)?.[1] ?? id;
     const sources = ["linear", "jira", "github"].map((name) => ({ name, ...(settings[name] ?? {}), ...(shared(`cc.${name}`) ?? {}) }));
-    const tasks = allTasks();
+    const tasks = this.allTasks();
     // The active task is the one of the pane you are in. Moving to another pane makes the list scroll to its task,
     // and the details page show it instead of the one you clicked.
     const at = focused(), where = `${at?.tab}|${at?.terminal}`;
@@ -632,12 +743,15 @@ export default class Tasks extends View {
       };
       const guide = () => div().absolute().left(30).w(1).bg(t.border);
       const { item, prs } = task, on = active === task || (folded && task.children.includes(active)), status = state(task), pri = PRIORITY[item?.priority], when = due(item);
-      const first = task.agents[0];
+      const first = task.agents[0], gone = task.closed ?? [];
+      // The app icon leads the row: the one of an agent that runs, else of one that worked here and is closed.
+      const spot = first ?? gone[0];
       const tags = labelsOf(item);
       // A parent with no agent shows the stage its children put it in, not its own tracker state.
       const family = task.children.length ? stageName(task.stage) : "";
       const who = task.agents.length > 1 ? `${task.agents.length} agents · ${first.spaceName}`
         : first ? [first.label !== task.title && first.label, first.spaceName].filter(Boolean).join(" · ")
+        : gone.length ? `${gone.length} closed · ${gone[0].spaceName ?? gone[0].label}`
         : item.provider === "review" ? `Review asked by ${item.author}` : [family || item.state, item.project || item.repo].filter(Boolean).join(" · ");
       // A right click opens what the task has: Start and Open in the browser for an issue, linking and a new ticket
       // for an agent on no task, a parent to set, the stages for one that can be moved by hand.
@@ -652,8 +766,8 @@ export default class Tasks extends View {
             agent: agent && { address: agent.address, label: agent.label, link: agent.link }, create: agent && createFor(task) } } });
       };
       // Its agent's app icon leads the row, or its ticket provider's while no agent is on it; a child's stands a step
-      // further in, at the end of a line that comes down from its parent's and turns to it.
-      const lead = first ? pic(first, 14, t.foreground)
+      // further in, at the end of a line that comes down from its parent's and turns to it. A closed agent's is grey.
+      const lead = spot ? pic(spot, 14, first ? t.foreground : t.dim)
         : item && PROVIDER_ICON[item.provider]
           ? svg(`mods/cc-tasks/${PROVIDER_ICON[item.provider]}.svg`).size(13).flex_none().text_color(t.muted) : null;
       return v_flex().id(`task-${task.key}`).relative().flex_none().mx(8).pl(task.parent ? 39 : 21).pr(8).py(6).gap(2).rounded(8).cursor_pointer()
@@ -695,10 +809,11 @@ export default class Tasks extends View {
           .when(Boolean(item), (el) => el.child(key(item, "dim"))))
         .when(tags.length > 0, (el) => el.child(h_flex().pl(22).gap(5).flex_wrap().children(tags.map((l) => tag(l, task.key)))))
         // Where the work stands in git and GitHub: the branch its first agent is on and what its checkout says
-        // (uncommitted files, commits ahead of and behind its upstream), then its PRs at the end of the line.
-        .when(Boolean(first?.branch) || prs.length > 0, (el) => el.child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
-          .when(Boolean(first?.branch), (el) => el.child(h_flex().id(`branch-${task.key}`).flex_none().max_w(190).gap(5).items_center().tooltip(first.branch)
-            .child(svg(ICON("git-branch")).size(10).flex_none().text_color(t.dim)).child(div().min_w(0).truncate().child(first.branch))))
+        // (uncommitted files, commits ahead of and behind its upstream), then its PRs at the end of the line. A closed
+        // agent's branch is there without how its checkout stands: nobody read it since.
+        .when(Boolean(spot?.branch) || prs.length > 0, (el) => el.child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
+          .when(Boolean(spot?.branch), (el) => el.child(h_flex().id(`branch-${task.key}`).flex_none().max_w(190).gap(5).items_center().tooltip(spot.branch)
+            .child(svg(ICON("git-branch")).size(10).flex_none().text_color(t.dim)).child(div().min_w(0).truncate().child(spot.branch))))
           .when(gitBits(first?.git).length > 0, (el) => el.child(gitState(first.git, `git-${task.key}`)))
           .child(div().flex_1())
           // One PR with its state and checks; several with a mark each (checks while open, else the state).
@@ -826,6 +941,27 @@ export default class Tasks extends View {
             cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === a.address) { this.copied = null; cx.notify(); } });
           })
           .child(this.copied === a.address ? "copied" : a.address))));
+    // A closed agent stays where it worked: greyed, with what it was, a click starting it again in its folder.
+    const gone = task.closed ?? [];
+    const closedRow = (a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer().opacity(0.55)
+      .hover((st) => st.opacity(1).bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.resume(cx, a); })
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.forget(a); cx.notify(); })
+      .tooltip([a.label, placeOf(a), a.branch, a.link && `linked to ${a.link} by hand`, "closed: click to resume it, right-click to forget it"].filter(Boolean).join(" · "))
+      .child(h_flex().gap(8).items_center()
+        .child(div().w(14).flex_none().flex().items_center().justify_center().children([pic(a, 14, t.dim)].filter(Boolean)))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(a.label))
+        .child(div().flex_none().text_size(11.5).text_color(this.resuming.has(a.address) ? t.dim : t.muted)
+          .child(this.resuming.has(a.address) ? "resuming…" : "Resume"))
+        .child(div().w(10).flex_none().flex().items_center().justify_center().child(ui.dot("unknown"))))
+      .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .when(Boolean(a.machine), (el) => el.child(ui.host(a.machine, `${task.key}-${a.address}`)))
+        .child(div().flex_none().max_w(190).truncate()
+          .when(typeof a.branch === "string" && Boolean(a.branch), (el) => el.tooltip(a.branch))
+          .child([a.spaceName, a.branch].filter(Boolean).join(" · ")))
+        .child(div().flex_1())
+        .child(div().flex_none().child("closed")));
+    const rows = [...agentRows, ...gone.map(closedRow)];
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
@@ -883,8 +1019,7 @@ export default class Tasks extends View {
           .child(div().flex_1().min_w(0).truncate().child(child.title))
           .when(child.agents.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${child.agents.length} agent${child.agents.length === 1 ? "" : "s"}`)))
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
-      .child(section("agents", "Agents", task.agents.length, start,
-        agentRows.length ? agentRows : [div().px(12).child(hint("No agent is on this yet."))], true))
+      .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
         n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", { root: n.root, file: n.file, section: n.section, heading: n.heading }))] : [],
         !n ? [hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")]
