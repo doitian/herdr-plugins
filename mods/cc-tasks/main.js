@@ -13,6 +13,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandl
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
 import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextParents, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
+import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
 
@@ -81,6 +82,12 @@ const ZOOM = "zoom";
 const savedZoom = () => { try { return JSON.parse(localStorage.getItem(ZOOM) ?? "null"); } catch { return null; } };
 const saveZoom = (saved) => { if (saved) localStorage.setItem(ZOOM, JSON.stringify(saved)); else localStorage.removeItem(ZOOM); };
 
+// The view the header's tabs pick, in shared state so that the button and the key change it for the panel too: a set
+// value re-renders every copy, a hidden column's as well. localStorage keeps the view it had before it was shared.
+const VIEW = "cc.view";
+const viewNow = () => ((shared(VIEW) ?? localStorage.getItem("view")) === "details" ? "details" : "list");
+const setView = (view) => { setShared(VIEW, view); localStorage.setItem("view", view); };
+
 // The terminal block gives way to the tasks column, which takes the sheet. Herdr keeps the hidden block and the
 // column's size after a restart; an install replaces the layout file, so the size to go back to is in localStorage.
 function toggleZoom(cx) {
@@ -91,16 +98,19 @@ function toggleZoom(cx) {
   cx?.notify?.();
 }
 
-// The tab row's button and the palette: hiding the column while zoomed must give the terminals back too, or the
-// sheet is left with both the terminal block and the column hidden.
-function toggleTasks(cx) {
+// The tab row's button, the palette and the key. Hiding the column while zoomed must give the terminals back too, or
+// the sheet is left with both the terminal block and the column hidden; the round of steps is cycle.js's.
+function cycleTasks(cx) {
   const tree = JSON.parse(JSON.stringify(layout()));
-  if (isZoomed(tree)) {
-    restoreTree(tree, savedZoom());
-    saveZoom(null);
-    findNode(tree, "tasks").hidden = true;
+  const column = findNode(tree, "tasks"), step = nextStep(Boolean(column) && !column.hidden, viewNow());
+  if (step === "show") { run("layout.show", { id: "tasks" }); setView("list"); }
+  else if (step === "details") setView("details");
+  else {
+    if (isZoomed(tree)) { restoreTree(tree, savedZoom()); saveZoom(null); }
+    column.hidden = true;
     run("layout.set", { layout: tree });
-  } else run("layout.toggle", { id: "tasks" });
+    setView("list");
+  }
   cx?.notify?.();
 }
 
@@ -208,7 +218,7 @@ export default class Tasks extends View {
       cx.spawn(async (cx) => {
         for (;;) {
           const c = await nextCommand();
-          if (c === "toggle") toggleTasks(cx);
+          if (c === "toggle") cycleTasks(cx);
           if (c === "zoom") toggleZoom(cx);
           cx.notify();
         }
@@ -216,7 +226,7 @@ export default class Tasks extends View {
       return;
     }
     if (this.role !== "panel") return;
-    this.view = localStorage.getItem("view") === "details" ? "details" : "list";
+    this.view = viewNow();
     this.folded = JSON.parse(localStorage.getItem("folded") ?? "{}");
     this.closedParents = new Set(JSON.parse(localStorage.getItem("closedParents") ?? "[]"));
     this.closed = JSON.parse(localStorage.getItem("closed") ?? "{}");
@@ -244,7 +254,7 @@ export default class Tasks extends View {
   show(view) {
     this.view = view;
     if (view === "list") this.reveal = true;
-    localStorage.setItem("view", view);
+    setView(view);
   }
 
   allTasks() {
@@ -621,7 +631,7 @@ export default class Tasks extends View {
       .child(h_flex().h(35).items_center()
         .child(h_flex().id("cc-tasks-toggle").h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5)
           .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-          .on_mouse_down("left", stop).on_click((_e, cx) => toggleTasks(cx))
+          .on_mouse_down("left", stop).on_click((_e, cx) => cycleTasks(cx))
           .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks"))
         .when(Boolean(props()?.captions && w?.buttons), (el) => el.child(h_flex().ml(16).gap(8).flex_none()
           .child(caption("cc-minimize", "min", "Minimize", "window.minimize"))
@@ -636,6 +646,9 @@ export default class Tasks extends View {
     if (this.role === "pick") return this.picker(t);
     if (this.role === "create") return this.creator(t);
     const settings = shared("cc.settings") ?? {};
+    // The button and the key change the view here too, without a command to this copy.
+    const view = viewNow();
+    if (view !== this.view) { this.view = view; if (view === "list") this.reveal = true; }
     const stages = manualStages(settings.stages);
     const stageName = (id) => stageList(stages).find(([s]) => s === id)?.[1] ?? id;
     const sources = ["linear", "jira", "github"].map((name) => ({ name, ...(settings[name] ?? {}), ...(shared(`cc.${name}`) ?? {}) }));
