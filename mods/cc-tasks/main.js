@@ -699,12 +699,15 @@ export default class Tasks extends View {
     // that it leads its stage. The spinner still wins while an agent works: that the agent runs is the news, and a star
     // would hide it. The star keeps the colour the dot would have (the stage's, or what needs you or finished), and is
     // drawn a little larger than the dot: its points leave gaps a disc fills, and at the dot's size it reads smaller.
-    const mark = (task) => state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900)
-      : task.starred ? svg(STAR(true)).size(12).flex_none().text_color(t[tone(task)]) : dot(tone(task));
+    // Hovering shows the star instead: an outline while unstarred, filled while starred.
+    const mark = (task) => this.markHover === task.key ? svg(STAR(Boolean(task.starred))).size(12).flex_none().text_color(t[tone(task)])
+      : state(task) === "working" ? svg(ICON("spinner")).size(10).flex_none().text_color(t.working).spin(900)
+        : task.starred ? svg(STAR(true)).size(12).flex_none().text_color(t[tone(task)]) : dot(tone(task));
     // Clicking the mark stars or unstars the task. It is no target for the row's click: starring must not open the
     // details.
     const markBox = (task, w = 12, h = 20) => div().id(`mark-${task.key}`).w(w).h(h).flex_none().flex().items_center().justify_center().rounded(3)
       .cursor_pointer().tooltip(task.starred ? "Unstar" : "Star").hover((s) => s.bg(t.hover))
+      .on_hover((over, cx) => { if (over) this.markHover = task.key; else if (this.markHover === task.key) this.markHover = null; cx.notify(); })
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); setStar(task.key, !task.starred); cx.notify(); })
       .child(mark(task));
     // A task's key (ENG-412, docs#57), which opens the issue or PR in the browser.
