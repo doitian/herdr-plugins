@@ -451,7 +451,8 @@ export default class Tasks extends View {
     this.project = InputState.new({ placeholder: "SC", value: settings.create?.jira?.project || last.project || usual });
     this.type = InputState.new({ placeholder: "Task", value: last.type || settings.create?.jira?.type || "Task" });
     this.heading = InputState.new({ placeholder: "Title" });
-    this.body = TextareaState.new({ rows: 13, placeholder: "Description" });
+    // No `rows`: the 270 px box below is its height, as in Start's first message.
+    this.body = TextareaState.new({ placeholder: "Description" });
     for (const input of [this.team, this.project, this.type, this.heading]) input.on("change", (_e, cx) => cx.notify());
     this.handle = cx.focus_handle();
     cx.spawn(async () => setShared("cc.create.meta.request", { at: Date.now(), project: this.project.value().trim().toUpperCase() }));
