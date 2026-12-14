@@ -60,12 +60,15 @@ export function onBranch(item, branch, slugs) {
   return b === (item.branchName ?? "").toLowerCase() || new RegExp(`(^|[^a-z0-9])${esc(item.identifier.toLowerCase())}($|[^0-9])`).test(b);
 }
 
-// What the filter pills go by. An agent that is its own task counts as GitHub's once its branch has a PR; "none" is
-// an agent with neither an issue nor a PR.
+// What the filters go by. An agent that is its own task counts as GitHub's once its branch has a PR; "none" is an
+// agent with neither an issue nor a PR.
 export const FILTERS = [["linear", "Linear"], ["jira", "Jira"], ["github", "GitHub"], ["none", "No task"]];
 export const sourceOf = (task) => task.item ? (task.item.provider === "review" ? "github" : task.item.provider) : task.pr ? "github" : "none";
-// The High priority pill: Urgent and High as the trackers number them, on an issue (not an agent's own task).
+// The High+ priority: Urgent and High as the trackers number them, on an issue (not an agent's own task).
 export const highPriority = (task) => Boolean(task.item && task.item.priority > 0 && task.item.priority <= 2);
+// Whether a task runs on a machine: its name as Herdr gives it, or "this" for this computer. A closed agent says
+// nothing of it now.
+export const onMachine = (task, machine) => task.agents.some((a) => (a.machine ?? "this") === machine);
 
 // A task's key as the sidebar shows it: ENG-412 as it is, a GitHub issue or PR as repo#12.
 // Where an agent runs: its space, and the machine it is on when that isn't this computer, by the name this Herdr

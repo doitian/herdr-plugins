@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -223,6 +223,17 @@ test("filters: an issue by its tracker, a review and an agent with a PR by GitHu
     github: { reviews: [review], prs: [prOf("fix", "open")] }, repos: repos(2) }, live(["idle", "fix"], ["idle", "main"]));
   assert.deepEqual(Object.fromEntries(tasks.map((t) => [t.key, sourceOf(t)])),
     { "linear:A-1": "linear", "jira:SC-2": "jira", "review:acme/api#8": "github", "tab:tab0": "github", "tab:tab1": "none" });
+});
+
+test("a machine filter takes the tasks whose agents run there, this computer as this", () => {
+  const remote = () => { const l = live(["idle", "a-1-x"]);
+    l.spaces.push({ id: "r", name: "box", machine: "d7l", tabs: [{ id: "rt", name: "far", named: true }] });
+    l.panes.push({ pane: "rp", tab: "rt", cwd: "/code/1", branch: "a-2-x" });
+    l.agents.push({ address: "d7l/t1", pane: "rp", space: "r", tab: "rt", status: "idle", title: "far" }); return l; };
+  const data = { linear: { issues: [linear("A-1"), linear("A-2"), linear("A-3")] }, repos: repos(2) };
+  const tasks = buildTasks(data, remote());
+  const of = (machine) => tasks.filter((x) => onMachine(x, machine)).map((x) => x.key);
+  assert.deepEqual([of("this"), of("d7l"), of("gone")], [["linear:A-1"], ["linear:A-2"], []]);
 });
 
 test("an ignored key hides its task, by short or full key, whatever the case", () => {

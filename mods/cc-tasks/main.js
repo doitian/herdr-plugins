@@ -9,9 +9,9 @@
 // task a parent; with props { create: {…} } the dialog that makes a ticket for an agent that has none.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
+import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
@@ -88,6 +88,18 @@ const saveZoom = (saved) => { if (saved) localStorage.setItem(ZOOM, JSON.stringi
 const VIEW = "cc.view";
 const viewNow = () => ((shared(VIEW) ?? localStorage.getItem("view")) === "details" ? "details" : "list");
 const setView = (view) => { setShared(VIEW, view); localStorage.setItem("view", view); };
+
+// The list's filters: the sources, priorities and machines a task may show under, each a list, and empty for all of
+// them. Shared, so a choice in the menu re-renders the list under it, and the filters come back with the window.
+const FILTERS_KEY = "cc.filters";
+const NO_FILTERS = { source: [], priority: [], machine: [] };
+// A filter's list; a bare string is one of the version before multiple choices.
+const asFilter = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : typeof v === "string" && v ? [v] : []);
+const loadFilters = () => {
+  const saved = shared(FILTERS_KEY) ?? {};
+  return { source: asFilter(saved.source), priority: asFilter(saved.priority), machine: asFilter(saved.machine) };
+};
+const saveFilters = (filters) => setShared(FILTERS_KEY, filters);
 
 // The terminal block gives way to the tasks column, which takes the sheet. Herdr keeps the hidden block and the
 // column's size after a restart; an install replaces the layout file, so the size to go back to is in localStorage.
@@ -243,7 +255,8 @@ export default class Tasks extends View {
     this.closed = JSON.parse(localStorage.getItem("closed") ?? "{}");
     // { <task key>: [agent addresses] } its summary leaves out: what isn't listed, a new agent too, is read.
     this.leftOut = JSON.parse(localStorage.getItem("leftOut") ?? "{}");
-    this.filter = new Set(JSON.parse(localStorage.getItem("filter") ?? "[]"));
+    // Whether the filters menu is open: the Popover is controlled, so its open state is this one's.
+    this.openFilter = null;
     this.query = "";
     this.search = InputState.new({ placeholder: "Search · SC-123 or text" });
     this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); cx.notify(); });
@@ -269,6 +282,7 @@ export default class Tasks extends View {
 
   show(view) {
     this.view = view;
+    this.openFilter = null;
     if (view === "list") this.reveal = true;
     setView(view);
   }
@@ -691,7 +705,7 @@ export default class Tasks extends View {
     const settings = shared("cc.settings") ?? {};
     // The button and the key change the view here too, without a command to this copy.
     const view = viewNow();
-    if (view !== this.view) { this.view = view; if (view === "list") this.reveal = true; }
+    if (view !== this.view) { this.view = view; this.openFilter = null; if (view === "list") this.reveal = true; }
     const stages = manualStages(settings.stages);
     const stageName = (id) => stageList(stages).find(([s]) => s === id)?.[1] ?? id;
     const sources = ["linear", "jira", "github"].map((name) => ({ name, ...(settings[name] ?? {}), ...(shared(`cc.${name}`) ?? {}) }));
@@ -778,27 +792,73 @@ export default class Tasks extends View {
     if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, markBox, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
       : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
-    // No pill on shows everything; with some on, only their tasks. The High priority pill narrows whatever is shown.
-    const pills = FILTERS.filter(([id]) => settings[id]?.enabled !== false);
-    const wanted = pills.filter(([id]) => this.filter.has(id)).map(([id]) => id);
-    const high = this.filter.has("high");
-    const match = (x) => (!wanted.length || wanted.includes(sourceOf(x))) && (!high || highPriority(x))
+    // The filters narrow the list: the source, the priority and the machine its agents run on. Each group takes any
+    // number of its options, the three narrow together, and with none set everything shows.
+    const filters = loadFilters();
+    const sourceOptions = [["", "Any source", tasks.length], ...FILTERS.filter(([id]) => settings[id]?.enabled !== false)
+      .map(([id, name]) => [id, name, tasks.filter((x) => sourceOf(x) === id).length])];
+    const priorityOptions = [["", "Any priority", tasks.length], ["high", "High+", tasks.filter(highPriority).length],
+      ["starred", "Starred", tasks.filter((x) => x.starred).length]];
+    // A source the settings turned off, or a priority nothing has, is no filter: its option is not on offer either.
+    const offered = (options, values) => values.filter((value) => value && options.some(([id]) => id === value));
+    filters.source = offered(sourceOptions, filters.source);
+    filters.priority = offered(priorityOptions, filters.priority);
+    filters.machine = filters.machine.filter(Boolean);
+    const filtered = Boolean(filters.source.length || filters.priority.length || filters.machine.length);
+    // The machines tasks run on, this computer as "this"; the ones filtered stay on offer while no task is on them.
+    const hostNames = [...new Set([...filters.machine, ...tasks.flatMap((x) => x.agents.map((a) => a.machine ?? "this"))])]
+      .sort((a, b) => (a === "this" ? -1 : b === "this" ? 1 : a.localeCompare(b)));
+    const machineOptions = [["", "Any machine", tasks.length], ...hostNames
+      .map((name) => [name, name === "this" ? "This computer" : name, tasks.filter((x) => onMachine(x, name)).length])];
+    const match = (x) => (!filters.source.length || filters.source.includes(sourceOf(x)))
+      && (!filters.priority.length || filters.priority.some((p) => (p === "high" ? highPriority(x) : Boolean(x.starred))))
+      && (!filters.machine.length || filters.machine.some((name) => onMachine(x, name)))
       && (!this.query || `${x.item ? label(x.item) : ""} ${x.item?.identifier ?? ""} ${x.title}`.toLowerCase().includes(this.query));
     // A family shows together: a parent with the children that match, a child with the parent that does.
     const shown = tasks.filter((x) => match(x) || (x.parent && match(x.parent)) || x.children.some(match));
-    const pill = ([id, name, tip]) => {
-      const on = this.filter.has(id);
-      const count = id === "high" ? tasks.filter(highPriority).length : tasks.filter((x) => sourceOf(x) === id).length;
-      return h_flex().id(`filter-${id}`).flex_none().h(24).px(8).gap(4).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
-        .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-        .when(Boolean(tip), (el) => el.tooltip(tip))
+    // One menu holds them all, in a group per filter: a checkbox per option with its count, the first row of a group
+    // clearing it, and a heading and a line between the groups. A press on an option ticks it or takes it off and
+    // leaves the menu open, so the ones that go together are taken in one go. The button is filled while it narrows
+    // the list, and says how many options it takes.
+    const groups = [
+      { id: "source", name: "Source", options: sourceOptions },
+      { id: "priority", name: "Priority", options: priorityOptions },
+      { id: "machine", name: "Machine", options: machineOptions },
+    ];
+    const choices = groups.map((g) => ({ ...g, picked: g.options.filter(([value]) => value && filters[g.id].includes(value)) }));
+    const taken = choices.reduce((n, g) => n + g.picked.length, 0);
+    const box = (id) => ([value, one, count]) => {
+      const ticked = value ? filters[id].includes(value) : !filters[id].length;
+      return h_flex().id(`filter-${id}-${value || "all"}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
+        .hover((s) => s.bg(t.selected))
         .on_click((_e, cx) => {
-          if (on) this.filter.delete(id); else this.filter.add(id);
-          localStorage.setItem("filter", JSON.stringify([...this.filter]));
+          const next = !value ? [] : ticked ? filters[id].filter((v) => v !== value) : [...filters[id], value];
+          saveFilters({ ...filters, [id]: next });
           cx.notify();
         })
-        .child(name).child(div().text_color(t.dim).child(String(count)));
+        .child(div().w(14).flex_none().flex().justify_center().when(ticked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted))))
+        .child(div().flex_1().min_w(0).truncate().child(one)).child(div().text_color(t.dim).child(String(count)));
     };
+    const head = h_flex().id("filter-menu").flex_none().h(24).pl(8).pr(6).gap(4).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
+      .border_color(filtered ? t.selected : t.border).when(filtered, (el) => el.bg(t.selected))
+      .text_color(filtered ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+      .tooltip(taken ? choices.filter((g) => g.picked.length).map((g) => `${g.name}: ${g.picked.map(([, one]) => one).join(", ")}`).join(" · ") : "Filter the list")
+      .child("Filter").when(taken > 0, (el) => el.child(div().text_color(t.dim).child(String(taken))))
+      .child(svg(ICON("chevron-down")).size(10).flex_none().text_color(t.dim));
+    const filterMenu = Popover.new("filter-menu").flex_none().anchor("top_left").open(this.openFilter === "filters")
+      .on_open_change((open, cx) => { this.openFilter = open ? "filters" : this.openFilter === "filters" ? null : this.openFilter; cx.notify(); })
+      .trigger(head)
+      .content(v_flex().id("filter-options").w(220).max_h(400).overflow_y_scroll().p(5).bg(t.popover).rounded(7).border_1()
+        .border_color(t.border).text_color(t.foreground).text_size(12.5).children(choices.flatMap((g, i) => [
+          i > 0 && div().h(1).mx(4).my(4).flex_none().bg(t.border),
+          div().px(9).pt(6).pb(2).text_size(10.5).text_color(t.dim).child(g.name),
+          ...g.options.map(box(g.id)),
+        ]).filter(Boolean)));
+    const clear = h_flex().id("filter-clear").flex_none().h(24).px(8).gap(4).items_center().rounded(12).text_size(12).text_color(t.dim)
+      .tooltip("Clear the filters")
+      .when(filtered, (el) => el.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { saveFilters({ ...NO_FILTERS }); cx.notify(); }))
+      .child(svg(ICON("x")).size(11).flex_none()).child("Clear");
 
     // Two lines: what it is, then who is on it and how its PR stands, with its key at the end.
     // last: for a child, whether it is the last of its parent's shown here, where the guide line ends.
@@ -920,9 +980,10 @@ export default class Tasks extends View {
     }
 
     return root(
-      v_flex().flex_none().px(10).pt(10).pb(8).gap(8).border_b(1).border_color(t.border)
-        .child(Input.new(this.search).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.raised).text_size(12.5))
-        .child(h_flex().gap(5).children([...pills, ["high", "High", "Urgent or High priority"]].map(pill))),
+      v_flex().flex_none().px(10).pt(10).pb(8).border_b(1).border_color(t.border)
+        .child(h_flex().gap(5).items_center()
+          .child(Input.new(this.search).flex_1().min_w(0).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.raised).text_size(12.5))
+          .child(filterMenu).child(clear)),
       v_flex().id("cc-tasks-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(10).children(rows.map((r) => r.el)));
   }
 

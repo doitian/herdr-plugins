@@ -20,8 +20,16 @@ a summary of its agent's work.
     shown one filled `selected`), then when the sources were last read ("2m ago", "checking…"), a refresh
     icon and a gear. Under it, in `blocked`, one line per problem: a source's error, a source that is on with no
     token, a settings file that doesn't parse.
-  - **The list**: a search box (30 px, `raised`), then filter pills with counts (24 px, fully rounded, filled
-    `selected` when on): Linear, Jira, GitHub, No task. Then the groups, as Linear draws them: each under a 32 px
+  - **The list**: one row: the search box (30 px, `raised`, `flex_1` so it gives way), then **Filter** (24 px, fully
+    rounded, filled `selected` while it narrows the list, the word and how many options it takes over a
+    chevron-down) and **Clear** (a 24 px text button, an x and "Clear", `dim` while none is set and `muted` while one
+    is), which saves none. Filter opens one 220 px dropdown under its button (a `Popover`: a press elsewhere or
+    Escape closes it), a group per filter under a 10.5 px `dim` heading, a 1 px `border` line between them: **Source**
+    (Any source, Linear, Jira, GitHub, No task), **Priority** (Any priority, High+, Starred) and **Machine** (Any
+    machine, This computer, each machine a task's agents run on), a 30 px row per option with its count and a
+    checkbox tick. A press on an option ticks it or takes it off and leaves the menu open, so the options that go
+    together are taken in one go; a group's first row is ticked and clears the group while nothing in it is picked.
+    The filters are shared state, so the list answers at once. Then the groups, as Linear draws them: each under a 32 px
     `raised` bar with 8 px corners, 8 px in from the sides: a chevron, a dot in the stage's colour (In progress
     `working`, Offline `unknown`, To do `dim`, each stage you move a task to the colour settings give it: In review
     `accent`, Ready `ansi2` and Shipped `ansi5` by default), its name and a
@@ -156,8 +164,10 @@ a summary of its agent's work.
   narrowed as you type; ↑ ↓ and Enter or a click runs `hc label <terminal> cc.task=<key>` and closes.
 - In the details, an agent's row goes to its space, tab and terminal; a task's key, the PR line and the icon beside
   the title open the browser.
-- A task's filter is its tracker; GitHub for a GitHub issue, a review, or an agent with a PR on its branch; No task
-  for an agent with neither.
+- A task's source is its tracker; GitHub for a GitHub issue, a review, or an agent with a PR on its branch; No task
+  for an agent with neither. The priority filter takes Urgent and High tickets, or starred tasks; the machine filter
+  takes the tasks with a live agent on any of the machines picked, this computer as "this". Each filter is a list:
+  free of them all shows every task, and several within one widen the list (Linear or Jira; this computer or d7l).
 - Start posts a job and closes. `cc-sync` makes the worktree on the host the job names (or reuses the branch's
   checkout), marks it set up, and opens a space with `focus: false`, whose terminal runs the setup command and then the
   agent with the job's `message` as its argument (a box you emptied has the issue read when it starts); a space on

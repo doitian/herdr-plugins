@@ -136,10 +136,15 @@ doesn't start keeps it for another try. A right click on a greyed row forgets it
 while it ran is kept in the window's own storage for a month, not in the task's files, so every Herdr window keeps
 its own. An agent whose task was its own tab goes with that tab.
 
-The pills under the header filter the list: **Linear**, **Jira**, **GitHub** (issues, reviews, and agents whose
-branch has a PR) and **No task** (agents with neither an issue nor a PR), each with its count, plus **High**
-(Urgent and High tickets, which narrows whatever else is on). With none on, everything shows; a source that is
-turned off has no pill.
+The **Filter** menu beside the search box narrows the list, one group of checkboxes per filter: **Source** (Linear,
+Jira, GitHub — issues, reviews, and agents whose branch has a PR — or No task, for agents with neither an issue nor
+a PR), **Priority** (High+, the Urgent and High tickets, or Starred) and **Machine** (this computer, or any other
+computer its agents run on). A group takes any number of its options, and its first row ("Any source" and the like)
+clears it; ticking one leaves the menu open, so the options that go together are taken in one go. The button is
+filled while it narrows the list and says how many options it takes; **Clear** takes them all off. With none set,
+everything shows, and a source turned off in settings isn't offered. The groups narrow together, and a family shows
+together: a parent with the children that match, a child with the parent that does. The filters are shared state,
+so the list answers a choice at once.
 
 The workflow the stages follow: start a task with an agent, review what it did, mark it ready, get it shipped.
 In progress, Offline and To do are the sidebar's own; the stages you move a task to by hand are settings' `stages`.
