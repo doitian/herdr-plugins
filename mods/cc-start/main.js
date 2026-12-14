@@ -86,7 +86,9 @@ export default class Start extends View {
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value().trim().toLowerCase(); cx.notify(); });
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
-    this.message = TextareaState.new({ rows: 12, placeholder: "Reading the issue…" });
+    // No `rows`: the 240 px box below is its height, and a rows count on top of that leaves the message's last line
+    // out of reach when the box is scrolled to the end.
+    this.message = TextareaState.new({ placeholder: "Reading the issue…" });
     // The box is the message, so a checkbox with text in the box follows the text: the parts it carries are the last
     // thing the box said, which is what an emptied box leaves them. Until there is an answer, and while the box is
     // empty, both are checked, as they are whenever the dialog opens.
