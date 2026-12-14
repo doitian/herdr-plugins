@@ -29,8 +29,8 @@ node install.mjs --uninstall
 
 Edit here, then run `node install.mjs` again: Herdr reloads the mods in place. The installer only replaces folders
 it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, and binds ⌘⌥T (the toggle
-of the Tasks sidebar: hidden, the list, then the details) and ⌘⇧T (the new-tab menu) in `keys.json`, leaving a key
-you already use. On Windows and Linux those are
+of the Tasks sidebar: the list when the sidebar is hidden or shows a task, hidden when the list shows) and ⌘⇧T (the
+new-tab menu) in `keys.json`, leaving a key you already use. On Windows and Linux those are
 Alt+Shift+T and Alt+T: ⌘ is the Windows key there, Ctrl+Shift+T is Herdr's new tab and Ctrl+Alt is AltGr.
 
 On Windows and Linux Herdr draws the window's buttons at the end of its tab bar, `sheet-tabs`. So that Tasks comes
@@ -209,13 +209,15 @@ A task its tracker calls done (or cancelled) is not listed, nor are the agents o
 task whose key is in settings' `ignore`. An agent that is a
 task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
 
-The **Tasks** button at the end of the tab row (or ⌘⌥T; Alt+Shift+T on Windows and Linux) toggles the sidebar
-through hidden, the list and the details, and so does the palette's entry for it. The expand button in its
-header fills the terminal area with the sidebar, and the same button gives the terminals back; hiding the sidebar
-while zoomed (the Tasks button or ⌘⌥T) does too, and an agent row in Details leaves the zoom to show its terminal.
+The **Tasks** button at the end of the tab row (or ⌘⌥T; Alt+Shift+T on Windows and Linux) brings the list up when
+the sidebar is hidden or shows a task's details, and hides the sidebar when the list shows; the palette's entry for
+it does the same. The
+expand button in its header fills the terminal area with the sidebar, and the same button gives the terminals back;
+hiding the sidebar while zoomed (the Tasks button or ⌘⌥T) does too, and an agent row in Details leaves the zoom to
+show its terminal.
 The header's ↻ checks Linear, Jira and GitHub now and syncs stages and parents with the other Herdr apps, and the
 gear opens the settings file in a tab on this computer. The palette has "Tasks:
-zoom", "Tasks: cycle hidden, list, details", "Tasks: refresh" and "Tasks: settings".
+zoom", "Tasks: show the list or hide the sidebar", "Tasks: refresh" and "Tasks: settings".
 
 ### Between hosts
 

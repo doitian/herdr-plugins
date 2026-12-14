@@ -99,18 +99,20 @@ function toggleZoom(cx) {
   cx?.notify?.();
 }
 
-// The tab row's button, the palette and the key. Hiding the column while zoomed must give the terminals back too, or
-// the sheet is left with both the terminal block and the column hidden; the round of steps is cycle.js's.
+// The tab row's button, the palette and the key: the list when the column is hidden or shows a task's details, the
+// column hidden when the list shows. Hiding it while zoomed must give the terminals back too, or the sheet is left with
+// both the terminal block and the column hidden; cycle.js says which of the two steps this is.
 function cycleTasks(cx) {
   const tree = JSON.parse(JSON.stringify(layout()));
-  const column = findNode(tree, "tasks"), step = nextStep(Boolean(column) && !column.hidden, viewNow());
-  if (step === "show") { run("layout.show", { id: "tasks" }); setView("list"); }
-  else if (step === "details") setView("details");
+  const column = findNode(tree, "tasks"), shown = Boolean(column) && !column.hidden;
+  if (nextStep(shown, viewNow()) === "show") {
+    if (!shown) run("layout.show", { id: "tasks" });
+    setView("list");
+  }
   else {
     if (isZoomed(tree)) { restoreTree(tree, savedZoom()); saveZoom(null); }
     column.hidden = true;
     run("layout.set", { layout: tree });
-    setView("list");
   }
   cx?.notify?.();
 }

@@ -173,9 +173,9 @@ a summary of its agent's work.
   goes while the new one is read, so a Start before it arrives leaves cc-sync to read the issue, and the box is refilled
   only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Toasts:
   "Starting …", "… is ready" (click to go there), "… didn't start".
-- ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button take the column through hidden, the list and the
-  details: `layout.show` and the shared "cc.view" for the first two, a `layout.set` with the column hidden (and the
-  zoom left, if it had it) for the third.
+- ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button bring the list up when the column is hidden or shows a
+  task's details, and hide the column when the list shows: `layout.show` for a hidden column and the shared "cc.view"
+  set to the list for both, a `layout.set` with the column hidden (and the zoom left, if it had it) for the last.
 
 ## Built from
 
