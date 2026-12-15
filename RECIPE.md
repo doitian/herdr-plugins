@@ -87,12 +87,20 @@ a summary of its agent's work.
   fields, then Cancel and Next (Cancel, Back and Start on the second step). The first step is where the work starts:
   WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
   repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
-  host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell; Claude
-  Code has no mode control, it always starts in Auto mode), for any agent with a row in `cc-sync/effort.js`, an Effort
-  seg of Default | Low | Medium | High | XHigh | Max (Default is no flag at all, and every Start opens there: only a
-  level picked in this dialog is passed, never one remembered); a Model field
-  and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`, `sonnet`, `haiku` for Claude Code
-  by default); the FIRST MESSAGE heading with two pills beside it,
+  host and the setup command. The highlighted row is the repo Next acts on: the repo picked there while the
+  filter keeps it, else the task's suggestion while that is shown, else the first row shown — so the selection always
+  follows the filter; a filter that leaves no row leaves nothing selected (the line says "Pick a repo", Start is
+  disabled) and Next says so instead of going on — as it does while the host has no repo yet, telling you to wait for
+  the scan. Clearing the filter brings the picked repo back. Next carries that row to the second step as the repo the
+  work starts in — its machine and root, looked up in that machine's own repos and for a machine the dialog still
+  offers — so neither a scan that lists other repos in between nor another machine becoming ready moves it; if that
+  repo or its machine is there no longer, the second step says so (and a Start press says to go Back), Start is
+  disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is who
+  does it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in
+  Auto mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh |
+  Max (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
+  remembered); a Model field and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`,
+  `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it,
   drawn as the task list's filters are, both on when the step opens and shown while the box is empty or once the answer
   names their part — `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where
   it was read from, then the title, description and comments in tags); then a 240 px box holding the whole first message,

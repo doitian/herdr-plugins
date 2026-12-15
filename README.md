@@ -265,7 +265,15 @@ computer's own settings and state. The files never shrink: a choice for a task t
 - the host, when Herdr reaches more than one computer (`hc machine ls`): this one, or another, where the agent then
   runs. It starts on the host of the space you are in, else the one you last started on;
 - the repo there (the repos open in Herdr, then every repo under `repoRoots`; a GitHub task suggests its own), and a
-  new worktree or a new tab in the repo;
+  new worktree or a new tab in the repo. A filter above the list narrows it, and the highlighted row is the repo Next
+  carries on: the one you picked while the filter keeps it, else the task's suggestion while it is shown, else the
+  first shown. So the selection follows the filter, and clearing it gives you your own pick back. A filter that leaves
+  no repo leaves nothing selected, and Next says so (clear the filter, or pick another host) instead of going on; a
+  host with no repo yet leaves the same, and Next says to wait for the scan. Next carries the highlighted row to the
+  second step as the repo the work starts in (its machine and root, looked up in that machine's own repos and for a
+  machine the dialog still offers), so neither a scan that lists other repos in between nor another machine becoming
+  ready moves it: if that repo or its machine is gone, the second step says so, Start is disabled and a Start press
+  says to go Back, and Back keeps your pick and the filter;
 - the agent: any agent Herdr knows is installed on that host, or a shell;
 - the model: typed, or one of the models listed for that agent in settings' `models` (Claude Code's `fable`,
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.

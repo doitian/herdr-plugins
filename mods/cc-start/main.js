@@ -8,6 +8,7 @@ import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, 
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 import { effortLevels } from "./effort.js";
+import { destinationRepo, effectiveRepo } from "./repos.js";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
@@ -83,6 +84,9 @@ export default class Start extends View {
     this.move = (item.provider === "linear" || item.provider === "jira") && item.stateType !== "started";
     this.agents = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
     this.repo = null;
+    // Where Next sent the work: the repo that was highlighted then, as { machine, root }. Step 2 starts there, even if
+    // the scan lists other repos in between; a list that no longer has it sends you back.
+    this.destination = null;
     this.query = "";
     this.filter = InputState.new({ placeholder: "Filter repos" });
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value().trim().toLowerCase(); cx.notify(); });
@@ -295,6 +299,19 @@ export default class Start extends View {
     notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branchOf(item)}${host}` : `A tab in ${repo.name}${host}`, level: "info", timeout: 5000 });
   }
 
+  // Next goes on only with a repo to start in: the filter can leave none shown, and a host can have none yet.
+  noRepo() {
+    const filtered = Boolean(this.query);
+    notify({ title: filtered ? "The filter leaves no repo to start in" : "There is no repo to start in yet", level: "error", timeout: 5000,
+      body: filtered ? "Clear the filter, or pick another host." : "Wait for the scan, or pick another host." });
+  }
+
+  // Step 2 starts in the repo Next highlighted: taking the fallback again there would move the work when the scan
+  // publishes another repo, so the way on is back to step 1 rather than somewhere else.
+  noDestination() {
+    notify({ title: "That repo is gone from the list", body: "Go Back and pick it again.", level: "error", timeout: 5000 });
+  }
+
   render() {
     const t = theme();
     const item = props()?.item;
@@ -304,16 +321,22 @@ export default class Start extends View {
     const hosts = ["", ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
     const host = hosts.includes(this.host) ? this.host : "";
     const repos = all.filter((r) => (r.machine ?? "") === host), suggested = suggest(item, repos);
-    // Your pick, else the suggestion, else the first: the list fills in as cc-sync scans.
-    const repo = repos.find((r) => r.root === this.repo) ?? suggested ?? repos[0] ?? null;
     const shown = repos.filter((r) => !this.query || r.name.toLowerCase().includes(this.query) || r.root.toLowerCase().includes(this.query));
+    // Your pick, else the suggestion, else the first, out of the list the filter shows: the row that is highlighted is
+    // the repo Next acts on. `this.repo` stays your pick, so clearing the filter brings it back.
+    const repo = effectiveRepo(shown, this.repo, suggested);
+    // What this step starts in: on step 1 the highlighted row; on step 2 the repo Next confirmed, on the machine it
+    // confirmed it on, whether or not the live host filter would show it now. `machine` is the machine the work starts
+    // on, and the destination is gone when that machine is no longer offered.
+    const target = this.step === 2 ? destinationRepo(all, hosts, this.destination) : repo, gone = this.step === 2 && !target;
+    const machine = this.step === 2 ? this.destination?.machine ?? "" : host;
     const model = this.models[this.agent] ?? "", efforts = effortLevels(this.agent);
     // Settings' `models` lists the ones you use, per agent, by its key ("claude") or its name here ("Claude Code").
     const agent = this.agents.find((a) => a.key === this.agent), listed = shared("cc.settings")?.models ?? MODELS;
     const names = [this.agent, agent?.name ?? ""].map((n) => n.toLowerCase());
     const offered = [...new Set(Object.entries(listed).filter(([name, list]) => names.includes(name.toLowerCase()) && Array.isArray(list)).flatMap(([, list]) => list.map(String)))];
     // A worktree on another machine is set up with that machine's own command, which cc-sync publishes as "cc.hosts".
-    const remote = host ? shared("cc.hosts")?.[host] : null;
+    const remote = machine ? shared("cc.hosts")?.[machine] : null;
     const setup = String((remote?.setup ?? shared("cc.settings")?.worktree?.setup) ?? "").trim();
     const setupNote = remote?.error ? "; its settings can't be read there" : setup ? `; set up with ${setup}` : "";
     // An agent settings' ai.prompt names writes the message as its own prose, which no pill can drop: the ticket one is
@@ -321,9 +344,10 @@ export default class Start extends View {
     const writer = Boolean(shared("cc.settings")?.ai?.prompt?.agent);
     const path = (r) => (r.machine ? r.root : tilde(r.root));
     // Two steps: where the work starts, then who does it. Each one scrolls when the window is too short for it.
-    const summary = !repo ? "Pick a repo"
-      : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${host ? ` on ${host}` : ""}${setupNote}`
-      : `In ${path(repo)}, on the branch it has checked out${repo.space ? "" : ", as a new space"}`;
+    const summary = gone ? "That repo is gone from the list; Back and pick it again."
+      : !target ? "Pick a repo"
+      : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${machine ? ` on ${machine}` : ""}${setupNote}`
+      : `In ${path(target)}, on the branch it has checked out${target.space ? "" : ", as a new space"}`;
     const cap = this.cap();
 
     const heading = (text) => div().pt(14).pb(6).text_size(11).font_medium().text_color(t.dim).child(text);
@@ -331,10 +355,10 @@ export default class Start extends View {
       div().id(`${id}-${o.id}`).flex_1().py(6).rounded(6).text_center().text_size(12.5).cursor_pointer()
         .bg(value === o.id ? t.selected : t.background).text_color(value === o.id ? t.foreground : t.muted)
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { pick(o.id, cx); cx.notify(); }).child(o.label)));
-    const button = (id, text, primary, action, enabled = true) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
+    const button = (id, text, primary, action, enabled = true, denied) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled && action(cx)).child(text);
+      .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled ? action(cx) : denied?.(cx)).child(text);
     // A pill that adds or drops a part of the message, drawn as the task list's filters are: short labels, one row.
     const pill = (id, text, on, action) => h_flex().id(id).flex_none().h(24).px(10).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
       .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
@@ -412,11 +436,17 @@ export default class Start extends View {
           .child(div().pt(8))
           .child(div().h(240).px(10).py(8).rounded(8).border_1().border_color(t.input).bg(t.background).child(Textarea.new(this.message).size_full().text_size(12.5)))
           .child(div().pt(6).text_size(11.5).text_color(this.messageError || this.messageState === "failed" ? t.blocked : t.dim).child(this.messageNote(item)))
-          .child(div().pt(14).text_size(11.5).text_color(t.dim).child(summary))))
+          .child(div().pt(14).text_size(11.5).text_color(gone ? t.blocked : t.dim).child(summary))))
       .child(h_flex().pt(18).gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Starts in the background; a toast says when it's ready"))
         .child(button("cs-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
         .when(this.step === 2, (el) => el.child(button("cs-back", "Back", false, (cx) => go(1, cx))))
-        .child(this.step === 1 ? button("cs-next", "Next", true, (cx) => go(2, cx)) : button("cs-start", "Start", true, () => this.start(repo), Boolean(repo))));
+        .child(this.step === 1
+          ? button("cs-next", "Next", true, (cx) => {
+            if (!repo) return this.noRepo();
+            this.destination = { machine: repo.machine ?? null, root: repo.root };
+            return go(2, cx);
+          })
+          : button("cs-start", "Start", true, () => this.start(target), Boolean(target), () => this.noDestination())));
   }
 }
