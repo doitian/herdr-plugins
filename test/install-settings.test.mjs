@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,16 +20,23 @@ function appHome(text) {
   return app;
 }
 
-// The installer checks each mod with herdr-app. PATH points nowhere, so that fails at once, alike on CI and on a
-// machine that has the app, and install.mjs exits 1: what it printed is what these tests read.
+// The installer checks each mod with herdr-app. A stub that passes every check keeps its exit code the settings step's
+// own; PATH points nowhere else, so asking for `agent` or `grok` finds nothing, as on a machine without them.
+function stubHerdr(app) {
+  const bin = join(app, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "herdr-app"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  return bin;
+}
+
 function install(app, limit = null) {
-  const env = { ...process.env, HERDR_APP_HOME: app, PATH: "" };
+  const env = { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app) : "" };
   const run = limit
-    // A file-size limit makes the next bigger write fail with EFBIG like a full disk does, rather than half-write it.
+    // A file-size limit makes a bigger write fail with EFBIG like a full disk does, rather than half-write it.
     ? ["/bin/sh", ["-c", 'trap "" XFSZ 2>/dev/null; ulimit -f "$1" || exit 1; shift; exec "$@"', "sh", String(limit), process.execPath, join(root, "install.mjs")]]
     : [process.execPath, [join(root, "install.mjs")]];
-  try { return execFileSync(run[0], run[1], { encoding: "utf8", env, stdio: "pipe" }); }
-  catch (e) { return `${e.stdout ?? ""}${e.stderr ?? ""}`; }
+  try { return { said: execFileSync(run[0], run[1], { encoding: "utf8", env, stdio: "pipe" }), status: 0 }; }
+  catch (e) { return { said: `${e.stdout ?? ""}${e.stderr ?? ""}`, status: e.status }; }
 }
 
 const read = (app, name) => readFileSync(join(app, name), "utf8");
@@ -52,7 +59,7 @@ test("an install adds what is missing, takes out what isn't an option, and keeps
   try {
     // Looser than 0600, and a stale copy beside it: the install has to tighten both, not inherit either mode.
     if (POSIX) { chmodSync(settingsPath(app), 0o644); writeFileSync(join(app, BACKUP), "{}\n"); chmodSync(join(app, BACKUP), 0o644); }
-    const said = install(app);
+    const { said, status } = install(app);
     assert.match(said, /settings: added .*; removed .*; the file before kept as command-center\.json\.before-command-center/);
     for (const path of ["ai.summary.effort", "jira.customFields", "demo", "jira.legacy", "oldOption"]) assert.ok(said.includes(path), `${path} in ${said}`);
     const settled = JSON.parse(read(app, "command-center.json"));
@@ -67,6 +74,7 @@ test("an install adds what is missing, takes out what isn't an option, and keeps
     assert.ok(read(app, BACKUP).includes("sk-live-TOKEN"));
     assert.deepEqual(temps(app), []);
     if (POSIX) {
+      assert.equal(status, 0);
       assert.equal(mode(app, "command-center.json"), 0o600);
       assert.equal(mode(app, BACKUP), 0o600);
     }
@@ -79,23 +87,23 @@ test("a file that is already current is not written, so cc-sync sees nothing", (
   const app = appHome(text);
   try {
     const before = statSync(settingsPath(app)).mtimeMs;
-    const said = install(app);
+    const { said, status } = install(app);
     assert.doesNotMatch(said, /settings:/);
     assert.equal(read(app, "command-center.json"), text);
     assert.equal(statSync(settingsPath(app)).mtimeMs, before);
     // The install went on past the settings: the keys step after it ran.
     assert.ok(existsSync(join(app, "keys.json")));
     assert.deepEqual(temps(app), []);
+    if (POSIX) assert.equal(status, 0);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
 test("a file that isn't settings is left as it is, tokens included and never echoed", () => {
-  const token = "sk-live-TOKEN";
-  const files = [`{\n  "linear": { "apiKey": "${token}", "enabled": true, }\n}\n`, "null", "[]", '"x"'];
+  const files = ['{\n  "linear": { "apiKey": "sk-live-TOKEN", "enabled": true, }\n}\n', "null", "[]", '"x"'];
   for (const text of files) {
     const app = appHome(text);
     try {
-      const said = install(app);
+      const { said, status } = install(app);
       assert.match(said, /settings: .*(doesn't parse|isn't a settings object).*; left it as it is/);
       // The warning names the file and says it was left alone, and no quote of its text, tokens included.
       assert.ok(said.includes(settingsPath(app)), said);
@@ -104,15 +112,30 @@ test("a file that isn't settings is left as it is, tokens included and never ech
       // Nothing was taken out, so nothing was put beside it either.
       assert.equal(existsSync(join(app, BACKUP)), false);
       assert.deepEqual(temps(app), []);
+      if (POSIX) assert.equal(status, 0);
     } finally { rmSync(app, { recursive: true, force: true }); }
   }
 });
 
-// The installer copies the layout's SVG (2,295 bytes) and the theme (305 bytes) into the app home before it settles the
-// settings, so a limit of 8 blocks (4 KB) fails the settings write and nothing before it.
+test("a settings file that is a symlink stays linked", { skip: !POSIX }, () => {
+  const file = structuredClone(DEFAULTS);
+  delete file.demo;
+  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
+  const repo = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
+  try {
+    writeFileSync(join(repo, "command-center.json"), JSON.stringify(file, null, 2) + "\n");
+    symlinkSync(join(repo, "command-center.json"), settingsPath(app));
+    const { said } = install(app);
+    assert.match(said, /settings: added demo/);
+    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
+    assert.equal(JSON.parse(readFileSync(join(repo, "command-center.json"), "utf8")).demo, DEFAULTS.demo);
+  } finally { rmSync(app, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
+});
+
+// The installer copies the layout's SVG (2,295 bytes) and the theme (305 bytes) before it settles the settings, so a
+// limit of 8 blocks (4 KB) fails the settings write and nothing before it.
 const SMALL_DISK = 8;
 
-// POSIX only: Windows has no ulimit, so it can't fail a write on demand.
 test("a write that fails leaves the file, and the setting it was going to add, untouched", { skip: !POSIX }, () => {
   const file = structuredClone(DEFAULTS);
   delete file.demo; // Additions only: no backup is made, so the file on disk is the only copy.
@@ -120,8 +143,9 @@ test("a write that fails leaves the file, and the setting it was going to add, u
   const text = JSON.stringify(file, null, 2) + "\n";
   const app = appHome(text);
   try {
-    const said = install(app, SMALL_DISK);
+    const { said, status } = install(app, SMALL_DISK);
     assert.match(said, /settings: couldn't write .*\(EFBIG\); left it as it is/);
+    assert.equal(status, 1);
     assert.equal(read(app, "command-center.json"), text);
     assert.equal(existsSync(join(app, BACKUP)), false);
     assert.deepEqual(temps(app), []);
@@ -138,8 +162,10 @@ test("a write that fails leaves an old backup as it was, so tokens never land in
   try {
     writeFileSync(join(app, BACKUP), "{}\n");
     chmodSync(join(app, BACKUP), 0o644);
-    const said = install(app, SMALL_DISK);
+    const { said, status } = install(app, SMALL_DISK);
     assert.match(said, /settings: couldn't write .*\(EFBIG\); left it as it is/);
+    assert.ok(said.includes(join(app, BACKUP)), said);
+    assert.equal(status, 1);
     assert.equal(read(app, "command-center.json"), text);
     assert.equal(read(app, BACKUP), "{}\n");
     assert.equal(mode(app, BACKUP), 0o644);

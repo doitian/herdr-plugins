@@ -90,14 +90,17 @@ function copyLookChoices() {
 }
 
 // A write that fails — a full disk, say — must not leave half a settings file, or tokens in a backup at the mode it
-// used to have. So it goes to a private temporary file in the same folder, and only a complete one is renamed over the
-// file; a failure takes the temporary with it.
+// used to have. So it goes to a new private file in the same folder, and only a complete one is renamed over the file;
+// a failure takes the temporary with it. A settings file kept in a dotfiles repo stays a symlink: the write goes beside
+// what it points at.
 function writePrivate(file, text) {
-  const temp = `${file}.${process.pid}.tmp`;
+  let target = file;
+  try { target = realpathSync(file); } catch {}
+  const temp = `${target}.${process.pid}.tmp`;
   try {
     rmSync(temp, { force: true });
-    writeFileSync(temp, text, { mode: 0o600 });
-    renameSync(temp, file);
+    writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
+    renameSync(temp, target);
   } catch (e) {
     rmSync(temp, { force: true });
     throw e;
@@ -107,32 +110,30 @@ function writePrivate(file, text) {
 // The settings file follows this version's options: one it gained is added with its default, and one it no longer has
 // is taken out, so a new option appears without editing the file. It holds API tokens, so only you can read it, and a
 // file that has to lose an option is kept beside it first. A file that doesn't parse is left alone, rather than losing
-// its tokens.
+// its tokens. False when it couldn't be written, which fails the install.
 function settleFile() {
   if (!existsSync(SETTINGS)) {
-    try { writePrivate(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n"); console.log(`  wrote default settings to ${SETTINGS}`); }
-    catch (e) { console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"})`); }
-    return;
+    try { writePrivate(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n"); console.log(`  wrote default settings to ${SETTINGS}`); return true; }
+    catch (e) { console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"})`); return false; }
   }
   const before = readFileSync(SETTINGS, "utf8");
   let current;
   // The exception isn't printed: Node can quote the file's text around the error, tokens included.
-  try { current = JSON.parse(before); } catch { console.log(`  settings: ${SETTINGS} doesn't parse; left it as it is`); return; }
-  if (!current || typeof current !== "object" || Array.isArray(current)) { console.log(`  settings: ${SETTINGS} isn't a settings object; left it as it is`); return; }
+  try { current = JSON.parse(before); } catch { console.log(`  settings: ${SETTINGS} doesn't parse; left it as it is`); return true; }
+  if (!current || typeof current !== "object" || Array.isArray(current)) { console.log(`  settings: ${SETTINGS} isn't a settings object; left it as it is`); return true; }
   const { settings, added, removed } = settleSettings(current);
   // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
-  if (!added.length && !removed.length) return;
-  try {
-    if (removed.length) writePrivate(SETTINGS_BEFORE, before);
-    writePrivate(SETTINGS, JSON.stringify(settings, null, 2) + "\n");
-  } catch (e) {
-    console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"}); left it as it is`);
-    return;
+  if (!added.length && !removed.length) return true;
+  const writes = removed.length ? [[SETTINGS_BEFORE, before], [SETTINGS, JSON.stringify(settings, null, 2) + "\n"]] : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n"]];
+  for (const [file, text] of writes) {
+    try { writePrivate(file, text); }
+    catch (e) { console.log(`  settings: couldn't write ${file} (${e?.code ?? "error"}); left it as it is`); return false; }
   }
   const said = [];
   if (added.length) said.push(`added ${added.join(", ")}`);
   if (removed.length) said.push(`removed ${removed.join(", ")}`);
   console.log(`  settings: ${said.join("; ")}${removed.length ? `; the file before kept as ${basename(SETTINGS_BEFORE)}` : ""}`);
+  return true;
 }
 
 // Herdr starts Cursor as `agent`. The grok-build cask installs that name too, as another name for Grok, and then
@@ -266,11 +267,10 @@ for (const t of themes) {
 }
 console.log(`  ${themes.length} theme${themes.length === 1 ? "" : "s"}: ${themes.join(", ")}`);
 
-settleFile();
+let failed = !settleFile();
 copyLookChoices();
 fixCursor(true);
 
-let failed = false;
 // A mod we used to ship stays behind after an update; its marker says it's ours to remove.
 const appMods = join(app, "mods");
 for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
