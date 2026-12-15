@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -153,6 +153,61 @@ test("a settings link whose target is missing gets the defaults at the target, a
     assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
     assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), DEFAULTS);
   } finally { rmSync(app, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("a relative link is followed where its directory really lives", { skip: !POSIX }, () => {
+  // The app home is itself a link, as a stow-style dotfiles setup folds it, so `..` in the settings link's target means
+  // the real app folder's parent, not the link's.
+  const root = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
+  const realApp = join(root, "real", "app"), linkedApp = join(root, "linked", "app");
+  const target = join(root, "real", "shared", "cc.json");
+  try {
+    mkdirSync(realApp, { recursive: true });
+    mkdirSync(join(root, "real", "shared"));
+    mkdirSync(join(root, "linked"));
+    symlinkSync(realApp, linkedApp);
+    const file = structuredClone(DEFAULTS);
+    delete file.demo;
+    writeFileSync(target, JSON.stringify(file, null, 2) + "\n");
+    symlinkSync(join("..", "shared", "cc.json"), join(realApp, "command-center.json"));
+    const { said } = install(linkedApp);
+    assert.match(said, /settings: added demo/);
+    assert.ok(lstatSync(join(realApp, "command-center.json")).isSymbolicLink());
+    assert.equal(JSON.parse(readFileSync(target, "utf8")).demo, DEFAULTS.demo);
+    assert.equal(existsSync(join(root, "linked", "shared")), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a relative link whose target is missing makes it where it really lives", { skip: !POSIX }, () => {
+  const root = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
+  const realApp = join(root, "real", "app"), linkedApp = join(root, "linked", "app");
+  const target = join(root, "real", "shared", "cc.json");
+  try {
+    mkdirSync(realApp, { recursive: true });
+    mkdirSync(join(root, "real", "shared"));
+    mkdirSync(join(root, "linked"));
+    symlinkSync(realApp, linkedApp);
+    symlinkSync(join("..", "shared", "cc.json"), join(realApp, "command-center.json"));
+    const { said } = install(linkedApp);
+    assert.match(said, /wrote default settings/);
+    assert.ok(lstatSync(join(realApp, "command-center.json")).isSymbolicLink());
+    assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), DEFAULTS);
+    assert.equal(existsSync(join(root, "linked", "shared")), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("a link whose target's folder is missing fails without touching the link", { skip: !POSIX }, () => {
+  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
+  try {
+    symlinkSync(join(app, "gone", "cc.json"), settingsPath(app));
+    const link = readlinkSync(settingsPath(app));
+    const { said, status } = install(app);
+    assert.match(said, /settings: couldn't write .*\(ENOENT\)/);
+    assert.equal(status, 1);
+    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
+    assert.equal(readlinkSync(settingsPath(app)), link);
+    assert.equal(existsSync(join(app, "gone")), false);
+  } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
 test("a backup that is a link to another file is replaced, not written through", { skip: !POSIX }, () => {

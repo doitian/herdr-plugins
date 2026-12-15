@@ -4,10 +4,10 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
@@ -91,15 +91,17 @@ function copyLookChoices() {
 
 // The file a settings path stands for: a symlink's target, followed through links, whether or not that file exists yet,
 // so a dotfiles-managed file is written where it lives and the link stays a link — a dangling one included, whose target
-// this then makes.
+// this then makes. A relative target is resolved against the directory the link really lives in, links and all.
 function linkedTarget(file) {
   let target = file;
   for (let links = 0; ; links++) {
     if (links > 32) throw Object.assign(new Error("too many symbolic links"), { code: "ELOOP" });
-    let to;
-    try { to = readlinkSync(target); }
-    catch (e) { if (e?.code === "EINVAL" || e?.code === "ENOENT") return target; throw e; }
-    target = resolve(dirname(target), to);
+    let isLink;
+    try { isLink = lstatSync(target).isSymbolicLink(); }
+    catch (e) { if (e?.code === "ENOENT") return target; throw e; }
+    if (!isLink) return target;
+    const to = readlinkSync(target);
+    target = isAbsolute(to) ? to : resolve(realpathSync(dirname(target)), to);
   }
 }
 
