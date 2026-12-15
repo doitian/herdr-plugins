@@ -4,10 +4,10 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
@@ -89,13 +89,26 @@ function copyLookChoices() {
   writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
 }
 
+// The file a settings path stands for: a symlink's target, followed through links, whether or not that file exists yet,
+// so a dotfiles-managed file is written where it lives and the link stays a link — a dangling one included, whose target
+// this then makes.
+function linkedTarget(file) {
+  let target = file;
+  for (let links = 0; ; links++) {
+    if (links > 32) throw Object.assign(new Error("too many symbolic links"), { code: "ELOOP" });
+    let to;
+    try { to = readlinkSync(target); }
+    catch (e) { if (e?.code === "EINVAL" || e?.code === "ENOENT") return target; throw e; }
+    target = resolve(dirname(target), to);
+  }
+}
+
 // A write that fails — a full disk, say — must not leave half a settings file, or tokens in a backup at the mode it
 // used to have. So it goes to a new private file in the same folder, and only a complete one is renamed over the file;
-// a failure takes the temporary with it. A settings file kept in a dotfiles repo stays a symlink: the write goes beside
-// what it points at.
-function writePrivate(file, text) {
-  let target = file;
-  try { target = realpathSync(file); } catch {}
+// a failure takes the temporary with it. `throughLinks` is off for the backup: it is ours, so a link at its own path is
+// replaced rather than followed into some other file.
+function writePrivate(file, text, throughLinks = true) {
+  const target = throughLinks ? linkedTarget(file) : file;
   const temp = `${target}.${process.pid}.tmp`;
   try {
     rmSync(temp, { force: true });
@@ -124,9 +137,11 @@ function settleFile() {
   const { settings, added, removed } = settleSettings(current);
   // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
   if (!added.length && !removed.length) return true;
-  const writes = removed.length ? [[SETTINGS_BEFORE, before], [SETTINGS, JSON.stringify(settings, null, 2) + "\n"]] : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n"]];
-  for (const [file, text] of writes) {
-    try { writePrivate(file, text); }
+  const writes = removed.length
+    ? [[SETTINGS_BEFORE, before, false], [SETTINGS, JSON.stringify(settings, null, 2) + "\n", true]]
+    : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n", true]];
+  for (const [file, text, throughLinks] of writes) {
+    try { writePrivate(file, text, throughLinks); }
     catch (e) { console.log(`  settings: couldn't write ${file} (${e?.code ?? "error"}); left it as it is`); return false; }
   }
   const said = [];

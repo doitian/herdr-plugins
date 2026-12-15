@@ -53,6 +53,7 @@ test("an install adds what is missing, takes out what isn't an option, and keeps
   file.jira.apiToken = "sk-live-TOKEN";
   file.oldOption = 1;
   file.models = { claude: ["only"], "Claude Code": ["fable"] };
+  file.branch = { overrides: { SC: { lowercase: false } } };
   file.stages = [{ id: "mine", name: "Mine" }];
   const text = JSON.stringify(file, null, 2) + "\n";
   const app = appHome(text);
@@ -61,10 +62,12 @@ test("an install adds what is missing, takes out what isn't an option, and keeps
     if (POSIX) { chmodSync(settingsPath(app), 0o644); writeFileSync(join(app, BACKUP), "{}\n"); chmodSync(join(app, BACKUP), 0o644); }
     const { said, status } = install(app);
     assert.match(said, /settings: added .*; removed .*; the file before kept as command-center\.json\.before-command-center/);
-    for (const path of ["ai.summary.effort", "jira.customFields", "demo", "jira.legacy", "oldOption"]) assert.ok(said.includes(path), `${path} in ${said}`);
+    for (const path of ["ai.summary.effort", "jira.customFields", "demo", "branch.lowercase", "jira.legacy", "oldOption"]) assert.ok(said.includes(path), `${path} in ${said}`);
     const settled = JSON.parse(read(app, "command-center.json"));
     assert.equal(settled.ai.summary.effort, DEFAULTS.ai.summary.effort);
     assert.deepEqual(settled.jira.customFields, DEFAULTS.jira.customFields);
+    assert.equal(settled.branch.lowercase, DEFAULTS.branch.lowercase);
+    assert.deepEqual(settled.branch.overrides, { SC: { lowercase: false } });
     assert.equal(settled.demo, DEFAULTS.demo);
     assert.equal("legacy" in settled.jira, false);
     assert.equal("oldOption" in settled, false);
@@ -136,6 +139,53 @@ test("a settings file that is a symlink stays linked", { skip: !POSIX }, () => {
     assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
     assert.equal(JSON.parse(readFileSync(join(repo, "command-center.json"), "utf8")).demo, DEFAULTS.demo);
   } finally { rmSync(app, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("a settings link whose target is missing gets the defaults at the target, and stays a link", { skip: !POSIX }, () => {
+  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
+  const repo = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
+  const target = join(repo, "command-center.json");
+  try {
+    symlinkSync(target, settingsPath(app));
+    const { said, status } = install(app);
+    assert.match(said, /wrote default settings/);
+    assert.equal(status, 0);
+    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
+    assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), DEFAULTS);
+  } finally { rmSync(app, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("a backup that is a link to another file is replaced, not written through", { skip: !POSIX }, () => {
+  const file = structuredClone(DEFAULTS);
+  file.oldOption = 1;
+  const text = JSON.stringify(file, null, 2) + "\n";
+  const app = appHome(text);
+  const other = join(app, "other.json");
+  try {
+    writeFileSync(other, "{}\n");
+    symlinkSync(other, join(app, BACKUP));
+    const { said } = install(app);
+    assert.match(said, /the file before kept as/);
+    assert.equal(readFileSync(other, "utf8"), "{}\n");
+    assert.equal(lstatSync(join(app, BACKUP)).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(app, BACKUP), "utf8"), text);
+    assert.equal(mode(app, BACKUP), 0o600);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("a backup that links to the settings file keeps the original, not the settled file", { skip: !POSIX }, () => {
+  const file = structuredClone(DEFAULTS);
+  file.oldOption = 1;
+  const text = JSON.stringify(file, null, 2) + "\n";
+  const app = appHome(text);
+  try {
+    symlinkSync(settingsPath(app), join(app, BACKUP));
+    const { said } = install(app);
+    assert.match(said, /removed oldOption/);
+    assert.equal(lstatSync(join(app, BACKUP)).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(app, BACKUP), "utf8"), text);
+    assert.equal("oldOption" in JSON.parse(readFileSync(settingsPath(app), "utf8")), false);
+  } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
 // The installer copies the layout's SVG (2,295 bytes) and the theme (305 bytes) before it settles the settings, so a

@@ -387,10 +387,12 @@ readable only by you, when it's missing, and on every install brings it up to da
 the file doesn't are added with their defaults, the ones it no longer has are taken out, and it prints which it added
 and which it removed. Nothing you set is changed: a value stays as it is, a list (`stages`, `ignore`,
 `jira.customFields`) is taken whole, and the two maps whose keys are yours, `models` (one per agent) and
-`branch.overrides` (one per ticket prefix, when the settings have a `branch`), never gain or lose a key. A file that has
+`branch.overrides` (one per ticket prefix), never gain or lose a key. A file that has
 to lose an option is kept beside it as `command-center.json.before-command-center` first, 0600 like the file itself,
 and a later install that has to take something out replaces that copy, as the themes' copies are. Both are staged in a
 private temporary file and renamed into place, so a write that fails (a full disk, say) leaves the file as it was. A
+settings file that is a symlink (one kept in a dotfiles repo, say) is edited where it points and stays a link, and a
+link whose target is missing gets the defaults there; the backup is written at its own path, never through a link. A
 file that doesn't parse is left as it is, named but never quoted, and the sidebar says so. Tokens stay in this file:
 mods other than `cc-sync` see only whether a source is ready.
 
@@ -402,7 +404,8 @@ mods other than `cc-sync` see only whether a source is ready.
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts and first messages, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
-| `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` || `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
+| `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
+| `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |

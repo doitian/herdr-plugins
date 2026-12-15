@@ -52,17 +52,30 @@ test("an option the code no longer has is taken out, at any level", () => {
 });
 
 test("models and branch.overrides keep every key you put in them", () => {
-  // The branch option is another work item's; the rule holds for it whichever version's defaults say it exists.
-  const shape = { ...defaults(), branch: { lowercase: true, overrides: {} } };
-  const file = structuredClone(shape);
+  const file = defaults();
   file.models = { claude: ["haiku"], "Claude Code": ["fable", "opus"], pi: ["openai-codex/gpt"] };
-  file.branch.overrides = { SC: { lowercase: false }, docs: {} };
-  const { settings, added, removed } = settleSettings(file, shape);
+  file.branch.overrides = { SC: { lowercase: false }, docs: false };
+  const { settings, added, removed } = settleSettings(file);
   assert.deepEqual(added, []);
   assert.deepEqual(removed, []);
   assert.deepEqual(settings.models, file.models);
   assert.deepEqual(settings.branch.overrides, file.branch.overrides);
   assert.deepEqual(settings.branch, file.branch);
+});
+
+test("a branch that misses an option gains it with its default, and its rules stay", () => {
+  const file = defaults();
+  file.branch = { overrides: { SC: { lowercase: false } } };
+  const missingLowercase = settleSettings(file);
+  assert.deepEqual(missingLowercase.added, ["branch.lowercase"]);
+  assert.deepEqual(missingLowercase.removed, []);
+  assert.equal(missingLowercase.settings.branch.lowercase, DEFAULTS.branch.lowercase);
+  assert.deepEqual(missingLowercase.settings.branch.overrides, { SC: { lowercase: false } });
+
+  file.branch = { lowercase: false };
+  const missingRules = settleSettings(file);
+  assert.deepEqual(missingRules.added, ["branch.overrides"]);
+  assert.deepEqual(missingRules.settings.branch, { lowercase: false, overrides: {} });
 });
 
 test("a models map that is missing is added whole; one that is there gains no key", () => {

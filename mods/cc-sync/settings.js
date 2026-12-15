@@ -70,9 +70,9 @@ const OWN_MAPS = new Set(["models", "branch.overrides"]);
 // The settings file as this version's options say it should be: every option the defaults have and the file doesn't, at
 // every level, with the default value, and nothing the defaults' shape lacks. What the file sets is never changed, and
 // a list is a value: `stages`, `ignore` and `jira.customFields` are taken whole.
-export function settleSettings(current, defaults = DEFAULTS) {
+export function settleSettings(current) {
   const added = [], removed = [];
-  return { settings: settle(current, defaults, "", added, removed), added, removed };
+  return { settings: settle(current, DEFAULTS, "", added, removed), added, removed };
 }
 
 function settle(current, defaults, at, added, removed) {
