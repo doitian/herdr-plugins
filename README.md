@@ -272,6 +272,8 @@ computer's own settings and state. The files never shrink: a choice for a task t
   starts as `opencode mini --model …`;
 - for Claude Code, plan mode, auto mode or ask first, with auto mode the default: a mode you chose last is
   remembered and picked again;
+- for Claude Code, the effort level too: the agent's default (no `--effort` flag), `low`, `medium`, `high`, `xhigh` or
+  `max`, passed as `--effort <level>`. Like the mode, a level you chose last is remembered and picked again;
 - the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then what to do at the
   end, then the issue's title, description and comments in tags — last, so the ticket is the message's final paragraph.
   No branch: the worktree's branch is made before the agent starts. `cc-sync` reads the issue when the box appears, so
@@ -407,7 +409,7 @@ new, then twice as long after each run in a row that failed or brought nothing n
 | `layouts/command-center.json` | | Herdr's `main` (0.1.21) with a `tasks` column in the sheet and `cc-sync` in the strip under it |
 | `cc-tasks` | right sidebar | The task list, its stages, and a task's notes and summary. Reads shared state; fetches nothing |
 | `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees, and with `sync` on keeps stages and parents the same between hosts |
-| `cc-start` | dialog | Start: repo, agent, model, first message |
+| `cc-start` | dialog | Start: repo, agent, model, effort, first message |
 
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`) and of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`). `node scripts/check-syntax.mjs` checks that every JavaScript

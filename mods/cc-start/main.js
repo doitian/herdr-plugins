@@ -10,6 +10,9 @@ import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 const MODES = [{ id: "plan", label: "Plan mode" }, { id: "auto", label: "Auto mode" }, { id: "manual", label: "Ask first" }];
+// Claude Code's --effort levels, and its own default as no flag at all.
+const EFFORTS = [{ id: "default", label: "Default" }, { id: "low", label: "Low" }, { id: "medium", label: "Medium" },
+  { id: "high", label: "High" }, { id: "xhigh", label: "XHigh" }, { id: "max", label: "Max" }];
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
 const MODELS = { claude: ["fable", "opus", "sonnet", "haiku"] };
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
@@ -73,6 +76,8 @@ export default class Start extends View {
     this.step = 1;
     this.agent = last.agent ?? "claude";
     this.mode = last.mode ?? "auto";
+    // A stored level Claude Code no longer takes (`null` when the record has none) is the agent's default.
+    this.effort = EFFORTS.some((e) => e.id === last.effort && e.id !== "default") ? last.effort : "";
     // Start where you are: the space you are in, else the host you started on last.
     const active = spaces().find((s) => s.active);
     this.host = active ? active.machine ?? "" : typeof last.host === "string" ? last.host : "";
@@ -276,10 +281,10 @@ export default class Start extends View {
     if (jobs.some((j) => `${j.item.provider}:${j.item.identifier}` === key))
       return notify({ title: `${label(item)} is already on its way`, level: "info", timeout: 4000 });
     const agent = this.agents.find((a) => a.key === this.agent), model = (this.models[this.agent] ?? "").trim();
-    localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode, host: repo.machine ?? "" }));
+    localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode, effort: this.effort, host: repo.machine ?? "" }));
     localStorage.setItem("models", JSON.stringify(this.models));
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
-      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, message: this.message.value().trim(),
+      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, effort: this.effort, message: this.message.value().trim(),
       // What the message carries: cc-sync composes it that way when the box has none to send.
       pr: this.wantPr, ticket: this.wantTicket,
       // The ask only while it is still being read, and the box is as it left it: a box you emptied, or a draft of the
@@ -376,7 +381,11 @@ export default class Start extends View {
         .when(this.step === 2, (el) => el
           .child(heading("AGENT"))
           .child(seg("agent", this.agents.map((a) => ({ id: a.key, label: a.name })), this.agent, (v) => this.pick(v)))
-          .when(this.agent === "claude", (el) => el.child(div().pt(8)).child(seg("mode", MODES, this.mode, (v) => { this.mode = v; })))
+          .when(this.agent === "claude", (el) => el
+            .child(div().pt(8)).child(seg("mode", MODES, this.mode, (v) => { this.mode = v; }))
+            .child(div().pt(8)).child(h_flex().gap(6).items_center()
+              .child(div().flex_none().text_size(12).text_color(t.muted).child("Effort"))
+              .child(seg("effort", EFFORTS, this.effort || "default", (v) => { this.effort = v === "default" ? "" : v; }).flex_1())))
           .when(this.agent !== "shell", (el) => el
             .child(h_flex().pt(8).gap(6).items_center()
               .child(div().flex_none().text_size(12).text_color(t.muted).child("Model"))

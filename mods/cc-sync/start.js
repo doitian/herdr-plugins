@@ -12,6 +12,7 @@ import { fullIssue as linearIssue } from "./linear.js";
 import { fullIssue as jiraIssue } from "./jira.js";
 import { fullIssue as githubIssue } from "./github.js";
 import { composeMessage, commentsText, prSentence, ticketText } from "./message.js";
+import { agentArgv } from "./agent-argv.js";
 
 const JOBS = "cc.start.jobs";
 // A job left in shared state this long waited for cc-sync to be mounted (another layout): the person has moved on.
@@ -97,16 +98,6 @@ async function firstMessage(item, settings) {
 // An answer that predates them carries no `texts`, and the issue is read afresh rather than sent with what it names.
 const textOf = (answer, job) => (answer?.texts ?? [])
   .find((v) => v.pr === (job.pr !== false) && v.ticket === (job.ticket !== false))?.text ?? "";
-
-// An agent's command with its model and first message. Most take `--model <model>` and the message as an argument;
-// Claude Code also its permission mode. OpenCode (2.4) takes the message as --prompt, and a model only in its
-// minimal interface, `opencode mini`.
-function agentArgv({ key, run }, { mode, model, message }) {
-  if (key === "opencode") return [...run, ...(model ? ["mini", "--model", model] : []), "--prompt", message];
-  // `--` ends the options first: the message is yours to edit, so one that starts with a dash is still the message and
-  // not a flag (`--help` would open the help instead of the issue).
-  return [...run, ...(key === "claude" && mode ? ["--permission-mode", mode] : []), ...(model ? ["--model", model] : []), ...(key === "claude" ? ["--"] : []), message];
-}
 
 // One job at a time: the person sees the space when it opens, not before.
 export class StartJobs {
@@ -230,7 +221,7 @@ export class StartJobs {
     const message = job.message?.trim() || textOf(answered, job) || textOf(await firstMessage(item, settings), job);
     let argv, copied = "";
     if (job.agent) {
-      const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, message });
+      const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, effort: job.effort, message });
       argv = setup ? setupArgv(repo.main, setup, agent, on ? await windowsOn(on) : windowsHost()) : agent;
     } else {
       // A shell gets no first message: the prompt goes to the clipboard of the machine the shell opens on.
