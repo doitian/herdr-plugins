@@ -1,7 +1,10 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULTS, settleSettings } from "../mods/cc-sync/settings.js";
+import { DEFAULTS, settleSettings, withDefaults, loadSettings, publishedSettings } from "../mods/cc-sync/settings.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const defaults = () => structuredClone(DEFAULTS);
 const sorted = (paths) => [...paths].sort();
@@ -111,4 +114,31 @@ test("a file that is already current comes back unchanged, with nothing to do", 
   assert.deepEqual(removed, []);
   // The same text, so install.mjs can leave the file, and its timestamp, alone.
   assert.equal(JSON.stringify(settings, null, 2), JSON.stringify(DEFAULTS, null, 2));
+});
+
+// A file as cc-sync reads it: the text, then the settings cc-tasks acts on.
+async function fromFile(settings) {
+  const path = join(mkdtempSync(join(tmpdir(), "cc-settings-")), "command-center.json");
+  writeFileSync(path, JSON.stringify(settings, null, 2));
+  return (await loadSettings(path)).settings;
+}
+
+test("the settings other mods read carry holdHours, as the file sets it", async () => {
+  const ready = { ready: () => true };
+  const sources = { github: ready, linear: ready, jira: ready };
+  const of = async (file) => publishedSettings(await fromFile(file), { file: "/x/command-center.json", error: null, sources });
+  // The file's own value, not the default: 0 is a choice and has to survive publishing.
+  assert.equal((await of({ ...defaults(), holdHours: 0 })).holdHours, 0);
+  assert.equal((await of({ ...defaults(), holdHours: 48 })).holdHours, 48);
+  // Without one in the file, the default, and everything else the other mods use.
+  const none = defaults();
+  delete none.holdHours;
+  const published = await of(none);
+  assert.equal(published.holdHours, DEFAULTS.holdHours);
+  assert.deepEqual(published.stages, DEFAULTS.stages);
+  assert.deepEqual(published.github, { enabled: true, ready: true, everyMin: DEFAULTS.github.everyMin });
+  // The tokens stay behind.
+  assert.equal(published.linear.apiKey, undefined);
+  assert.equal(published.jira.apiToken, undefined);
+  assert.equal(withDefaults({}).holdHours, DEFAULTS.holdHours);
 });

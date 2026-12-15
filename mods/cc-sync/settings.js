@@ -20,6 +20,10 @@ export const DEFAULTS = {
     { id: "shipped", name: "Shipped", color: "ansi5" },
   ],
   notes: { editor: "nvim" }, // the command and arguments for Open notes and for this file; the file goes last
+  // How long, in hours, a stage picked by hand holds a task with no agent left (its agents all closed, or it never had
+  // one): after that the task stands where it would without the choice — To do, or the first stage when its PR is
+  // merged. 0 holds it not at all. A task with a live agent on it keeps its stage until one of them works.
+  holdHours: 24,
   // The models Start offers for an agent, by the agent's name as the dialog shows it ("Claude Code", "pi") or its
   // key in Herdr's programs table ("claude"); any other model can still be typed there.
   models: { claude: ["fable", "opus", "sonnet", "haiku"] },
@@ -96,6 +100,15 @@ function settle(current, defaults, at, added, removed) {
     added.push(path);
   }
   return out;
+}
+
+// The settings the other mods read, as shared "cc.settings": what the file holds that they act on, and each source's
+// readiness beside its own settings (`sources`: { name: { ready } }). The tokens and keys stay out, and so does
+// everything only cc-sync uses.
+export function publishedSettings(s, { file = "", error = null, sources = {} } = {}) {
+  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models,
+    create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch,
+    ...Object.fromEntries(Object.entries(sources).map(([name, src]) => [name, { enabled: s[name]?.enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name]?.everyMin }])) };
 }
 
 export async function loadSettings(path) {

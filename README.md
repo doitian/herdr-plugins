@@ -117,8 +117,9 @@ The sidebar shows one view at a time, picked in its header:
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
   or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
   A right click on a task opens a menu: Star (Unstar while it is starred), the stages to move it to (In review,
-  Ready and Shipped as they come), Set parent, and for an issue or PR, Start and Open in the browser; for an agent
-  on no task, Link to a task and Create a ticket.
+  Ready and Shipped as they come, for a task in To do too) and Use its own stage for a task one of them holds, Set
+  parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create a
+  ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
   (click one to go to its terminal; **Start work** is here; each in two lines, its app's icon, its name and PR, with
@@ -156,18 +157,23 @@ In progress, Offline and To do are the sidebar's own; the stages you move a task
 | Stage | A task is there when |
 |---|---|
 | In progress | one of its agents needs you (marked "needs you", and ahead of the stage's other tasks) or is working |
-| In review | its PR is merged, or it has agents and they are idle or have finished: the first of your stages, where a task is without a choice |
+| In review | its PR is merged, or it has agents and they are idle or have finished: the first of your stages, where a task is without a choice; or you put it there and its agents are gone, for `holdHours` |
 | Ready | you put it there |
 | Shipped | you put it there |
 | Offline | all its agents are on a machine that can't be reached now, and no PR of it is merged (shown only then, before To do) |
-| To do | it has no agent and no merged PR |
+| To do | it has no agent and no merged PR (and can still be moved by hand) |
 
-Open the details of a task that isn't In progress or To do and pick **In review**, **Ready** or **Shipped** under
-"Move to". Every stage but the first holds until one of the task's agents works again: the task is then In progress,
-and when the agent stops it is back In review, since there is something new to review. A task stays where you put it
-after its agents' tabs are closed. A merged PR puts a task whose agents aren't working in the first of your stages,
-or in the one you moved it to, so it can be reviewed and moved on when its agent's tab is gone; an open or closed PR
-moves nothing by itself, and a merged one moves nothing while an agent works.
+Pick **In review**, **Ready** or **Shipped** under "Move to" in the details, or in the right-click menu, on any
+task that isn't In progress or Offline; a task in To do has them too, so one that fell out of a stage can be put back.
+Every stage but the first holds until one of the task's agents works again: the task is then In progress, and when
+the agent stops it is back In review, since there is something new to review. A task with no agent left — its
+agents' tabs are closed, or it never had one — keeps the stage you put it in, In review included, for settings'
+`holdHours` (24 hours), and after that stands where it would without a choice: To do, or In review when its PR is
+merged. That is how a ticket nobody is working on leaves Ready on its own; **Use its own stage**, beside the stages
+in the menu and under "Move to", takes the choice off at once and in every app this one is connected to.
+A merged PR puts a task whose agents aren't working in the first of your stages, or in the one you moved it to, so it
+can be reviewed and moved on when its agent's tab is gone; an open or closed PR moves nothing by itself, and a merged
+one moves nothing while an agent works.
 
 A stage lists starred tasks first. **To do** puts the tasks that are due today or overdue before the rest, then goes
 by priority; the other stages put the tasks that need you first, then the ones whose agents moved most recently, and
@@ -190,8 +196,9 @@ it. Any task whose stage you later take away comes back there too, so there is a
 heading and of its row in the menus; a name with no colour is `dim`. Add a stage, rename one, take one out: the list,
 the right-click menu and "Move to" follow as soon as the file is saved, and every Herdr app uses its own file's
 stages. A task keeps its stage by `id`, so to rename a stage keep its id and change its name; a stage whose id is gone
-from the list takes its tasks to the first stage. (In progress, Offline and To do are the sidebar's own: an entry with
-one of their ids is ignored, and a file with no `stages`, or nothing usable in it, uses the three above.)
+from the list takes its tasks to the first stage. (In progress, Offline, To do and `auto`, the id a cleared choice is
+kept under, are the sidebar's own: an entry with one of their ids is ignored, and a file with no `stages`, or nothing
+usable in it, uses the three above.)
 
 A task's parent is the one its tracker gives it, when that one is in the list too: Linear's parent issue, or Jira's
 epic, which is read along with the tickets (a Sub-task takes its Story's epic; its Story is not a parent), so a Jira
@@ -419,6 +426,7 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |
 | `sync` | `{ "enabled": true, "everyMin": 15 }` | the stages chosen by hand and parents the same in every connected Herdr app; `everyMin` is the longest wait between rounds: see Between hosts |
 | `stages` | In review, Ready and Shipped, with their colours | the stages you can move a task to by hand, in their order: see Tasks |
+| `holdHours` | `24` | how long, in hours, a stage you put a task in holds it once no agent is left on it, before it stands where it would without the choice; `0` holds it not at all: see Tasks |
 
 `ai` has one entry per thing written for you, each `{ "agent", "model", "effort" }`:
 

@@ -4,8 +4,9 @@
 // and test/state.test.mjs runs it under Node.
 //
 // The file: { version: 1, updatedAt, stage: { <key>: { stage, at } }, parents: { <child>: <parent> | "" },
-// parentsAt: { <child>: at } }. A stage in the first one you can move a task to, and a parent of "", are kept, not
-// deleted: they are how "Move to In review" and "No parent" win over an older later stage or parent another host has.
+// parentsAt: { <child>: at } }. A stage in the first one you can move a task to, a parent of "", and "auto" (the id
+// cc-tasks writes for "Use its own stage"), are kept, not deleted: they are how "Move to In review", "No parent" and a
+// choice taken off a task win over an older later stage or parent another host has.
 
 export const VERSION = 1;
 // Tracker tasks only. A tab: key is a core's own tab id, which on another host is some other tab or none.

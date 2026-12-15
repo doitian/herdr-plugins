@@ -11,7 +11,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, NO_STAGE } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
@@ -297,7 +297,7 @@ export default class Tasks extends View {
       : { closed: [], kept: this.known };
     const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
-      ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages },
+      ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours },
       { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
     this.remember(tasks, kept);
     return tasks;
@@ -642,8 +642,9 @@ export default class Tasks extends View {
   }
 
   // A task's right-click menu: its star, Start and Open in the browser for an issue, or for an agent on no task linking
-  // it to one and making it a ticket; a parent to set; the stages it can be moved to, the current one ticked.
-  // menu: { key, stage, starred, movable, item, agents, agent, create, parent }.
+  // it to one and making it a ticket; a parent to set; the stages it can be moved to, the current one ticked, and "Use
+  // its own stage" for a task a stage of yours stands in.
+  // menu: { key, stage, starred, movable, chosen, item, agents, agent, create, parent }.
   menu(t) {
     const m = props().menu, stages = manual(), overlay = props().overlay;
     // The action first: closing the popup stops what this copy has under way. One that opens another overlay closes
@@ -667,8 +668,13 @@ export default class Tasks extends View {
     if (m.parent) actions.push(row("parent", svg(ICON("layers")).size(13).text_color(t.muted), m.parent.current ? "Change parent…" : "Set parent…", () => parentOf(m.parent), { opens: true }));
     // Opening it in the browser comes after what acts on the task.
     if (m.item) actions.push(row("browse", svg("mods/cc-tasks/open.svg").size(13).text_color(t.muted), `Open in ${SOURCE[m.item.provider]}`, () => browse(m.item.url)));
-    const moves = !m.movable ? [] : stages.map(({ id, name }) =>
-      row(`move-${id}`, div().size(8).rounded(4).bg(t[stageColor(stages, id)] ?? t.dim), name, () => setStage(m.key, id), { ticked: id === m.stage }));
+    // A stage of yours, ticked where the task stands; then its own stage again, the choice taken off, for a task one
+    // holds. Both go to every app this one syncs with.
+    const moves = !m.movable ? [] : [
+      ...stages.map(({ id, name }) =>
+        row(`move-${id}`, div().size(8).rounded(4).bg(t[stageColor(stages, id)] ?? t.dim), name, () => setStage(m.key, id), { ticked: id === m.stage })),
+      ...(m.chosen ? [row("move-auto", svg(ICON("chevron-left")).size(13).text_color(t.muted), "Use its own stage", () => setStage(m.key, NO_STAGE))] : []),
+    ];
     return v_flex().w_full().p(5).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .children(actions).when(actions.length > 0 && moves.length > 0, (el) => el.child(div().h(1).mx(4).my(4).flex_none().bg(t.border))).children(moves);
   }
@@ -894,12 +900,14 @@ export default class Tasks extends View {
       // ticket for an agent on no task, a parent to set, the stages for one that can be moved by hand.
       const menu = () => {
         const movable = Boolean(task.movable), agent = item ? null : first;
+        const chosen = Boolean(task.chosen);
         // A task with children of its own can't be given a parent: two levels at most.
         const parent = kids ? null : { key: task.key, title: task.title, current: task.parent?.key ?? "",
           tracked: task.parentTracked ? task.parent.key : "" };
-        const above = 1 + (item || agent ? 2 : 0) + (parent ? 1 : 0), rows = above + (movable ? manual().length : 0);
-        if (rows) openOverlay({ mod: "cc-tasks", kind: "popup", width: 190, height: rows * 30 + 10 + (above && movable ? 9 : 0),
-          props: { menu: { key: task.key, stage: task.stage, starred: Boolean(task.starred), movable, item, agents: task.agents.length, parent,
+        const above = 1 + (item || agent ? 2 : 0) + (parent ? 1 : 0), below = movable ? manual().length + (chosen ? 1 : 0) : 0;
+        const rows = above + below;
+        if (rows) openOverlay({ mod: "cc-tasks", kind: "popup", width: 190, height: rows * 30 + 10 + (above && below ? 9 : 0),
+          props: { menu: { key: task.key, stage: task.stage, starred: Boolean(task.starred), movable, chosen, item, agents: task.agents.length, parent,
             agent: agent && { address: agent.address, label: agent.label, link: agent.link }, create: agent && createFor(task) } } });
       };
       // Its agent's app icon leads the row, or its ticket provider's while no agent is on it; a child's stands a step
@@ -1146,11 +1154,17 @@ export default class Tasks extends View {
             .when(gitBits(task.agents[0].git).length > 0, (el) => el.child(ui.gitState(task.agents[0].git, `git-${task.key}`)))))
           .when(Boolean(task.parent), (el) => el.child(div().text_color(t.dim).child("It stands where its parent does.")))
           .when(Boolean(task.movable), (el) => el.child(h_flex().gap(6).flex_wrap().items_center().text_color(t.dim).child("Move to")
-            .children(stages.map(({ id, name }) => {
-              const on = task.stage === id;
-              return div().id(`mv-${task.key}-${id}`).px(7).py(2).rounded(5).border_1().border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted)
-                .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { setStage(task.key, id, new Set(tasks.map((x) => x.key))); cx.notify(); }).child(name);
-            }))))))
+            .children([
+              ...stages.map(({ id, name }) => {
+                const on = task.stage === id;
+                return div().id(`mv-${task.key}-${id}`).px(7).py(2).rounded(5).border_1().border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted)
+                  .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { setStage(task.key, id, new Set(tasks.map((x) => x.key))); cx.notify(); }).child(name);
+              }),
+              // Its own stage again: the choice taken off, in every app this one syncs with.
+              ...(task.chosen ? [div().id(`mv-${task.key}-auto`).px(7).py(2).rounded(5).border_1().border_color(t.border).text_color(t.muted)
+                .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { setStage(task.key, NO_STAGE, new Set(tasks.map((x) => x.key))); cx.notify(); })
+                .child("Use its own stage")] : []),
+            ])))))
       .when(task.children.length > 0, (el) => el.child(section("subtasks", "Subtasks", task.children.length, [],
         task.children.map((child) => h_flex().id(`sub-${child.key}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer().tooltip(child.title)
           .hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.picked = child.key; cx.notify(); })

@@ -9,7 +9,7 @@ import * as fs from "fs/promises";
 import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
 import { github } from "./github.js";
-import { DEFAULTS, withDefaults, loadSettings } from "./settings.js";
+import { DEFAULTS, withDefaults, loadSettings, publishedSettings } from "./settings.js";
 import { repoOf, remotesOf, gitState, windowsHost } from "./git.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
@@ -103,9 +103,7 @@ export default class Sync extends View {
   async readSettings() {
     const { settings, error } = await loadSettings(this.settingsPath);
     if (settings) this.settings = settings;
-    const s = this.settings;
-    const next = { file: this.settingsPath, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models, create: s.create, ai: s.ai, stages: s.stages, branch: s.branch,
-      ...Object.fromEntries(Object.entries(SOURCES).map(([name, src]) => [name, { enabled: s[name].enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name].everyMin }])) };
+    const next = publishedSettings(this.settings, { file: this.settingsPath, error, sources: SOURCES });
     if (!same(next, shared("cc.settings"))) setShared("cc.settings", next);
   }
 
