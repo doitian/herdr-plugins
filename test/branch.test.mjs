@@ -1,9 +1,10 @@
 // node --test
 // The branch Start makes: a review keeps the PR's, a Linear issue the name Linear gave it, and every other task gets
-// its key and its title. The key is lower case unless settings' `branch` says otherwise, per ticket prefix.
+// its key and its title. The key is lower case unless settings' `branch` says otherwise, per ticket prefix. A fast
+// agent's answer may replace the name while the field still holds it, and only then.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { branchName, branchProblem, keyLowercase, typedName } from "../mods/cc-start/branch.js";
+import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, typedName } from "../mods/cc-start/branch.js";
 
 const jira = (identifier, title, more) => ({ provider: "jira", identifier, title, ...more });
 const linear = (identifier, title, more) => ({ provider: "linear", identifier, title, ...more });
@@ -104,4 +105,57 @@ test("settings' branch says how a key is written, and a rule for its prefix has 
   assert.equal(keyLowercase("S-1", { overrides: { SC: { lowercase: false } } }), true);
   // Only a key shaped like a ticket's is asked about: a GitHub identifier has no prefix to match.
   assert.equal(keyLowercase("herdr-plugins#12", { overrides: { herdr: { lowercase: false } } }), true);
+});
+
+// The ask Start's dialog makes for the name a fast agent writes, as the dialog holds it.
+const asked = (item = jira("SC-1", "Add user export"), more = {}) =>
+  ({ id: "1-SC-1", at: Date.now(), until: Date.now() + 60_000, item, ...more });
+const answer = (name, id = "1-SC-1") => ({ id, name });
+const given = "sc-1-add-user-export";
+
+test("an answer goes into the field only while the field still holds the name it was given", () => {
+  const ask = asked(), item = ask.item;
+  const take = (field, more = {}) => branchAnswer({ answer: answer("sc-1-add-user-export"), ask, item, field, draft: given, step: 1, ...more });
+  assert.equal(take(given), "sc-1-add-user-export");
+  // Still the name it was given, or an emptied field: the derived name stands.
+  assert.equal(take(""), "");
+  // A name typed in the field is never overwritten.
+  assert.equal(take("my-own-name"), "");
+  assert.equal(take("sc-1-add-user-export-2"), "");
+  // Going on to step 2 abandons the answer for good.
+  assert.equal(take(given, { step: 2 }), "");
+  // So does the dialog it was asked for: another item's field, or no ask at all.
+  assert.equal(branchAnswer({ answer: answer("sc-1-add-user-export"), ask, item: jira("SC-2", "Other"), field: given, draft: given, step: 1 }), "");
+  assert.equal(branchAnswer({ answer: answer("sc-1-add-user-export"), ask: null, item, field: given, draft: given, step: 1 }), "");
+  // A late answer, or one for another ask, is nobody's.
+  assert.equal(take(given, { answer: answer("sc-1-add-user-export", "0-SC-1") }), "");
+  assert.equal(branchAnswer({ answer: answer("sc-1-add-user-export"), ask: asked(item, { until: Date.now() - 1 }), item, field: given, draft: given, step: 1 }), "");
+  // A name the item carries itself stays, ask and answer matching though they are: no agent is asked for one, and an
+  // answer for it is nobody's. A tracker's own name is its team's template, prefix and all.
+  const named = { ...linear("SOL-8", "Switch plans"), branchName: "ian/sol-8-switch" };
+  const own = { answer: answer("sol-8-switch"), ask: asked(named), item: named, field: named.branchName, draft: named.branchName, step: 1 };
+  assert.equal(branchAnswer(own), "");
+  const review = { provider: "review", identifier: "acme/api#7", number: 7, title: "Fix redirect", branch: "me/fix-redirect" };
+  assert.equal(branchAnswer({ ...own, ask: asked(review), item: review, field: review.branch, draft: review.branch }), "");
+  // And an unusable answer leaves the derived name: no key, or punctuation a branch can't carry.
+  assert.equal(take(given, { answer: answer("add-user-export") }), "");
+  assert.equal(take(given, { answer: answer("sc-1-add.lock") }), "");
+});
+
+test("an emptied field, or anything changed in it, is the person's and drops the ask", () => {
+  assert.equal(branchEdited(given, given), false);
+  assert.equal(branchEdited(` ${given} `, given), false);
+  // An emptied field is a change like any other: the ask goes, so the answer can't come back over what you typed next.
+  assert.equal(branchEdited("", given), true);
+  assert.equal(branchEdited("my-own-name", given), true);
+  assert.equal(branchEdited(undefined, ""), false);
+});
+
+test("the name an answer puts in the field is the branch Start makes, in the case settings give the key", () => {
+  const ask = asked(), item = ask.item, field = given;
+  assert.equal(branchAnswer({ answer: answer("Sc-1-Add-User-Export"), ask, item, field, draft: field, step: 1 }), "sc-1-add-user-export");
+  // A key kept as written is written that way in the field, and Start sends the field's name.
+  const kept = branchAnswer({ answer: answer("sc-1-add-user-export"), ask, item, field, draft: field, step: 1, lowercase: false });
+  assert.equal(kept, "SC-1-add-user-export");
+  assert.equal(typedName(kept, field), kept);
 });

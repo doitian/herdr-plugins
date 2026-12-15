@@ -24,12 +24,16 @@ export const DEFAULTS = {
   // key in Herdr's programs table ("claude"); any other model can still be typed there.
   models: { claude: ["fable", "opus", "sonnet", "haiku"] },
   // Which agent writes each thing, with which model and effort: a task's summary, a new ticket's title and
-  // description, and an agent's first message. agent: "claude", "pi" or "opencode"; model and effort as that agent
-  // names them ("" for its own default). `prompt` has no agent at first: the issue is then sent as it is.
+  // description, an agent's first message, and the branch name Start's field suggests. agent: "claude", "pi" or
+  // "opencode"; model and effort as that agent names them ("" for its own default). `prompt` has no agent at first:
+  // the issue is then sent as it is.
   ai: {
     summary: { agent: "claude", model: "haiku", effort: "" },
     ticket: { agent: "claude", model: "haiku", effort: "" },
     prompt: { agent: "", model: "", effort: "" },
+    // The branch name written from the task's title while Start's dialog is open: a fast one, since it is one short line
+    // and Start shows the derived name until it arrives.
+    branch: { agent: "claude", model: "haiku", effort: "" },
   },
   // Where "Create ticket" starts from: a Linear team's key, a Jira project's key and issue type. "" asks each time.
   create: { linear: { team: "" }, jira: { project: "", type: "Task" } },

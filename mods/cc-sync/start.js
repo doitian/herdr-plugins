@@ -1,8 +1,8 @@
 // Starts work on a task in the background: the cc-start dialog posts a job in shared "cc.start.jobs" and closes, and
 // this makes the checkout and opens the space, on this computer or on the machine the job names. The job carries the
 // first message the dialog showed you; the dialog also asks for it while it is open ("cc.start.ask"), so that it can
-// be read and edited before Start. The worktree's setup command runs in the new terminal, ahead of the agent, so its
-// output is on screen.
+// be read and edited before Start, and for a branch name a fast agent writes from the title ("cc.start.branch.ask"). The
+// worktree's setup command runs in the new terminal, ahead of the agent, so its output is on screen.
 
 import { exec, run, spaces, shared, setShared, appHome, notify, machines } from "herdr";
 import { tilde, repoOf, remotesOf, worktreesRoot, setupArgv, windowsHost } from "./git.js";
@@ -13,8 +13,12 @@ import { fullIssue as jiraIssue } from "./jira.js";
 import { fullIssue as githubIssue } from "./github.js";
 import { composeMessage, commentsText, prSentence, ticketText } from "./message.js";
 import { jobArgv } from "./agent-argv.js";
+import { agentBranch, branchKey, keyLowercase, ownBranch } from "./branch-answer.js";
 
 const JOBS = "cc.start.jobs";
+// The dialog's ask for a branch name, and the answer it reads.
+const BRANCH_ASK = "cc.start.branch.ask";
+const BRANCH_ANSWER = "cc.start.branch";
 // A job left in shared state this long waited for cc-sync to be mounted (another layout): the person has moved on.
 const JOB_TTL = 60 * 60_000;
 // An ask without the dialog's own deadline was meant to be answered within this long: a dialog that closed first
@@ -99,13 +103,27 @@ async function firstMessage(item, settings) {
 const textOf = (answer, job) => (answer?.texts ?? [])
   .find((v) => v.pr === (job.pr !== false) && v.ticket === (job.ticket !== false))?.text ?? "";
 
+// The branch name a fast agent writes from a task's title, checked into a name git takes: settings' `ai.branch` names
+// the writer (a fast one unless you name another), the key goes in as a branch would carry it, and the answer comes back
+// as `{ name }` — or as `{ name: "", error }` when the run failed or the answer can't be a branch of that task, so that
+// the dialog keeps the name the item and settings make.
+async function branchOf(item, settings) {
+  const ai = settings.ai?.branch, lowercase = keyLowercase(item.identifier, settings.branch);
+  const r = await exec("node", [`${appHome()}/mods/cc-tasks/cc-task.mjs`, "branch", JSON.stringify({ ai, key: branchKey(item, lowercase), title: item.title })], { timeout: 240_000 }).catch(() => null);
+  let said = "";
+  try { said = r?.code === 0 ? String(JSON.parse(r.stdout.trim().split("\n").pop()).branch ?? "") : ""; } catch {}
+  const name = agentBranch(said, item, lowercase);
+  return name ? { name, error: "" } : { name: "", error: (r?.stderr || "the answer was not a branch name").trim().split("\n")[0].slice(0, 200) };
+}
+
 // One job at a time: the person sees the space when it opens, not before.
 export class StartJobs {
-  constructor() { this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); this.answers = new Map(); }
+  constructor() { this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); this.answers = new Map(); this.branchAnswered = ""; }
 
   // Call when shared state changes. `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
   check(cx, host) {
     this.draft(cx, host);
+    this.branch(cx, host);
     if (this.running) return;
     const stale = jobs().filter((j) => Date.now() - (j.at ?? 0) > JOB_TTL);
     if (stale.length) {
@@ -165,6 +183,33 @@ export class StartJobs {
         this.building = false;
         cx.notify();
       }
+    });
+  }
+
+  // The branch name a fast agent writes from the task's title, so that Start's field can show it while you read the
+  // rest: the dialog asks as it opens (shared "cc.start.branch.ask": {id, item, at, until}) and reads the answer
+  // ("cc.start.branch": {id, name, error}). This runs beside the issue's read, not behind it, and it publishes nothing
+  // once the dialog has gone on without it — Next, or a name typed in the field, clears the ask, which is how a request
+  // still queued here is skipped rather than paid for. `until` is how long the dialog waits for it. A name the item
+  // carries itself is the tracker's own rule and no agent writes one over it, so no run is spent on it either.
+  branch(cx, host) {
+    const ask = shared(BRANCH_ASK);
+    if (!ask || this.branchAnswered === ask.id) return;
+    this.branchAnswered = ask.id;
+    if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared(BRANCH_ASK, null);
+    if (ownBranch(ask.item)) return setShared(BRANCH_ASK, null);
+    cx.spawn(async (cx) => {
+      // Gone on without it since this was queued (Next, a field edit, Cancel, Esc), or past the deadline: no run is
+      // spent on an answer nobody waits for.
+      if (shared(BRANCH_ASK)?.id !== ask.id || (ask.until && Date.now() > ask.until)) return cx.notify();
+      const made = host.settings.demo ? { name: "", error: "" } : await branchOf(ask.item, host.settings);
+      // Worth answering only while the ask is still the dialog's and before it gave up: an answer nobody waits for is
+      // dropped here, so a late one never reaches the field.
+      if (shared(BRANCH_ASK)?.id === ask.id && (!ask.until || Date.now() <= ask.until)) {
+        setShared(BRANCH_ANSWER, { id: ask.id, ...made });
+        setShared(BRANCH_ASK, null);
+      }
+      cx.notify();
     });
   }
 

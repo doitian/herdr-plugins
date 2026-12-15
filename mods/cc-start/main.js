@@ -1,13 +1,14 @@
 // Start work on a task: pick the host, the repo, the agent and its model, and cc-sync does the rest in the background
 // (a worktree on the task's branch, its setup, the whole issue as the agent's first message). props: { item, overlay }
 // The first message is shown in step 2 as cc-sync builds it — the issue read just now, in Linear's prompt format — so
-// that you can edit it before Start: the job carries what you leave in the box.
+// that you can edit it before Start: the job carries what you leave in the box. The branch name is a field in step 1,
+// which a fast agent's answer fills while you read the rest.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
-import { branchName, branchProblem, keyLowercase, typedName } from "./branch.js";
+import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 
@@ -15,6 +16,14 @@ const SHELL = { key: "shell", name: "Shell", run: null };
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
 const MODELS = { claude: ["fable", "opus", "sonnet", "haiku"] };
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
+// The branch name a fast agent writes, asked for as the dialog opens and read here.
+const BRANCH_ASK = "cc.start.branch.ask";
+const BRANCH_ANSWER = "cc.start.branch";
+
+// How long an ask waits for its answer: a minute, or five when settings name a writer, which takes its time. The dialog
+// says so in the ask (`until`), so cc-sync keeps one that queued behind a slow build instead of taking it for a dialog
+// that closed.
+const askWait = (writer) => (writer ? 300_000 : 60_000);
 
 const tilde = (p) => p.replace(home(), "~");
 const shortTitle = (s) => s.split(/\s+/).reduce((acc, w) => (acc.length + w.length < 26 ? `${acc} ${w}`.trim() : acc), "");
@@ -89,10 +98,16 @@ export default class Start extends View {
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
     // The branch Start makes, in a field of its own: it follows the item and settings while it still holds the name it
-    // was given, and a name you type in it is the branch. An emptied field leaves it to them again.
+    // was given, and a name you type in it is the branch. An emptied field leaves it to them again. A fast agent's answer
+    // goes in while the field still holds that name (see askBranch).
     this.branch = InputState.new({ placeholder: "the branch to make", value: branchName(item, keyLowercase(item.identifier, shared("cc.settings")?.branch)) ?? "" });
     this.branchDraft = this.branch.value();
-    this.branch.on("change", (_e, cx) => { cx.notify(); });
+    // The ask for the agent's branch name while this dialog waits for it ({ id, at, until, item }), else null: going on
+    // without the answer, or any change to the field, sets it back to null, which is what ignores a late answer.
+    this.branchAsk = null;
+    // Any change of the field is the person's, an emptied one included, and the answer is nobody's from then on: it is the
+    // name it was given that the answer may replace, not what sits there after an edit.
+    this.branch.on("change", (_e, cx) => { if (branchEdited(this.branch.value(), this.branchDraft)) this.dropBranchAsk(); cx.notify(); });
     // No `rows`: the 240 px box below is its height, and a rows count on top of that leaves the message's last line
     // out of reach when the box is scrolled to the end.
     this.message = TextareaState.new({ placeholder: "Reading the issue…" });
@@ -130,6 +145,7 @@ export default class Start extends View {
       await this.loadAgents(this.host);
       cx.notify();
     });
+    this.askBranch(cx);
   }
 
   fit(cx) {
@@ -182,7 +198,7 @@ export default class Start extends View {
       this.message.set_value("");
       this.drafted = "";
     }
-    const item = props().item, writer = shared("cc.settings")?.ai?.prompt?.agent, wait = writer ? 300_000 : 60_000;
+    const item = props().item, wait = askWait(shared("cc.settings")?.ai?.prompt?.agent);
     const id = `${Date.now()}-${item.identifier}`;
     this.reqId = id;
     this.messageState = "asking";
@@ -282,7 +298,50 @@ export default class Start extends View {
     return keyLowercase(props()?.item?.identifier, shared("cc.settings")?.branch);
   }
 
-  // The branch this dialog names: a name you typed, else the one the item and settings make (an emptied field included).
+  // Whether the dialog shows the branch field: a worktree of a task that isn't a review, whose branch is the PR's.
+  branchField(item) {
+    return this.where === "worktree" && Boolean(item) && item.provider !== "review";
+  }
+
+  // A fast agent writes the branch name from the title, so that the field may show it while you read the rest: asked
+  // once, as the dialog opens (shared "cc.start.branch.ask", answered in "cc.start.branch"), and read here, since a
+  // dialog's own tasks run only while it is open. Nothing waits for it — the field keeps the name the item and settings
+  // give it until an answer arrives — and branchAnswer says whether this answer is still the field's to take. Back asks
+  // again for nothing: Next abandoned the answer for good. A name the item carries itself (a review's PR branch, a
+  // Linear issue's own branch name) is nobody's to write, so no agent is asked for it at all.
+  askBranch(cx) {
+    const item = props()?.item;
+    if (this.branchAsk || !this.branchField(item) || ownBranch(item)) return;
+    const wait = askWait(shared("cc.settings")?.ai?.branch?.agent);
+    const ask = { id: `${Date.now()}-${item.identifier}`, at: Date.now(), until: Date.now() + wait, item };
+    this.branchAsk = ask;
+    setShared(BRANCH_ASK, ask);
+    cx.spawn(async (cx) => {
+      for (let waited = 0; waited < wait; waited += 250) {
+        // Gone on without it: the answer is nobody's now.
+        if (this.branchAsk !== ask) return;
+        const answer = shared(BRANCH_ANSWER);
+        if (answer?.id === ask.id) {
+          const name = branchAnswer({ answer, ask, item: props()?.item, field: this.branch.value(), draft: this.branchDraft, step: this.step, lowercase: this.keyCase() });
+          // The field's own name from then on, not the derived one: a later settings read doesn't replace it.
+          if (name) this.branch.set_value(name);
+          return cx.notify();
+        }
+        await cx.sleep(250);
+      }
+    });
+  }
+
+  // The ask goes, so that cc-sync skips one still queued behind the issue's read, and an answer that arrives for it after
+  // this is nobody's: the field keeps what it has.
+  dropBranchAsk() {
+    const ask = this.branchAsk;
+    this.branchAsk = null;
+    if (ask && shared(BRANCH_ASK)?.id === ask.id) setShared(BRANCH_ASK, null);
+  }
+
+  // The branch this dialog names: the field's own name — one you typed, or the one an agent wrote in it — else the one
+  // the item and settings make (an emptied field included).
   branchNow() {
     return typedName(this.branch.value(), this.branchDraft) || branchName(props()?.item, this.keyCase()) || "";
   }
@@ -291,8 +350,9 @@ export default class Start extends View {
   // render), so a name you typed stays.
   followBranch(cx) {
     const next = branchName(props()?.item, this.keyCase()) ?? "";
-    this.branch.set_value(next);
+    // The draft first: the field's change is not a name typed in it.
     this.branchDraft = next;
+    this.branch.set_value(next);
     cx.notify();
   }
 
@@ -379,7 +439,7 @@ export default class Start extends View {
       : `A new space${machine ? ` on ${machine}` : ""}${setupNote}`;
     // What keeps a name you typed from being a branch: shown under the field, and the way on to step 2 stops there. The
     // item's own name is git's to take.
-    const branchField = this.where === "worktree" && item.provider !== "review", typed = branchField ? typedName(this.branch.value(), this.branchDraft) : "",
+    const branchField = this.branchField(item), typed = branchField ? typedName(this.branch.value(), this.branchDraft) : "",
       problem = typed ? branchProblem(typed) : "";
     // A dialog opened before settings loaded, or a save while it is open: the field follows them while it still holds the
     // name it was given (a name you typed stays, and so does an emptied field), and the summary with it.
@@ -401,10 +461,10 @@ export default class Start extends View {
       .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { action(); cx.notify(); }).child(text);
     // A step's content is laid out afresh: it fits again until it says otherwise.
-    const go = (step, cx) => { this.step = step; this.fieldsFit = true; if (step === 2) this.ask(cx); cx.notify(); };
+    const go = (step, cx) => { this.step = step; this.fieldsFit = true; if (step === 2) { this.dropBranchAsk(); this.ask(cx); } cx.notify(); };
 
     return v_flex().id("cc-start").track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.dropBranchAsk(); closeOverlay(props().overlay); cx.stop_propagation(); } })
       .w_full().p(20).bg(t.popover).text_color(t.foreground).text_size(13)
       .child(h_flex().gap(8).items_center()
         .child(div().text_size(12).text_color(t.accent).child(label(item)))
@@ -417,7 +477,8 @@ export default class Start extends View {
         .pr(9).overflow_y_scrollbar().track_scroll(this.fields)
         .when(this.step === 1, (el) => el
           .child(heading("WHERE"))
-          .child(seg("where", [{ id: "worktree", label: "New worktree" }, { id: "tab", label: "New tab in the repo" }], this.where, (v) => { this.where = v; }))
+          .child(seg("where", [{ id: "worktree", label: "New worktree" }, { id: "tab", label: "New tab in the repo" }], this.where,
+            (v) => { this.where = v; if (!this.branchField(item)) this.dropBranchAsk(); }))
           .when(hosts.length > 1, (el) => el
             .child(heading("HOST"))
             .child(seg("host", hosts.map((m) => ({ id: m || "local", label: m || "This computer" })), host || "local", (v, cx) => {
@@ -480,7 +541,7 @@ export default class Start extends View {
           .child(div().pt(14).text_size(11.5).text_color(gone ? t.blocked : t.dim).child(summary))))
       .child(h_flex().pt(18).gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Starts in the background; a toast says when it's ready"))
-        .child(button("cs-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
+        .child(button("cs-cancel", "Cancel", false, () => { this.dropBranchAsk(); closeOverlay(props().overlay); }))
         .when(this.step === 2, (el) => el.child(button("cs-back", "Back", false, (cx) => go(1, cx))))
         .child(this.step === 1
           ? button("cs-next", "Next", true, (cx) => {

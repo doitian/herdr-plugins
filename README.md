@@ -320,6 +320,14 @@ you go on, and a name git won't take is shown under the field rather than sent; 
 name the item and settings make. A review has no branch field: its branch is the PR's, and that one is what its
 worktree checks out.
 
+A fast agent writes the name from the title as the dialog opens (`ai.branch`, Claude Code with Haiku by default), and
+the field shows it while you read the rest of the step. Only a name Start derives is written: a Linear issue's own
+branch name (its team's template, `ian/sol-8-switch`) and a review's PR branch are the item's, so they stay and no
+agent is asked for one. Otherwise the answer goes in only while the field still holds the name it was given, so a name
+you type is never overwritten, and going on to step 2 — or the first change to the field — drops the request, so an
+answer nobody waits for is never paid for. An answer that isn't a branch of that task (one without its key, or one git
+won't take) is dropped and the derived name stays.
+
 The key is in lower case, unless settings' `branch` keeps it as the tracker writes it. That is per ticket prefix, so
 one project can keep `SC-1120` while the next stays `sol-8`:
 
@@ -402,7 +410,7 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
 | `ignore` | `[]` | tasks to leave out of the sidebar, by key as it shows them: `["SC-1234", "fiber#931"]` |
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
-| `ai` | see below | which agent writes summaries, ticket drafts and first messages, with which model and effort |
+| `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
 | `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
@@ -418,16 +426,21 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
 "ai": {
   "summary": { "agent": "claude", "model": "haiku", "effort": "" },
   "ticket": { "agent": "claude", "model": "haiku", "effort": "" },
-  "prompt": { "agent": "", "model": "", "effort": "" }
+  "prompt": { "agent": "", "model": "", "effort": "" },
+  "branch": { "agent": "claude", "model": "haiku", "effort": "" }
 }
 ```
 
-`summary` is a task's summary, `ticket` the title and description Create ticket drafts, and `prompt` the first
-message Start's box shows. `prompt` has no agent at first, and then the message is the issue in tags; name one and
-that agent writes the message from the issue instead (10–30 s more before the box fills). `agent` is `claude`,
-`pi` or `opencode`, run once without tools; `model` and `effort` are as that agent names them (`--model` and
-`--effort` for Claude Code, `--model` and `--thinking` for pi, `provider/model#variant` for OpenCode), empty for
-its default.
+`summary` is a task's summary, `ticket` the title and description Create ticket drafts, `prompt` the first
+message Start's box shows, and `branch` the branch name Start's field shows while you read step 1: written from the
+task's title, the key as a branch carries it then a few words of the title, and only where the name is one Start
+derives, so a Linear issue's own branch name or a review's PR branch stands and nothing is written over it. It is
+dropped too when the task has no branch field or you go on without it. `prompt` has no agent at first, and then the
+message is the issue in tags; name one and that agent writes the message from the issue instead (10–30 s more before
+the box fills). `branch` is a fast one by default, since it is one short line and Start keeps the derived name until
+it arrives. `agent` is `claude`, `pi` or `opencode`, run once without tools; `model` and `effort` are as that agent
+names them (`--model` and `--effort` for Claude Code, `--model` and `--thinking` for pi, `provider/model#variant`
+for OpenCode), empty for its default.
 
 Jira's `jql` defaults to `assignee = currentUser() AND sprint in openSprints() ORDER BY rank ASC`; use
 `sprint in openSprints() ORDER BY rank ASC` for the whole team's sprint. A source that is on but has no token says
