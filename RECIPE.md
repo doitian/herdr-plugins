@@ -87,8 +87,9 @@ a summary of its agent's work.
   WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
   repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
   host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell), for
-  Claude Code Plan mode | Auto mode | Ask first; a Model field and under it a chip per model settings' `models` lists for that agent
-  (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it,
+  Claude Code Plan mode | Auto mode | Ask first (Auto mode by default, or the mode you last chose); a Model field and
+  under it a chip per model settings' `models` lists for that agent (`fable`, `opus`, `sonnet`, `haiku` for Claude Code
+  by default); the FIRST MESSAGE heading with two pills beside it,
   drawn as the task list's filters are, both on when the step opens and shown while the box is empty or once the answer
   names their part — `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where
   it was read from, then the title, description and comments in tags); then a 240 px box holding the whole first message,

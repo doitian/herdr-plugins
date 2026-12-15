@@ -270,7 +270,8 @@ computer's own settings and state. The files never shrink: a choice for a task t
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
   starts as `opencode mini --model …`;
-- for Claude Code, plan mode, auto mode or ask first;
+- for Claude Code, plan mode, auto mode or ask first, with auto mode the default: a mode you chose last is
+  remembered and picked again;
 - the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then what to do at the
   end, then the issue's title, description and comments in tags — last, so the ticket is the message's final paragraph.
   No branch: the worktree's branch is made before the agent starts. `cc-sync` reads the issue when the box appears, so

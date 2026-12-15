@@ -72,7 +72,7 @@ export default class Start extends View {
     this.where = "worktree";
     this.step = 1;
     this.agent = last.agent ?? "claude";
-    this.mode = last.mode ?? "plan";
+    this.mode = last.mode ?? "auto";
     // Start where you are: the space you are in, else the host you started on last.
     const active = spaces().find((s) => s.active);
     this.host = active ? active.machine ?? "" : typeof last.host === "string" ? last.host : "";
