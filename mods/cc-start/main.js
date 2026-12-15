@@ -8,6 +8,7 @@ import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, 
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 import { effortLevels } from "./effort.js";
+import { effectiveRepo } from "./repos.js";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
@@ -295,6 +296,13 @@ export default class Start extends View {
     notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branchOf(item)}${host}` : `A tab in ${repo.name}${host}`, level: "info", timeout: 5000 });
   }
 
+  // Next goes on only with a repo to start in: the filter can leave none shown, and a host can have none yet.
+  noRepo() {
+    const filtered = Boolean(this.query);
+    notify({ title: filtered ? "The filter leaves no repo to start in" : "There is no repo to start in yet", level: "error", timeout: 5000,
+      body: filtered ? "Clear the filter, or pick another host." : "Wait for the scan, or pick another host." });
+  }
+
   render() {
     const t = theme();
     const item = props()?.item;
@@ -304,9 +312,10 @@ export default class Start extends View {
     const hosts = ["", ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
     const host = hosts.includes(this.host) ? this.host : "";
     const repos = all.filter((r) => (r.machine ?? "") === host), suggested = suggest(item, repos);
-    // Your pick, else the suggestion, else the first: the list fills in as cc-sync scans.
-    const repo = repos.find((r) => r.root === this.repo) ?? suggested ?? repos[0] ?? null;
     const shown = repos.filter((r) => !this.query || r.name.toLowerCase().includes(this.query) || r.root.toLowerCase().includes(this.query));
+    // Your pick, else the suggestion, else the first, out of the list the filter shows: the row that is highlighted is
+    // the repo Next and Start act on. `this.repo` stays your pick, so clearing the filter brings it back.
+    const repo = effectiveRepo(shown, this.repo, suggested);
     const model = this.models[this.agent] ?? "", efforts = effortLevels(this.agent);
     // Settings' `models` lists the ones you use, per agent, by its key ("claude") or its name here ("Claude Code").
     const agent = this.agents.find((a) => a.key === this.agent), listed = shared("cc.settings")?.models ?? MODELS;
@@ -417,6 +426,8 @@ export default class Start extends View {
         .child(div().flex_1().text_size(11.5).text_color(t.dim).child("Starts in the background; a toast says when it's ready"))
         .child(button("cs-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
         .when(this.step === 2, (el) => el.child(button("cs-back", "Back", false, (cx) => go(1, cx))))
-        .child(this.step === 1 ? button("cs-next", "Next", true, (cx) => go(2, cx)) : button("cs-start", "Start", true, () => this.start(repo), Boolean(repo))));
+        .child(this.step === 1
+          ? button("cs-next", "Next", true, (cx) => repo ? go(2, cx) : this.noRepo())
+          : button("cs-start", "Start", true, () => this.start(repo), Boolean(repo))));
   }
 }
