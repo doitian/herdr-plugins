@@ -272,8 +272,12 @@ computer's own settings and state. The files never shrink: a choice for a task t
   starts as `opencode mini --model …`;
 - for Claude Code, plan mode, auto mode or ask first, with auto mode the default: a mode you chose last is
   remembered and picked again;
-- for Claude Code, the effort level too: the agent's default (no `--effort` flag), `low`, `medium`, `high`, `xhigh` or
-  `max`, passed as `--effort <level>`. Like the mode, a level you chose last is remembered and picked again;
+- an effort level, for an agent that has one: Default, Low, Medium, High, XHigh or Max. It is optional and never
+  remembered — every Start opens at Default, and only a level picked in this dialog reaches the job. Default is no flag
+  at all, so the agent keeps its own level; a level is passed in that agent's own spelling, which
+  `mods/cc-sync/effort.js` is the one table for: Claude Code takes `--effort low|medium|high|xhigh|max`, pi
+  `--thinking low|medium|high|xhigh|max`, and OpenCode's minimal interface has no effort or variant flag, so it and
+  every agent no one has verified one for get no control and no flag;
 - the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then what to do at the
   end, then the issue's title, description and comments in tags — last, so the ticket is the message's final paragraph.
   No branch: the worktree's branch is made before the agent starts. `cc-sync` reads the issue when the box appears, so
