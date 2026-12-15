@@ -312,6 +312,26 @@ toast says when it is ready; click it to go there. A review gets a worktree on t
 from `refs/pull/<number>/head`, fast-forward only, so a local branch of that name with commits of its own is opened as
 it is) and a first message asking for a review. A shell gets the prompt on the clipboard.
 
+Every worktree is on the task's branch: a review on the PR's, a Linear issue on the branch name Linear gives it, and
+the rest on `<key>-<title>`, the issue's key and then its title: without punctuation, without the articles and
+conjunctions it reads the same without (`for` and `on` stay, since a name can mean one), and cut at a word boundary
+to 48 characters of the title (`sc-1120-add-user-export`). The name is a field in step 1, so you can edit it before
+you go on, and a name git won't take is shown under the field rather than sent; an emptied field goes back to the
+name the item and settings make. A review has no branch field: its branch is the PR's, and that one is what its
+worktree checks out.
+
+The key is in lower case, unless settings' `branch` keeps it as the tracker writes it. That is per ticket prefix, so
+one project can keep `SC-1120` while the next stays `sol-8`:
+
+```json
+{ "branch": { "lowercase": true, "overrides": { "SC": { "lowercase": false } } } }
+```
+
+A prefix matches in any case (`"sc"` is the same rule as `"SC"`), `false` is shorthand for `{ "lowercase": false }`,
+and only the key is ever kept: a title's capitals go either way, since the key is what a repo's rule for branch names
+names. A key is kept as the tracker writes it — `SC-1120` in capitals, never forced — and in a Linear issue's own
+branch name too (`ian/sc-1120-fix` becomes `ian/SC-1120-fix`).
+
 Herdr's own start (the + menu, New worktree) picks an agent but has no model or first message, which is why this
 dialog exists.
 
@@ -382,7 +402,7 @@ mods other than `cc-sync` see only whether a source is ready.
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts and first messages, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
-| `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
+| `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` || `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |

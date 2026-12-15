@@ -7,6 +7,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
+import { branchName, branchProblem, keyLowercase, typedName } from "./branch.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 
@@ -16,7 +17,6 @@ const MODELS = { claude: ["fable", "opus", "sonnet", "haiku"] };
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 
 const tilde = (p) => p.replace(home(), "~");
-const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 const shortTitle = (s) => s.split(/\s+/).reduce((acc, w) => (acc.length + w.length < 26 ? `${acc} ${w}`.trim() : acc), "");
 const label = (item) => (item.repo ? `${item.repo.split("/").pop()}#${item.number}` : item.identifier);
 const saved = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
@@ -27,10 +27,6 @@ async function menuApps() {
   try { return new Set(JSON.parse((await readTextFile(`${appHome()}/command-center-programs.json`)) ?? "{}").apps ?? []); }
   catch { return new Set(); }
 }
-
-// A review is checked out on the PR's own branch; a Linear issue brings its branch name; the rest get one.
-const branchOf = (item) => item.provider === "review" ? item.branch
-  : item.branchName || `${item.provider === "github" ? item.number : item.identifier.toLowerCase()}-${slug(item.title)}`;
 
 // A GitHub issue or PR names its repo. Otherwise the repo whose name appears in the issue's project or title
 // (inbound-se for "… Inbound SE"); longest wins.
@@ -92,6 +88,11 @@ export default class Start extends View {
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value().trim().toLowerCase(); cx.notify(); });
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
     this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
+    // The branch Start makes, in a field of its own: it follows the item and settings while it still holds the name it
+    // was given, and a name you type in it is the branch. An emptied field leaves it to them again.
+    this.branch = InputState.new({ placeholder: "the branch to make", value: branchName(item, keyLowercase(item.identifier, shared("cc.settings")?.branch)) ?? "" });
+    this.branchDraft = this.branch.value();
+    this.branch.on("change", (_e, cx) => { cx.notify(); });
     // No `rows`: the 240 px box below is its height, and a rows count on top of that leaves the message's last line
     // out of reach when the box is scrolled to the end.
     this.message = TextareaState.new({ placeholder: "Reading the issue…" });
@@ -275,10 +276,36 @@ export default class Start extends View {
     return this.agent === "shell" ? "Copied to the clipboard when the shell opens; edit it as you like." : "The message as the agent gets it; edit it as you like.";
   }
 
+  // Whether the item's key comes out in lower case: settings' `branch`, whose `overrides` hold a rule per ticket prefix
+  // ("SC": { "lowercase": false }). Nothing is read here: cc-sync publishes the settings as it reads them.
+  keyCase() {
+    return keyLowercase(props()?.item?.identifier, shared("cc.settings")?.branch);
+  }
+
+  // The branch this dialog names: a name you typed, else the one the item and settings make (an emptied field included).
+  branchNow() {
+    return typedName(this.branch.value(), this.branchDraft) || branchName(props()?.item, this.keyCase()) || "";
+  }
+
+  // The field takes the name the item and settings give it: only called while it still holds the name it was given (see
+  // render), so a name you typed stays.
+  followBranch(cx) {
+    const next = branchName(props()?.item, this.keyCase()) ?? "";
+    this.branch.set_value(next);
+    this.branchDraft = next;
+    cx.notify();
+  }
+
   start(repo) {
     const item = props().item, key = `${item.provider}:${item.identifier}`;
-    const jobs = shared("cc.start.jobs") ?? [];
+    // A tab carries no branch of its own; a worktree that of the field. A name you typed is checked here too, since the
+    // field can change after Next and a name git refuses would come back after the dialog went.
+    const typed = this.where === "worktree" ? typedName(this.branch.value(), this.branchDraft) : "";
+    const problem = typed ? branchProblem(typed) : "";
+    if (problem) return notify({ title: problem, level: "error", timeout: 5000 });
+    const branch = this.where === "worktree" ? this.branchNow() : branchName(item);
     closeOverlay(props().overlay);
+    const jobs = shared("cc.start.jobs") ?? [];
     if (jobs.some((j) => `${j.item.provider}:${j.item.identifier}` === key))
       return notify({ title: `${label(item)} is already on its way`, level: "info", timeout: 4000 });
     const agent = this.agents.find((a) => a.key === this.agent), model = (this.models[this.agent] ?? "").trim();
@@ -289,14 +316,14 @@ export default class Start extends View {
     // `effortPick`: the level picked here, under a name of its own. The older `effort` field was written for every
     // agent while only Claude Code's command used it, so a level left in one must not come back as an explicit choice.
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
-      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, model, effortPick: effort, message: this.message.value().trim(),
+      branch, name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, model, effortPick: effort, message: this.message.value().trim(),
       // What the message carries: cc-sync composes it that way when the box has none to send.
       pr: this.wantPr, ticket: this.wantTicket,
       // The ask only while it is still being read, and the box is as it left it: a box you emptied, or a draft of the
       // other destination, must not come back from the answer it already got.
       askId: this.messageState === "asking" && this.untouched() ? this.reqId : "", move: this.move }]);
     const host = repo.machine ? ` on ${repo.machine}` : "";
-    notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branchOf(item)}${host}` : `A tab in ${repo.name}${host}`, level: "info", timeout: 5000 });
+    notify({ title: `Starting ${label(item)}`, body: this.where === "worktree" ? `A worktree of ${repo.name} on ${branch}${host}` : `A tab in ${repo.name}${host}`, level: "info", timeout: 5000 });
   }
 
   // Next goes on only with a repo to start in: the filter can leave none shown, and a host can have none yet.
@@ -312,7 +339,7 @@ export default class Start extends View {
     notify({ title: "That repo is gone from the list", body: "Go Back and pick it again.", level: "error", timeout: 5000 });
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const item = props()?.item;
     if (!item) return div();
@@ -343,11 +370,21 @@ export default class Start extends View {
     // hidden while that is what an empty box would get.
     const writer = Boolean(shared("cc.settings")?.ai?.prompt?.agent);
     const path = (r) => (r.machine ? r.root : tilde(r.root));
-    // Two steps: where the work starts, then who does it. Each one scrolls when the window is too short for it.
+    // Two steps: where the work starts, then who does it. Each one scrolls when the window is too short for it. The
+    // branch is a field of step 1, so the summary there names the space rather than repeating it.
     const summary = gone ? "That repo is gone from the list; Back and pick it again."
       : !target ? "Pick a repo"
-      : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${machine ? ` on ${machine}` : ""}${setupNote}`
-      : `In ${path(target)}, on the branch it has checked out${target.space ? "" : ", as a new space"}`;
+      : this.where !== "worktree" ? `In ${path(target)}, on the branch it has checked out${target.space ? "" : ", as a new space"}`
+      : this.step === 2 ? `Branch ${this.branchNow()}, in a new space${machine ? ` on ${machine}` : ""}${setupNote}`
+      : `A new space${machine ? ` on ${machine}` : ""}${setupNote}`;
+    // What keeps a name you typed from being a branch: shown under the field, and the way on to step 2 stops there. The
+    // item's own name is git's to take.
+    const branchField = this.where === "worktree" && item.provider !== "review", typed = branchField ? typedName(this.branch.value(), this.branchDraft) : "",
+      problem = typed ? branchProblem(typed) : "";
+    // A dialog opened before settings loaded, or a save while it is open: the field follows them while it still holds the
+    // name it was given (a name you typed stays, and so does an emptied field), and the summary with it.
+    if (branchField && this.branch.value() === this.branchDraft && this.branchNow() !== this.branch.value())
+      cx.spawn(async (cx) => this.followBranch(cx));
     const cap = this.cap();
 
     const heading = (text) => div().pt(14).pb(6).text_size(11).font_medium().text_color(t.dim).child(text);
@@ -402,6 +439,10 @@ export default class Start extends View {
                 .when(suggested === r, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.accent).child("suggested")))))
               .when(!repos.length, (el) => el.child(div().p(8).text_size(12).text_color(t.dim).child("Looking for repos… Open one as a space, or list folders in settings' repoRoots."))))
             .child(Scrollbar.vertical("repo-list").absolute().inset_0()))
+          .when(branchField, (el) => el
+            .child(heading("BRANCH"))
+            .child(Input.new(this.branch).mt(8).h(30).px(9).rounded(7).border_1().border_color(problem ? t.blocked : t.input).bg(t.background).text_size(12.5))
+            .when(Boolean(problem), (el) => el.child(div().pt(4).text_size(11.5).text_color(t.blocked).child(problem))))
           .child(div().pt(6).text_size(11.5).text_color(t.dim).child(summary)))
         .when(this.step === 2, (el) => el
           .child(heading("AGENT"))
@@ -444,6 +485,7 @@ export default class Start extends View {
         .child(this.step === 1
           ? button("cs-next", "Next", true, (cx) => {
             if (!repo) return this.noRepo();
+            if (problem) return notify({ title: problem, level: "error", timeout: 5000 });
             this.destination = { machine: repo.machine ?? null, root: repo.root };
             return go(2, cx);
           })

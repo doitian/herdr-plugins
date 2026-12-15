@@ -33,6 +33,10 @@ export const DEFAULTS = {
   },
   // Where "Create ticket" starts from: a Linear team's key, a Jira project's key and issue type. "" asks each time.
   create: { linear: { team: "" }, jira: { project: "", type: "Task" } },
+  // How Start writes a ticket's key in a branch name (the title after it is always lower case): lower case unless a
+  // rule for the key's prefix says otherwise — "SC": { "lowercase": false } (or "SC": false) keeps SC-1120 as the
+  // tracker writes it, in a branch made from the key and in Linear's own branch name. A prefix matches in any case.
+  branch: { lowercase: true, overrides: {} },
   // Run with sh in each new worktree; $ROOT_WORKTREE_PATH is the repo's main checkout. "" turns it off.
   worktree: { setup: 'git-wta --setup "$ROOT_WORKTREE_PATH" .' },
   // everyMin is the longest wait: a minute after a read that brought something new, doubling while nothing changes.
