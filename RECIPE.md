@@ -22,8 +22,9 @@ a summary of its agent's work.
     token, a settings file that doesn't parse.
   - **The list**: one row: the search box (30 px, `raised`, `flex_1` so it gives way), then **Filter** (24 px, fully
     rounded, filled `selected` while it narrows the list, the word and how many options it takes over a
-    chevron-down) and **Clear** (a 24 px text button, an x and "Clear", `dim` while none is set and `muted` while one
-    is), which saves none. Filter opens one 220 px dropdown under its button (a `Popover`: a press elsewhere or
+    chevron-down) and **Clear** (a 24 px text button, an x and "Clear", `dim` and inert while nothing is filtered and
+    the search box is empty, `muted` and a click away while either is set), which saves none and empties the search
+    box. Filter opens one 220 px dropdown under its button (a `Popover`: a press elsewhere or
     Escape closes it), a group per filter under a 10.5 px `dim` heading, a 1 px `border` line between them: **Source**
     (Any source, Linear, Jira, GitHub, No task), **Priority** (Any priority, High+, Starred) and **Machine** (Any
     machine, This computer, each machine a task's agents run on), a 30 px row per option with its count and a

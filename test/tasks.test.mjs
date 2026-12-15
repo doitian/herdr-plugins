@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
+import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -234,6 +234,20 @@ test("a machine filter takes the tasks whose agents run there, this computer as 
   const tasks = buildTasks(data, remote());
   const of = (machine) => tasks.filter((x) => onMachine(x, machine)).map((x) => x.key);
   assert.deepEqual([of("this"), of("d7l"), of("gone")], [["linear:A-1"], ["linear:A-2"], []]);
+});
+
+test("filters count as set while any group has an option in it, so Clear has something to take off", () => {
+  const none = { source: [], priority: [], machine: [] };
+  assert.equal(hasFilters(none), false);
+  assert.equal(hasFilters({ ...none, source: ["linear"] }), true);
+  assert.equal(hasFilters({ ...none, priority: ["high"] }), true);
+  assert.equal(hasFilters({ ...none, machine: ["this"] }), true);
+});
+
+test("Clear has something to take off with a filter or a search, and nothing with neither", () => {
+  const none = { source: [], priority: [], machine: [] }, some = { ...none, machine: ["this"] };
+  assert.deepEqual([[none, ""], [none, "sc-1"], [some, ""], [some, "sc-1"]].map(([f, s]) => anythingToClear(f, s)),
+    [false, true, true, true]);
 });
 
 test("an ignored key hides its task, by short or full key, whatever the case", () => {

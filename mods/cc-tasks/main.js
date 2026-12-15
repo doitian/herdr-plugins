@@ -11,7 +11,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf } from "./tasks.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
@@ -804,7 +804,7 @@ export default class Tasks extends View {
     filters.source = offered(sourceOptions, filters.source);
     filters.priority = offered(priorityOptions, filters.priority);
     filters.machine = filters.machine.filter(Boolean);
-    const filtered = Boolean(filters.source.length || filters.priority.length || filters.machine.length);
+    const filtered = hasFilters(filters);
     // The machines tasks run on, this computer as "this"; the ones filtered stay on offer while no task is on them.
     const hostNames = [...new Set([...filters.machine, ...tasks.flatMap((x) => x.agents.map((a) => a.machine ?? "this"))])]
       .sort((a, b) => (a === "this" ? -1 : b === "this" ? 1 : a.localeCompare(b)));
@@ -854,10 +854,17 @@ export default class Tasks extends View {
           div().px(9).pt(6).pb(2).text_size(10.5).text_color(t.dim).child(g.name),
           ...g.options.map(box(g.id)),
         ]).filter(Boolean)));
+    // Clear takes off both what narrows the list: the filters shared state holds and the search box's text.
+    const clearable = anythingToClear(filters, this.search.value());
     const clear = h_flex().id("filter-clear").flex_none().h(24).px(8).gap(4).items_center().rounded(12).text_size(12).text_color(t.dim)
-      .tooltip("Clear the filters")
-      .when(filtered, (el) => el.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => { saveFilters({ ...NO_FILTERS }); cx.notify(); }))
+      .tooltip("Clear the filters and the search")
+      .when(clearable, (el) => el.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => {
+          saveFilters({ ...NO_FILTERS });
+          this.search.set_value("");
+          this.query = "";
+          cx.notify();
+        }))
       .child(svg(ICON("x")).size(11).flex_none()).child("Clear");
 
     // Two lines: what it is, then who is on it and how its PR stands, with its key at the end.

@@ -69,6 +69,10 @@ export const highPriority = (task) => Boolean(task.item && task.item.priority > 
 // Whether a task runs on a machine: its name as Herdr gives it, or "this" for this computer. A closed agent says
 // nothing of it now.
 export const onMachine = (task, machine) => task.agents.some((a) => (a.machine ?? "this") === machine);
+// Whether the list's filters narrow it: any of the three groups set.
+export const hasFilters = (filters) => Boolean(filters.source.length || filters.priority.length || filters.machine.length);
+// Whether the filter line has anything for its Clear to take off: a filter set, or text in the search box beside it.
+export const anythingToClear = (filters, search) => hasFilters(filters) || Boolean(search);
 
 // A task's key as the sidebar shows it: ENG-412 as it is, a GitHub issue or PR as repo#12.
 // Where an agent runs: its space, and the machine it is on when that isn't this computer, by the name this Herdr

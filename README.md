@@ -141,10 +141,11 @@ Jira, GitHub — issues, reviews, and agents whose branch has a PR — or No tas
 a PR), **Priority** (High+, the Urgent and High tickets, or Starred) and **Machine** (this computer, or any other
 computer its agents run on). A group takes any number of its options, and its first row ("Any source" and the like)
 clears it; ticking one leaves the menu open, so the options that go together are taken in one go. The button is
-filled while it narrows the list and says how many options it takes; **Clear** takes them all off. With none set,
-everything shows, and a source turned off in settings isn't offered. The groups narrow together, and a family shows
-together: a parent with the children that match, a child with the parent that does. The filters are shared state,
-so the list answers a choice at once.
+filled while it narrows the list and says how many options it takes; **Clear** takes them all off, and empties the
+search box with them, so the list comes back to everything they leave. With none set, everything shows, and a source
+turned off in settings isn't offered. The groups narrow together, and a family shows together: a parent with the
+children that match, a child with the parent that does. The filters are shared state, so the list answers a choice at
+once.
 
 The workflow the stages follow: start a task with an agent, review what it did, mark it ready, get it shipped.
 In progress, Offline and To do are the sidebar's own; the stages you move a task to by hand are settings' `stages`.
