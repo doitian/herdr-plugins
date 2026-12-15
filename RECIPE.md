@@ -86,17 +86,21 @@ a summary of its agent's work.
 - **Start**, a 600 px dialog in two steps, "Step 1 of 2" beside Esc: the task's key, source and title, then the step's
   fields, then Cancel and Next (Cancel, Back and Start on the second step). The first step is where the work starts:
   WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
-  repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
-  host and the setup command. The highlighted row is the repo Next acts on: the repo picked there while the
-  filter keeps it, else the task's suggestion while that is shown, else the first row shown — so the selection always
-  follows the filter; a filter that leaves no row leaves nothing selected (the line says "Pick a repo", Start is
-  disabled) and Next says so instead of going on — as it does while the host has no repo yet, telling you to wait for
-  the scan. Clearing the filter brings the picked repo back. Next carries that row to the second step as the repo the
-  work starts in — its machine and root, looked up in that machine's own repos and for a machine the dialog still
-  offers — so neither a scan that lists other repos in between nor another machine becoming ready moves it; if that
-  repo or its machine is there no longer, the second step says so (and a Start press says to go Back), Start is
-  disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is who
-  does it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in
+  repo filter and a 150 px repo list of that host's repos ("open", "suggested"), a BRANCH field while the work is a
+  worktree of a task that isn't a review (the name the item and settings make, editable; one git won't take is said
+  under the field and stops the way on to step 2), and a line saying the host and the setup command. A fast agent
+  writes the branch name from the title as the dialog opens, and the field takes its answer only while the field still
+  holds the name it was given: a name typed in it is never overwritten, and Next, Cancel, Esc or the first change to
+  the field drops the ask, so cc-sync skips it. The highlighted row is the repo Next acts on: the repo picked there
+  while the filter keeps it, else the task's suggestion while that is shown, else the first row shown — so the
+  selection always follows the filter; a filter that leaves no row leaves nothing selected (the line says
+  "Pick a repo", Start is disabled) and Next says so instead of going on — as it does while the host has no repo yet,
+  telling you to wait for the scan. Clearing the filter brings the picked repo back. Next carries that row to the second
+  step as the repo the work starts in — its machine and root, looked up in that machine's own repos and for a machine
+  the dialog still offers — so neither a scan that lists other repos in between nor another machine becoming ready
+  moves it; if that repo or its machine is there no longer, the second step says so (and a Start press says to go Back),
+  Start is disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is
+  who does it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in
   Auto mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh |
   Max (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
   remembered); a Model field and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`,
@@ -196,7 +200,14 @@ a summary of its agent's work.
   an ask that queued behind a slow build isn't taken for a dialog that closed. Coming back to the step after a read that
   failed asks again (which is also what an answer with a fallback message and an error counts as); the generated text
   goes while the new one is read, so a Start before it arrives leaves cc-sync to read the issue, and the box is refilled
-  only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Toasts:
+  only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Step 1
+  asks shared `cc.start.branch.ask` (`{id, item, at, until}`) once, as the dialog opens, for the branch name a fast
+  agent writes from the title: `cc-sync` runs `cc-task.mjs branch` with settings' `ai.branch` beside the issue's read
+  rather than behind it, checks the answer into a name git takes (the task's key, then the title's words, in the key's
+  case), and answers in `cc.start.branch` (`{id, name, error}`). The dialog takes it only while it is still on step 1 of
+  that item, before `until` (the message ask's own deadline: a minute, five with a writer), and while the field still
+  holds the name it was given; Next and Cancel clear the ask, as
+  does the first typed change, so an answer for it later is nobody's. Toasts:
   "Starting …", "… is ready" (click to go there), "… didn't start".
 - ⌘⌥T or ⌘⌃T (Ctrl+Alt+T on Windows and Linux) and the Tasks button bring the list up when the column is hidden or
   shows a task's details, and hide the column when the list shows: `layout.show` for a hidden column and the shared
@@ -245,7 +256,11 @@ a summary of its agent's work.
     ticket left out as the job's `pr` and `ticket` (Start's checkboxes) say. `prSentence` there is the tail's delivery
     sentence on its own and `ticketText` the ticket's paragraphs, which the answer carries as `pr` and `ticket` for the
     box; `texts` holds every combination of the two. A message an agent settings' `ai.prompt` wrote has its prose in
-    place of the tags, which no checkbox drops, so its `ticket` is empty.
+    place of the tags, which no checkbox drops, so its `ticket` is empty. `branch-answer.js` there is cc-start's copy,
+    for the answer to `cc.start.branch.ask`: `branchOf` runs `cc-task.mjs branch` with settings' `ai.branch` (one run of a
+    fast agent, beside the issue's read, never behind it), and `agentBranch` checks it into a name git takes and publishes
+    as `cc.start.branch` (`{id, name, error}`) — nothing at all once the dialog's ask has gone, which is how a
+    request that is no longer wanted is skipped.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
@@ -265,7 +280,8 @@ a summary of its agent's work.
     then `sh`. Failures toast once per distinct error and machine, and count as rounds with nothing new.
 - `cc-tasks`: `tasks.js` is plain JavaScript (`buildTasks`, tested by `node --test`); `main.js` draws it.
   `cc-task.mjs` (Node) makes the notes file, summarizes an agent's transcript, drafts a ticket, writes a first
-  message and clears a summary. It always runs here; `on` names the machine a repo or agent is on. Its `read`
+  message, writes the branch name Start's field suggests and clears a summary. It always runs here; `on` names the
+  machine a repo or agent is on. Its `read`
   (an agent's transcript digest from given cursors), `context` (last summary and notes) and `store` run there by
   `hc exec --on <m> -i -- node --input-type=module - <cmd> <json>` with its own source on stdin; `notes` and `clear`
   are sent there whole. Summarize reads each chosen agent (all readable ones, minus the addresses in localStorage
@@ -278,9 +294,10 @@ a summary of its agent's work.
   is in a repo, and only while its machine is reachable; its files are read with `readTextFile(path, {on})` each
   minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space; here it is `tab.new` in a
   space here (`open.js`), with `launch.js`'s argv: `exec` on a Unix shell, the editor in a shell that exits after it
-  on Windows. Each AI job is one run without tools of the agent settings' `ai` names for it
-  (`claude -p --json-schema`, `pi -p --no-session --no-tools`, or `opencode run --archived`), Claude Code with Haiku
-  when nothing is set.
+  on Windows. Each AI job — a task's summary, a ticket draft, an agent's first message, a branch name from a task's
+  title — is one run without tools of the agent settings' `ai` entry that names it (`ai.summary`, `ai.ticket`,
+  `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`, or `opencode run --archived`),
+  Claude Code with Haiku when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
   is the link popup (`props: { link: {…} }`). Links are read from `terminals()`' `labels`.
   The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it; the star is shared
@@ -290,7 +307,10 @@ a summary of its agent's work.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the chosen
   model, the level picked here as `effortPick` when one was (never from the `last` record, which keeps the agent and
   host alone) and the box's text as `message`, and the ask's id as `askId` only while it is still being read
-  and the box is as it left it; step 2
+  and the box is as it left it; step 1 asks `cc.start.branch.ask` once and polls `cc.start.branch` for the branch name a
+  fast agent writes from the title, `branch.js`'s `branchAnswer` taking it only on that item, on that step, before the
+  ask's deadline and while the field still holds the name it was given — `branch-answer.js` is its copy of cc-sync's,
+  and `branch-answer.test.mjs` keeps the two alike as `effort.test.mjs` keeps `effort.js`; step 2
   asks `cc.start.ask` once and polls `cc.start.message` for its id, filling the box with it if it is as it left it.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
   `pane.split`, `terminal.open`. Shipped mods: `sheet-side`, `sheet-tabs`, `sheet-pane`, `files`, `changes`,

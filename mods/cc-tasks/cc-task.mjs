@@ -12,9 +12,10 @@
 //   cc-task.mjs draft <json>      draft a ticket (title, description) for an agent's work from its transcript, and
 //                                 print it as JSON: {agent, cwd, terminal, on, title, notes?}
 //   cc-task.mjs prompt <json>     write an agent's first message from an issue, and print it as JSON: {title, issue}
-// summarize, draft and prompt take `ai`: {agent, model, effort}, which program writes it and how (settings' `ai`), and
-// run it on this computer. `on` names the machine (`hc machine ls`) a repo or an agent is on, null for this one: the
-// work there is this file's read, context and store, run by `hc exec --on` with this file's source on stdin.
+//   cc-task.mjs branch <json>     write a task's branch name from its title: {key, title}
+// summarize, draft, prompt and branch take `ai`: {agent, model, effort}, which program writes it and how (settings'
+// `ai`), and run it on this computer. `on` names the machine (`hc machine ls`) a repo or an agent is on, null for this
+// one: the work there is this file's read, context and store, run by `hc exec --on` with this file's source on stdin.
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -432,13 +433,31 @@ async function firstPrompt(t) {
   console.log(JSON.stringify({ prompt: String(out.prompt).trim() }));
 }
 
+// A branch name for the task, from its title, for the field Start shows while the rest is read: the key as a branch
+// carries it, then a few words of the title, in the shape the repo's branches have.
+const BRANCH = JSON.stringify({ type: "object", required: ["branch"], properties: { branch: { type: "string" } } });
+
+async function branch(t) {
+  const prompt = [
+    "Write the name of the git branch a developer starts work on, from the task below.",
+    `Start with the ticket key exactly as it is here: ${t.key}`,
+    "Then a few words from the title, in lower case, one dash between them.",
+    "Leave out the little words (a, an, the, and, or) and all punctuation. At most 48 characters.",
+    "No prefix like feature/ or the developer's name.",
+    `\nKey: ${t.key}\nTitle: ${String(t.title ?? "")}`,
+  ].join("\n");
+  const { out, why } = await ask(t.ai, prompt, BRANCH);
+  if (!out?.branch) throw new Error(`The branch run failed: ${why ?? "the answer had no branch"}`);
+  console.log(JSON.stringify({ branch: String(out.branch).trim() }));
+}
+
 function clear(t) {
   const dir = join(t.root, ".agents", "tasks", ".summary");
   for (const f of [`${t.key}.json`, `${t.key}.error`]) rmSync(join(dir, f), { force: true });
   console.log("Summary cleared.");
 }
 
-const COMMANDS = { notes: (t) => console.log(ensureNotes(t)), summarize, clear, draft, prompt: firstPrompt };
+const COMMANDS = { notes: (t) => console.log(ensureNotes(t)), summarize, clear, draft, prompt: firstPrompt, branch };
 // notes and clear are file work only: with `on` the whole command runs there.
 const FORWARD = new Set(["notes", "clear"]);
 
@@ -451,7 +470,7 @@ try {
     if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
   } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
   else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
-  else console.log("usage: cc-task.mjs notes <json> | summarize <json> | clear <json> | draft <json> | prompt <json>");
+  else console.log("usage: cc-task.mjs notes <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json>");
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;
