@@ -159,7 +159,8 @@ a summary of its agent's work.
   back to is in localStorage because `layout.set` writes the installed layout and an install replaces it. `zoom.js`
   (tree edits, tested by `node --test`) does that and the reverse; the tab row's button and `cc-tasks.toggle`
   hide the column while zoomed by restoring `main` first. An agent row in Details leaves the zoom before focusing its
-  terminal. The keys are `cc-tasks.toggle` now, and the installer updates the earlier `layout.toggle:tasks` binding.
+  terminal. The keys are `cc-tasks.toggle` now, and the installer updates the earlier `layout.toggle:tasks` binding;
+  on Windows and Linux the menu took the toggle's Alt+Shift+T, so the toggle moved to Ctrl+Alt+T.
 - Within a stage: starred tasks first, then, in To do, the tasks due today or overdue (the soonest first among equal
   priorities) before the rest; elsewhere the ones that need you, then the ones whose agents moved most recently (the
   latest `since` among its live agents, or its family's for a parent). Then by priority and the sooner due date. A
@@ -197,7 +198,7 @@ a summary of its agent's work.
   goes while the new one is read, so a Start before it arrives leaves cc-sync to read the issue, and the box is refilled
   only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Toasts:
   "Starting …", "… is ready" (click to go there), "… didn't start".
-- ⌘⌥T (Alt+Shift+T on Windows and Linux) and the Tasks button bring the list up when the column is hidden or shows a
+- ⌘⌥T (Ctrl+Alt+T on Windows and Linux) and the Tasks button bring the list up when the column is hidden or shows a
   task's details, and hide the column when the list shows: `layout.show` for a hidden column and the shared "cc.view"
   set to the list for both, a `layout.set` with the column hidden (and the zoom left, if it had it) for the last.
 
@@ -369,8 +370,9 @@ a summary of its agent's work.
   goal, four plan steps and three decisions).
 - Going to another agent's pane moves the highlight there and scrolls it into view; with Details shown, it shows
   that agent's task.
-- ⌘⌥T and the Tasks button hide and show the Tasks column; the gear opens `command-center.json` in a new tab.
+- ⌘⌥T (Ctrl+Alt+T on Windows and Linux) and the Tasks button hide and show the Tasks column; the gear opens
+  `command-center.json` in a new tab.
 - The expand button in the Tasks header fills the terminal area with it; the same button, the Tasks button or
-  ⌘⌥T while zoomed gives the terminals back, with the column at the width it had.
+  ⌘⌥T (Ctrl+Alt+T on Windows and Linux) while zoomed gives the terminals back, with the column at the width it had.
 - With a Linear API key and Jira's site, email and token, their issues appear within a minute; a branch named
   after an issue puts its agent under that issue, and its open PR shows there.

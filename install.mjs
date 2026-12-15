@@ -20,14 +20,20 @@ const SETTINGS = join(app, "command-center.json");
 const THEMES = join(app, "themes");
 const PROGRAMS_STATE = join(app, "command-center-programs.json");
 const KEY_SECTION = `layout:${LAYOUT}`;
-// cmd is the Windows key on Windows, and Linux desktops keep most Super keys for themselves, so there the keys are
-// Alt ones, like Herdr's own Alt+1-9 and Alt+[ ]: Ctrl+Shift+T is Herdr's new tab, and Ctrl+Alt is AltGr on Windows.
+// cmd is the Windows key on Windows, and Linux desktops keep most Super keys for themselves, so there the menu is on
+// Alt+Shift+T, like Herdr's own Alt+1-9; Ctrl+Shift+T is Herdr's new tab. The toggle is Ctrl+Alt+T, AltGr+T on
+// Windows.
 const MAC_KEYS = { tasks: "cmd-alt-t", menu: "cmd-shift-t" };
-const PC_KEYS = { tasks: "alt-shift-t", menu: "alt-t" };
+const PC_KEYS = { tasks: "ctrl-alt-t", menu: "alt-shift-t" };
 const KEY = process.platform === "darwin" ? MAC_KEYS : PC_KEYS;
 const OTHER_KEY = KEY === MAC_KEYS ? PC_KEYS : MAC_KEYS;
 const KEYS = { [KEY.tasks]: "cc-tasks.toggle" };
 const GLOBAL_KEYS = { [KEY.menu]: "mod.open:cc-new-menu" };
+// Windows and Linux first had the toggle on Alt+Shift+T and the menu on Alt+T.
+const OLD_PC_KEYS = [
+  [KEY_SECTION, "alt-shift-t", "cc-tasks.toggle"],
+  ["global", "alt-t", "mod.open:cc-new-menu"],
+];
 // Where Herdr draws the window's buttons in the tab bar (not macOS), the tab row gets a copy of sheet-tabs without them
 // and the Tasks button draws them after itself.
 const CAPTIONS = process.platform !== "darwin";
@@ -47,6 +53,11 @@ function editKeys(add) {
   if (add && section?.["cmd-alt-t"] === "layout.toggle:tasks") section["cmd-alt-t"] = "cc-tasks.toggle";
   // Earlier versions bound their panels' keys globally, to a tab bar mod that is gone.
   for (const [key, action] of Object.entries(keys.global ?? {})) if (typeof action === "string" && action.startsWith("cc-tabs.")) delete keys.global[key];
+  // The menu takes the toggle's Alt+Shift+T, so the earlier keys go before the new ones are bound.
+  for (const [where, key, action] of OLD_PC_KEYS) {
+    const bound = where === "global" ? keys.global : keys[where];
+    if (bound?.[key] === action) delete bound[key];
+  }
   // The other platform's keys, from an install that predates them: they do nothing here.
   bindKeys(keys, KEY_SECTION, { [OTHER_KEY.tasks]: "cc-tasks.toggle" }, false);
   bindKeys(keys, "global", { [OTHER_KEY.menu]: "mod.open:cc-new-menu" }, false);

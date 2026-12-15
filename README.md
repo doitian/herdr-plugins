@@ -31,7 +31,9 @@ Edit here, then run `node install.mjs` again: Herdr reloads the mods in place. T
 it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, and binds ⌘⌥T (the toggle
 of the Tasks sidebar: the list when the sidebar is hidden or shows a task, hidden when the list shows) and ⌘⇧T (the
 new-tab menu) in `keys.json`, leaving a key you already use. On Windows and Linux those are
-Alt+Shift+T and Alt+T: ⌘ is the Windows key there, Ctrl+Shift+T is Herdr's new tab and Ctrl+Alt is AltGr.
+Ctrl+Alt+T and Alt+Shift+T: ⌘ is the Windows key there, and Ctrl+Shift+T is Herdr's new tab. Ctrl+Alt is AltGr on
+Windows, so Ctrl+Alt+T takes AltGr+T from typing, and a Linux desktop that opens its terminal on Ctrl+Alt+T takes
+the key before Herdr sees it.
 
 On Windows and Linux Herdr draws the window's buttons at the end of its tab bar, `sheet-tabs`. So that Tasks comes
 before them, the installer makes `mods/cc-sheet-tabs`, a copy of that Herdr's `sheet-tabs` without the buttons, puts
@@ -44,10 +46,10 @@ installer points Cursor at `cursor-agent` in `~/.config/herdr-app/programs.json`
 is installed, in Start and in Herdr's own new-tab menu (where it then shows as not installed). An entry you wrote
 for Cursor yourself is left alone, and `--uninstall` removes the installer's.
 
-The new-tab menu (⌘⇧T, Alt+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the apps in
-`mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`r`), Neovim (`e`), Lazygit (`g`) and Yazi
-(`y`) — then the agents installed on the space's host (`1`–`9`), then New space (`n`), New worktree (`w`) and Open
-worktree (`o`).
+The new-tab menu (⌘⇧T, Alt+Shift+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the
+apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`r`), Neovim (`e`), Lazygit (`g`) and
+Yazi (`y`) — then the agents installed on the space's host (`1`–`9`), then New space (`n`), New worktree (`w`) and
+Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
 left alone by the other apps and the menu's own keys.
 
@@ -215,7 +217,7 @@ A task its tracker calls done (or cancelled) is not listed, nor are the agents o
 task whose key is in settings' `ignore`. An agent that is a
 task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
 
-The **Tasks** button at the end of the tab row (or ⌘⌥T; Alt+Shift+T on Windows and Linux) brings the list up when
+The **Tasks** button at the end of the tab row (or ⌘⌥T; Ctrl+Alt+T on Windows and Linux) brings the list up when
 the sidebar is hidden or shows a task's details, and hides the sidebar when the list shows; the palette's entry for
 it does the same. The
 expand button in its header fills the terminal area with the sidebar, and the same button gives the terminals back;

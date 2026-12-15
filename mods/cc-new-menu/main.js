@@ -1,7 +1,7 @@
 // The new-tab menu: the apps in apps.js by their letter, the agents installed on the space's host by number, then a
 // new space or worktree. Opens as an overlay when keys.json runs `mod.open:cc-new-menu` (install.mjs binds cmd-shift-t,
-// or alt-t off macOS). Apps start so quitting one closes its tab instead of leaving a shell behind: `exec` on a Unix
-// host, PowerShell's Invoke-Expression then exit on a Windows one. A new worktree's space runs settings' worktree
+// or alt-shift-t off macOS). Apps start so quitting one closes its tab instead of leaving a shell behind: `exec` on a
+// Unix host, PowerShell's Invoke-Expression then exit on a Windows one. A new worktree's space runs settings' worktree
 // setup in its first tab, which Herdr's own New worktree has no way to do.
 
 import { View, div, svg, image } from "gpui-kit";
