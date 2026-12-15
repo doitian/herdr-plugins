@@ -59,13 +59,14 @@ a summary of its agent's work.
   - A task being started says "starting…" at the end of its first line. A right click on a task opens a 190 px
     popup, each part when it applies: Star / Unstar, Start work… / Start another… and Open in Linear/Jira/GitHub
     (or, for an agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages you can move it
-    to, as settings have them (a dot in its colour, the name, a tick on the current one).
+    to, as settings have them (a dot in its colour, the name, a tick on the current one), and "Use its own stage"
+    after them while one of them holds the task (its `chosen`). The popup's height counts that row.
   - **The details**: the mark (the spinner while an agent works, else the star while the task is starred, a click toggling it), the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
     its source and project; all its labels as pills; a `raised` box with the stage, priority and due date, a line per PR (`PR #88`, Open /
     Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title), a line
     with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
-    list), and "Move to" with the stages settings name, in their order (the current one in `accent`) unless it is In
-    progress or To do. Then
+    list), and "Move to" with the stages settings name, in their order (the current one in `accent`), and "Use its own
+    stage" after them while one of them holds the task, unless it is In progress or To do. Then
     sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
     Agents (**Start work** / **Start another**; a row per agent in two lines: its app icon, its name and its PR's
     number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
@@ -121,11 +122,19 @@ a summary of its agent's work.
 - Stage: an agent `blocked` → In progress and "needs you", listed first there after the starred tasks; else an agent `working` → In
   progress. Otherwise any stage you put it in by hand but the first (`cc.stage`, `{key: {stage, at}}`, the stage `id`
   from settings' `stages`; the first is kept as `{stage: <its id>, at}`, `"review"` by default) holds while no
-  agent's `since` is
-  later than `at`: once one has worked again the
-  task comes back to the first stage. It stays after the agents are gone. Otherwise the first stage with an agent
-  (`idle` or `done`), To do without one. A stage the settings no longer list puts the task in the first. A PR's state
-  moves nothing. A group's heading says in `blocked` how many of its
+  agent's `since` is later than `at`: once one has worked again the task comes back to the first stage. On a task
+  with no agent left (its agents all closed, or it never had one — a parent's are its family's, so a child's agents
+  hold it too) the choice holds for settings' `holdHours` (24) from `at`, and then the task stands where it would
+  without one: To do, or the first stage when its PR is merged. The list shows that on its next rebuild: Herdr renders
+  on what changed, not on a clock, so the release lands with the next agent state, fetch or click. A bare
+  stage, stored before choices had a time, is older than any window. `stageOf`'s answer carries `chosen`, whether the
+  stage the task stands in is the one a choice of yours put it there, which is when the row offers "Use its own stage":
+  that writes `auto` (tasks.js' `NO_STAGE`) as the choice — the task stands as if it had none — rather than dropping
+  the entry, so the time beats an older stage another host still has, and it stays a stage to `state.js` all the way
+  through a merge. Something older that doesn't know `auto` reads it as a stage its settings lack, so the task stands
+  in its first stage until a newer choice replaces it; a stale stage id from older settings still does that here, too.
+  Otherwise the first stage with an agent (`idle` or `done`), To do without one. A stage the settings no longer list
+  puts the task in the first. A PR's state moves nothing. A group's heading says in `blocked` how many of its
   tasks need you.
 - Parents: the tracker's first (Linear `parent { identifier }`, Jira `fields.parent.key`, when that issue is
   listed), else shared `cc.parents` (`{child's key: parent's key}`, "" for No parent, with when each was chosen in
@@ -311,8 +320,8 @@ a summary of its agent's work.
   Claude Code with Haiku when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
   is the link popup (`props: { link: {…} }`). Links are read from `terminals()`' `labels`.
-  The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it; the star is shared
-  `cc.starred`. Notes and an
+  The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it, or `auto` for a
+  choice taken off with "Use its own stage"; the star is shared `cc.starred`. Notes and an
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the chosen
@@ -353,7 +362,10 @@ a summary of its agent's work.
 - A stage is an `id`, not a name: `cc.stage` and the synced files keep it, and each app's `stages` gives it a name and
   a colour. Another app may have stages this one doesn't, so a stage's id is kept through a merge and cc-tasks puts a
   task in a stage it doesn't know in the first one (which is what a stage taken out of `stages` does, without writing
-  over a choice another app still has).
+  over a choice another app still has). `auto` is the id a cleared choice keeps: `state.js`'s `STAGE` takes it like any
+  other slug, so `normalize` keeps it, `merge` keeps the later `at` over it, and `nextStage` never drops it for not
+  being a stage; cc-tasks' `stageOf` reads it as no choice, and `resetStage` leaves it as it is rather than writing the
+  first stage over it.
 - Another app's file that doesn't parse or isn't version 1 is left out, never merged as empty; an app's own file
   only it writes, so one that doesn't parse is written over.
 - `hc file` takes `~` literally, a Windows app home isn't under `~`, and `exec` has no stdin: ask each machine for
