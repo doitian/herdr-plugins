@@ -11,3 +11,11 @@ export function agentArgv({ key, run }, { mode, model, effort, message }) {
   return [...run, ...(key === "claude" && mode ? ["--permission-mode", mode] : []), ...effortArgv(key, effort),
     ...(model ? ["--model", model] : []), ...(key === "claude" ? ["--"] : []), message];
 }
+
+// The level a Start job asks for. `effortPick` is what the dialog writes when you pick one in it; `effort` is the field
+// before that, which the dialog wrote for every agent while only Claude Code's command ever used it, so a legacy job's
+// leftover level stays Claude Code's: on a pi or OpenCode job it never was a flag, and it must not become one.
+export function jobEffort(job) {
+  if (Object.hasOwn(job ?? {}, "effortPick")) return String(job.effortPick ?? "");
+  return job?.agent?.key === "claude" ? String(job.effort ?? "") : "";
+}

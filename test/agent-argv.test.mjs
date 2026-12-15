@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentArgv } from "../mods/cc-sync/agent-argv.js";
+import { agentArgv, jobEffort } from "../mods/cc-sync/agent-argv.js";
 
 const claude = { key: "claude", run: ["claude"] };
 const pi = { key: "pi", run: ["pi"] };
@@ -34,4 +34,27 @@ test("an effort level reaches the agents whose flag names it, and no other", () 
   assert.deepEqual(agentArgv({ key: "future", run: ["future"] }, { effort: "high", message: "Work on SOL-8" }),
     ["future", "Work on SOL-8"]);
   assert.deepEqual(agentArgv(claude, { effort: "high", message: "Work on SOL-8" }), ["claude", "--effort", "high", "--", "Work on SOL-8"]);
+});
+
+// The argv a job in `cc.start.jobs` gets, as cc-sync builds it.
+const jobArgv = (agent, job) => agentArgv(agent, { mode: job.mode, model: job.model, effort: jobEffort(job), message: "Work on SOL-8" });
+
+test("a legacy job's level stays Claude Code's, as it was when it was queued", () => {
+  // `effort` is the field before the dialog's own pick: Start wrote it for every agent, but only Claude Code's command
+  // ever used it, so a pi job queued with a leftover level launched without --thinking and still does.
+  assert.deepEqual(jobArgv(claude, { agent: claude, effort: "max" }), ["claude", "--effort", "max", "--", "Work on SOL-8"]);
+  assert.deepEqual(jobArgv(pi, { agent: pi, effort: "max", model: "anthropic/sonnet" }), ["pi", "--model", "anthropic/sonnet", "Work on SOL-8"]);
+  assert.deepEqual(jobArgv(opencode, { agent: opencode, effort: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
+  assert.deepEqual(jobArgv({ key: "future", run: ["future"] }, { agent: { key: "future", run: ["future"] }, effort: "max" }),
+    ["future", "Work on SOL-8"]);
+});
+
+test("a level picked in the dialog reaches pi and Claude Code, and Default is no flag", () => {
+  assert.deepEqual(jobArgv(pi, { agent: pi, effortPick: "max" }), ["pi", "--thinking", "max", "Work on SOL-8"]);
+  assert.deepEqual(jobArgv(claude, { agent: claude, effortPick: "xhigh" }), ["claude", "--effort", "xhigh", "--", "Work on SOL-8"]);
+  assert.deepEqual(jobArgv(opencode, { agent: opencode, effortPick: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
+  // Default is the pick with no level, and a level in the old field beside it is not a second, implicit choice.
+  assert.equal(jobEffort({ agent: claude, effort: "max", effortPick: "" }), "");
+  assert.deepEqual(jobArgv(claude, { agent: claude, effort: "max", effortPick: "" }), ["claude", "--", "Work on SOL-8"]);
+  assert.deepEqual(jobArgv(pi, { agent: pi, effort: "max", effortPick: "low" }), ["pi", "--thinking", "low", "Work on SOL-8"]);
 });

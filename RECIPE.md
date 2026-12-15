@@ -277,7 +277,7 @@ a summary of its agent's work.
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the chosen
-  mode and model, the effort only when a level was picked in this dialog (never from the `last` record, which keeps the
+  mode and model, the level picked here as `effortPick` when one was (never from the `last` record, which keeps the
   agent, mode and host alone) and the box's text as `message`, and the ask's id as `askId` only while it is still being read
   and the box is as it left it; step 2
   asks `cc.start.ask` once and polls `cc.start.message` for its id, filling the box with it if it is as it left it.
@@ -327,7 +327,10 @@ a summary of its agent's work.
   flag carries it and how each level is named there — Claude Code `--effort low|medium|high|xhigh|max`, pi `--thinking`
   with the same five, OpenCode none (its minimal interface has no effort or variant flag), and an agent with no row none
   either, rather than a guessed flag. Never clamp a level: one an agent doesn't name is not passed. Check `--help`
-  before adding a row.
+  before adding a row. A job's level comes from `jobEffort` (`agent-argv.js`), not from a field read straight off the
+  job: `effortPick` is the dialog's own pick, while the older `effort` was written for every agent when only Claude
+  Code's command used it, so a level left on a queued pi or OpenCode job stays out of its command rather than becoming
+  a flag it never had (`test/agent-argv.test.mjs`).
 - `exec` has no env option: pass variables with `env NAME=value sh -c …`. The setup's `sh` doesn't know shell
   functions or aliases, so the agent's command must be a program on the PATH.
 - Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu,

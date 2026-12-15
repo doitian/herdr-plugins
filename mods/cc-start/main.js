@@ -284,8 +284,10 @@ export default class Start extends View {
     const effort = effortLevels(this.agent).some((e) => e.id === this.effort) ? this.effort : "";
     localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode, host: repo.machine ?? "" }));
     localStorage.setItem("models", JSON.stringify(this.models));
+    // `effortPick`: the level picked here, under a name of its own. The older `effort` field was written for every
+    // agent while only Claude Code's command used it, so a level left in one must not come back as an explicit choice.
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
-      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, effort, message: this.message.value().trim(),
+      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, effortPick: effort, message: this.message.value().trim(),
       // What the message carries: cc-sync composes it that way when the box has none to send.
       pr: this.wantPr, ticket: this.wantTicket,
       // The ask only while it is still being read, and the box is as it left it: a box you emptied, or a draft of the
