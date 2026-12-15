@@ -153,8 +153,9 @@ a summary of its agent's work.
   `settleReparents` drops one five minutes old, as a parent a tracker refused never shows. `settleStages` then has
   `carryStage` set a stage past the first on a new parent with no children and no choice of its own, or on the task
   itself when it is left on its own, and `resetStage` put a parent whose last child moves away, with no agent of its
-  own, back to the first stage; a stage chosen after the move is the newer choice and stays. A folded parent (kept in
-  `localStorage`)
+  own, back to no choice (`auto`), where a task without one stands — To do, or the first stage when its PR is merged,
+  not In review where nobody put it; a stage chosen after the move is the newer choice and stays. A folded parent
+  (kept in `localStorage`)
   is marked as the active task when the active one is among its children. Details: Subtasks on a parent, "Part of"
   on a child.
 - Offline: an agent in a space whose machine's `machines()` layout is `unavailable` has no state; a task whose
@@ -367,8 +368,9 @@ a summary of its agent's work.
   task in a stage it doesn't know in the first one (which is what a stage taken out of `stages` does, without writing
   over a choice another app still has). `auto` is the id a cleared choice keeps: `state.js`'s `STAGE` takes it like any
   other slug, so `normalize` keeps it, `merge` keeps the later `at` over it, and `nextStage` never drops it for not
-  being a stage; cc-tasks' `stageOf` reads it as no choice, and `resetStage` leaves it as it is rather than writing the
-  first stage over it.
+  being a stage; cc-tasks' `stageOf` reads it as no choice, `resetStage` writes it for a parent whose last child moves
+  away rather than the first stage (the task is without a choice, and one chosen In review would be a stage nobody
+  picked), and it leaves an `auto` it finds as it is.
 - Another app's file that doesn't parse or isn't version 1 is left out, never merged as empty; an app's own file
   only it writes, so one that doesn't parse is written over.
 - `hc file` takes `~` literally, a Windows app home isn't under `~`, and `exec` has no stdin: ask each machine for

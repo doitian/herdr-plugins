@@ -543,23 +543,23 @@ test("a stage past the first goes with the task to a new parent that has none of
 test("a parent whose last child leaves drops its choice, unless it has work of its own", () => {
   const manual = ["review", "ready", "shipped"], prev = { "linear:A-1": { stage: "ready", at: 10 } };
   const of = (more = {}, from = prev) => resetStage(from, { was: "linear:A-1", siblings: 0, agents: 0, manual, at: 20, ...more });
-  // Nothing of that family is left in it: back to the first stage, where a task is without a choice.
-  assert.deepEqual(of(), { "linear:A-1": { stage: "review", at: 20 } });
+  // Nothing of that family is left in it: no choice at all, which is where a task without one stands — not In review,
+  // where nobody put it. The entry keeps its own time, so it beats an older stage another host still has.
+  assert.deepEqual(of(), { "linear:A-1": { stage: NO_STAGE, at: 20 } });
   // A child it keeps, an agent of its own, and a choice made after the move all say something of its own.
   assert.equal(of({ siblings: 1 }), prev);
   assert.equal(of({ agents: 1 }), prev);
   assert.equal(of({ at: 5 }), prev);
-  // One it is already without a choice in, and one the settings no longer have.
+  // One it is already without a choice in, one the settings no longer have, and one already taken off.
   const first = { "linear:A-1": { stage: "review", at: 10 } };
   assert.equal(of({}, first), first);
-  // A choice already taken off, with "Use its own stage", has nothing to go back to either.
   const cleared = { "linear:A-1": { stage: NO_STAGE, at: 10 } };
   assert.equal(of({}, cleared), cleared);
-  assert.deepEqual(of({}, { "linear:A-1": { stage: "qa", at: 10 } }), { "linear:A-1": { stage: "review", at: 20 } });
+  assert.deepEqual(of({}, { "linear:A-1": { stage: "qa", at: 10 } }), { "linear:A-1": { stage: NO_STAGE, at: 20 } });
   // A parent the list no longer has must not come back with the choice it lost: it is reset all the same, and the rest
   // of the stages are left as they are.
   assert.deepEqual(of({}, { "linear:A-1": { stage: "ready", at: 10 }, "tab:t1": { stage: "ready", at: 10 } }),
-    { "linear:A-1": { stage: "review", at: 20 }, "tab:t1": { stage: "ready", at: 10 } });
+    { "linear:A-1": { stage: NO_STAGE, at: 20 }, "tab:t1": { stage: "ready", at: 10 } });
   // A task that had no parent has no parent to reset, and nothing is kept under an empty key.
   assert.deepEqual(resetStage({ "linear:A-1": { stage: "ready", at: 10 } }, { was: "", siblings: 0, agents: 0, manual, at: 20 }),
     { "linear:A-1": { stage: "ready", at: 10 } });
@@ -574,18 +574,20 @@ test("settling the list moves both parents' stages, children arriving together i
   const before = buildTasks({ now: 1_000, linear: { issues }, repos: repos(3), chosen, parents: { "linear:A-2": "linear:A-1", "linear:A-3": "linear:A-1" } }, live());
   assert.deepEqual(settleStages(chosen, pending, before, ids, 300), { stage: chosen, pending, changed: false });
   // A-2 and A-3 both left the Ready family for A-4, and neither was A-4's own: Ready goes with them, and A-1, with
-  // nothing left and no agent, goes back to the first stage.
+  // nothing left and no agent, drops its choice — which reads as no choice at all, not as "In review".
   const tasks = buildTasks({ now: 1_000, linear: { issues }, repos: repos(3), parents, chosen }, live());
   assert.deepEqual(tasks.map((t) => [t.item.identifier, t.stage]), [["A-1", "ready"], ["A-4", "todo"], ["A-2", "todo"], ["A-3", "todo"]]);
   const settled = settleStages(chosen, pending, tasks, ids, 300);
-  assert.deepEqual(settled, { stage: { "linear:A-1": { stage: "review", at: 200 }, "linear:A-4": { stage: "ready", at: 200 } }, pending: {}, changed: true });
-  // A-1 stands in the first stage the reset wrote, inside the window its choice has; with no agent and no PR it is To do
-  // once that is out.
-  assert.deepEqual(buildTasks({ now: 1_000, linear: { issues }, repos: repos(3), parents, chosen: settled.stage }, live()).map((t) => [t.item.identifier, t.stage]),
-    [["A-1", "review"], ["A-4", "ready"], ["A-2", "ready"], ["A-3", "ready"]]);
-  const [back] = buildTasks({ now: 200 + 25 * 3_600_000, linear: { issues }, repos: repos(3), parents, chosen: settled.stage }, live())
+  assert.deepEqual(settled, { stage: { "linear:A-1": { stage: NO_STAGE, at: 200 }, "linear:A-4": { stage: "ready", at: 200 } }, pending: {}, changed: true });
+  // So it stands where a task without a choice does: To do at once, with no agent and no PR, and moved by hand from
+  // there (`movable`), and no "Use its own stage" row, since no stage of yours is holding it.
+  const [left] = buildTasks({ now: 1_000, linear: { issues }, repos: repos(3), parents, chosen: settled.stage }, live())
     .filter((t) => t.key === "linear:A-1");
-  assert.equal(back.stage, "todo");
+  assert.deepEqual([left.stage, left.movable, left.chosen], ["todo", true, false]);
+  // With a merged PR it is in the first stage as any task without a choice, and nothing to take off there either.
+  const [merged] = buildTasks({ now: 1_000, linear: { issues }, repos: repos(3), parents, github: { prs: [prOf("a-1-x", "merged")] },
+    chosen: settled.stage }, live());
+  assert.deepEqual([merged.stage, merged.chosen], ["review", false]);
   // No stage set at all yet: the carry makes the first.
   assert.deepEqual(settleStages(undefined, pending, tasks, ids, 300).stage, { "linear:A-4": { stage: "ready", at: 200 } });
 });
@@ -598,7 +600,7 @@ test("a parent the list no longer has drops its choice too, so it doesn't come b
   const tasks = buildTasks({ linear: { issues }, repos: repos(2), parents, chosen, ignore: ["A-1"] }, live());
   assert.ok(!tasks.some((t) => t.key === "linear:A-1"));
   assert.deepEqual(settleStages(chosen, pending, tasks, ids, 300).stage,
-    { "linear:A-1": { stage: "review", at: 200 }, "linear:A-3": { stage: "ready", at: 200 } });
+    { "linear:A-1": { stage: NO_STAGE, at: 200 }, "linear:A-3": { stage: "ready", at: 200 } });
 });
 
 test("a parent choice counts once the list shows it, and one the tracker never confirms goes", () => {

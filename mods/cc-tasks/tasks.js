@@ -366,14 +366,16 @@ export function carryStage(prev, { key, to, stage, others, manual, live, at }) {
 }
 
 // Shared "cc.stage" once the parent `was` loses its last child at `at`: `siblings` are the children it keeps, `agents`
-// what runs on it (closed ones too). A choice of its own goes back to the first stage, where a task is without one: it
-// has nothing left of the family that choice was about. One made after `at` is the newer choice, and one on a task
-// with work of its own may be about that work, so both stay. The list is no help here: a parent it dropped, as an epic
-// with no children is, must not come back with the choice it lost, so no entry is pruned.
+// what runs on it (closed ones too). A choice of its own becomes `NO_STAGE`: it has nothing left of the family that
+// choice was about, so the task stands where it stands without a choice (To do, or the first stage when its PR is
+// merged), not in a stage nobody put it in. `NO_STAGE` is an entry like any other, with `at` its own, so it beats an
+// older stage another host still has. A choice made after `at` is the newer choice, and one on a task with work of its
+// own may be about that work, so both stay. The list is no help here: a parent it dropped, as an epic with no children
+// is, must not come back with the choice it lost, so no entry is pruned.
 export function resetStage(prev, { was, siblings, agents, manual, at }) {
   const left = entryOf(prev, was);
   if (!left.stage || left.stage === manual[0] || left.stage === NO_STAGE || siblings || agents || left.at > at) return prev;
-  return nextStage(prev, was, manual[0], null, at);
+  return nextStage(prev, was, NO_STAGE, null, at);
 }
 
 // Shared "cc.reparent" once `key` is given `parent` after standing under `was` (task keys) in `stage`, at `at`: a
