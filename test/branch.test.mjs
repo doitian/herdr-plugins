@@ -130,6 +130,13 @@ test("an answer goes into the field only while the field still holds the name it
   // A late answer, or one for another ask, is nobody's.
   assert.equal(take(given, { answer: answer("sc-1-add-user-export", "0-SC-1") }), "");
   assert.equal(branchAnswer({ answer: answer("sc-1-add-user-export"), ask: asked(item, { until: Date.now() - 1 }), item, field: given, draft: given, step: 1 }), "");
+  // A name the item carries itself stays, ask and answer matching though they are: no agent is asked for one, and an
+  // answer for it is nobody's. A tracker's own name is its team's template, prefix and all.
+  const named = { ...linear("SOL-8", "Switch plans"), branchName: "ian/sol-8-switch" };
+  const own = { answer: answer("sol-8-switch"), ask: asked(named), item: named, field: named.branchName, draft: named.branchName, step: 1 };
+  assert.equal(branchAnswer(own), "");
+  const review = { provider: "review", identifier: "acme/api#7", number: 7, title: "Fix redirect", branch: "me/fix-redirect" };
+  assert.equal(branchAnswer({ ...own, ask: asked(review), item: review, field: review.branch, draft: review.branch }), "");
   // And an unusable answer leaves the derived name: no key, or punctuation a branch can't carry.
   assert.equal(take(given, { answer: answer("add-user-export") }), "");
   assert.equal(take(given, { answer: answer("sc-1-add.lock") }), "");

@@ -4,9 +4,9 @@
 // shows the name in a field, which can be edited, and a fast agent's answer can replace it while it is still untouched.
 // What a branch name may be, and how an answer becomes one, is in branch-answer.js, which cc-sync has too.
 
-import { agentBranch, branchProblem, keyAsWritten, keyLowercase } from "./branch-answer.js";
+import { agentBranch, branchProblem, keyAsWritten, keyLowercase, ownBranch } from "./branch-answer.js";
 
-export { branchProblem, keyLowercase };
+export { branchProblem, keyLowercase, ownBranch };
 
 // The words a branch reads the same without: "Fix the login redirect for an admin" is fix-login-redirect-for-admin.
 // Only the articles and the conjunctions, which carry nothing: a preposition can be what a name means (crash-on-save).
@@ -52,9 +52,10 @@ export function typedName(typed, draft) {
 // (agentBranch), only while the dialog still waits for that ask (`ask`, { id, at, until, item }), on step 1 of that same
 // item, before the ask's deadline, and while the field still holds the name it was given — a name typed in it, an
 // emptied field, an ask the dialog went on without and a late answer all leave the name the item and settings make, and
-// "" is the field as it is.
+// "" is the field as it is. A name the item carries itself (ownBranch) is never replaced either: no agent is asked for
+// one, and an answer for it is nobody's.
 export function branchAnswer({ answer, ask, item, field, draft, step, lowercase = true }) {
-  if (step !== 1 || !ask?.id || answer?.id !== ask.id) return "";
+  if (step !== 1 || ownBranch(item) || !ask?.id || answer?.id !== ask.id) return "";
   if (ask.until && Date.now() > ask.until) return "";
   if (!item || item.provider !== ask.item?.provider || item.identifier !== ask.item?.identifier) return "";
   if (String(field ?? "").trim() !== String(draft ?? "").trim()) return "";

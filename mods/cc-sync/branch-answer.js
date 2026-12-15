@@ -26,6 +26,14 @@ export function branchKey(item, lowercase = true) {
   return lowercase ? key.toLowerCase() : key;
 }
 
+// Whether the branch name is the item's own rather than one Start derives from its key and title: a review's branch is
+// the PR's, and a Linear issue carries the branch name its team settings wrote. A team's branch template is the owner's
+// own rule — the prefix in `ian/sol-8-switch` is there on purpose — so no agent writes over it: only a name Start would
+// derive is one an agent may write.
+export function ownBranch(item) {
+  return item?.provider === "review" || Boolean(item?.branchName);
+}
+
 // What keeps a name from being a branch: git's own rules, the ones a typo reaches. A branch name goes to git as one
 // argument, on this computer and on another one (`exec` takes argv, not a shell line), so only git's rules are here.
 // "" when the name can be one.

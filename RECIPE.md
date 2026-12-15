@@ -88,32 +88,33 @@ a summary of its agent's work.
   WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
   repo filter and a 150 px repo list of that host's repos ("open", "suggested"), a BRANCH field while the work is a
   worktree of a task that isn't a review (the name the item and settings make, editable; one git won't take is said
-  under the field and stops the way on to step 2), and a line saying the host and the setup command. A fast agent
-  writes the branch name from the title as the dialog opens, and the field takes its answer only while the field still
-  holds the name it was given: a name typed in it is never overwritten, and Next, Cancel, Esc or the first change to
-  the field drops the ask, so cc-sync skips it. The highlighted row is the repo Next acts on: the repo picked there
-  while the filter keeps it, else the task's suggestion while that is shown, else the first row shown — so the
-  selection always follows the filter; a filter that leaves no row leaves nothing selected (the line says
-  "Pick a repo", Start is disabled) and Next says so instead of going on — as it does while the host has no repo yet,
-  telling you to wait for the scan. Clearing the filter brings the picked repo back. Next carries that row to the second
-  step as the repo the work starts in — its machine and root, looked up in that machine's own repos and for a machine
-  the dialog still offers — so neither a scan that lists other repos in between nor another machine becoming ready
-  moves it; if that repo or its machine is there no longer, the second step says so (and a Start press says to go Back),
-  Start is disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is
-  who does it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in
-  Auto mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh |
-  Max (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
+  under the field and stops the way on to step 2), and a line saying the host and the setup command. A fast agent writes
+  the branch name from the title as the dialog opens, for a name Start derives itself: a Linear issue's own branch name
+  and a review's PR branch are the item's, so they stay and no agent is asked for one. The field takes the answer only
+  while it still holds the name it was given: a name typed in it is never overwritten, and Next, Cancel, Esc or the
+  first change to the field drops the ask, so cc-sync skips it. The highlighted row is the repo Next acts on: the repo
+  picked there while the filter keeps it, else the task's suggestion while that is shown, else the first row shown — so
+  the selection always follows the filter; a filter that leaves no row leaves nothing selected (the line says "Pick a
+  repo", Start is disabled) and Next says so instead of going on — as it does while the host has no repo yet, telling
+  you to wait for the scan. Clearing the filter brings the picked repo back. Next carries that row to the second step as
+  the repo the work starts in — its machine and root, looked up in that machine's own repos and for a machine the dialog
+  still offers — so neither a scan that lists other repos in between nor another machine becoming ready moves it; if
+  that repo or its machine is there no longer, the second step says so (and a Start press says to go Back), Start is
+  disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is who does
+  it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in Auto
+  mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh | Max
+  (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
   remembered); a Model field and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`,
-  `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it,
-  drawn as the task list's filters are, both on when the step opens and shown while the box is empty or once the answer
-  names their part — `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where
-  it was read from, then the title, description and comments in tags); then a 240 px box holding the whole first message,
-  in Linear's prompt format (`Work on Linear issue SOL-8: <url>`, then the tail asking for notes and a PR, a line on
-  where it was copied from, and the issue's title, description and comments in tags last — no branch, which the job makes
-  before the agent starts), filled from `cc.start.ask` when the step opens, with a line under it saying whether it is
-  read yet. A message an agent wrote with settings' `ai.prompt` is its own prose rather than tags, so it has the first
-  pill only; a Linear or Jira issue moves to In Progress when the work starts. A step's fields scroll when the window is
-  too short to hold them, so the buttons stay in reach on a small screen.
+  `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it, drawn as the task
+  list's filters are, both on when the step opens and shown while the box is empty or once the answer names their part —
+  `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where it was read from,
+  then the title, description and comments in tags); then a 240 px box holding the whole first message, in Linear's
+  prompt format (`Work on Linear issue SOL-8: <url>`, then the tail asking for notes and a PR, a line on where it was
+  copied from, and the issue's title, description and comments in tags last — no branch, which the job makes before the
+  agent starts), filled from `cc.start.ask` when the step opens, with a line under it saying whether it is read yet. A
+  message an agent wrote with settings' `ai.prompt` is its own prose rather than tags, so it has the first pill only; a
+  Linear or Jira issue moves to In Progress when the work starts. A step's fields scroll when the window is too short to
+  hold them, so the buttons stay in reach on a small screen.
 
 ## How it behaves
 
@@ -204,7 +205,8 @@ a summary of its agent's work.
   asks shared `cc.start.branch.ask` (`{id, item, at, until}`) once, as the dialog opens, for the branch name a fast
   agent writes from the title: `cc-sync` runs `cc-task.mjs branch` with settings' `ai.branch` beside the issue's read
   rather than behind it, checks the answer into a name git takes (the task's key, then the title's words, in the key's
-  case), and answers in `cc.start.branch` (`{id, name, error}`). The dialog takes it only while it is still on step 1 of
+  case), and answers in `cc.start.branch` (`{id, name, error}`). The dialog asks only for a name Start derives, and takes
+  an answer only while it is still on step 1 of
   that item, before `until` (the message ask's own deadline: a minute, five with a writer), and while the field still
   holds the name it was given; Next and Cancel clear the ask, as
   does the first typed change, so an answer for it later is nobody's. Toasts:
@@ -260,7 +262,8 @@ a summary of its agent's work.
     for the answer to `cc.start.branch.ask`: `branchOf` runs `cc-task.mjs branch` with settings' `ai.branch` (one run of a
     fast agent, beside the issue's read, never behind it), and `agentBranch` checks it into a name git takes and publishes
     as `cc.start.branch` (`{id, name, error}`) — nothing at all once the dialog's ask has gone, which is how a
-    request that is no longer wanted is skipped.
+    request that is no longer wanted is skipped, nor for an item that carries its own branch name (`ownBranch`: a
+    review's, a Linear issue's), which costs no run.
   - The setup command is `env ROOT_WORKTREE_PATH=<main checkout> sh -c '<worktree.setup>'` in the worktree, run as
     the new space's first tab: Start's jobs chain the agent after it, and `cc-new-menu` passes it as the worktree
     dialog's `argv` so a worktree made from the menu has it too. A setup that fails with an agent isn't followed by
@@ -308,7 +311,8 @@ a summary of its agent's work.
   model, the level picked here as `effortPick` when one was (never from the `last` record, which keeps the agent and
   host alone) and the box's text as `message`, and the ask's id as `askId` only while it is still being read
   and the box is as it left it; step 1 asks `cc.start.branch.ask` once and polls `cc.start.branch` for the branch name a
-  fast agent writes from the title, `branch.js`'s `branchAnswer` taking it only on that item, on that step, before the
+  fast agent writes from the title (only for a name Start derives: `ownBranch` keeps a review's PR branch and a Linear
+  issue's own), `branch.js`'s `branchAnswer` taking it only on that item, on that step, before the
   ask's deadline and while the field still holds the name it was given — `branch-answer.js` is its copy of cc-sync's,
   and `branch-answer.test.mjs` keeps the two alike as `effort.test.mjs` keeps `effort.js`; step 2
   asks `cc.start.ask` once and polls `cc.start.message` for its id, filling the box with it if it is as it left it.

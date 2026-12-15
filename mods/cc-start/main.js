@@ -8,7 +8,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
-import { branchAnswer, branchName, branchProblem, keyLowercase, typedName } from "./branch.js";
+import { branchAnswer, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 
@@ -305,10 +305,11 @@ export default class Start extends View {
   // once, as the dialog opens (shared "cc.start.branch.ask", answered in "cc.start.branch"), and read here, since a
   // dialog's own tasks run only while it is open. Nothing waits for it — the field keeps the name the item and settings
   // give it until an answer arrives — and branchAnswer says whether this answer is still the field's to take. Back asks
-  // again for nothing: Next abandoned the answer for good.
+  // again for nothing: Next abandoned the answer for good. A name the item carries itself (a review's PR branch, a
+  // Linear issue's own branch name) is nobody's to write, so no agent is asked for it at all.
   askBranch(cx) {
     const item = props()?.item;
-    if (this.branchAsk || !this.branchField(item)) return;
+    if (this.branchAsk || !this.branchField(item) || ownBranch(item)) return;
     const wait = askWait(shared("cc.settings")?.ai?.branch?.agent);
     const ask = { id: `${Date.now()}-${item.identifier}`, at: Date.now(), until: Date.now() + wait, item };
     this.branchAsk = ask;

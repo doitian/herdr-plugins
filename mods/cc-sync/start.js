@@ -13,7 +13,7 @@ import { fullIssue as jiraIssue } from "./jira.js";
 import { fullIssue as githubIssue } from "./github.js";
 import { composeMessage, commentsText, prSentence, ticketText } from "./message.js";
 import { jobArgv } from "./agent-argv.js";
-import { agentBranch, branchKey, keyLowercase } from "./branch-answer.js";
+import { agentBranch, branchKey, keyLowercase, ownBranch } from "./branch-answer.js";
 
 const JOBS = "cc.start.jobs";
 // The dialog's ask for a branch name, and the answer it reads.
@@ -190,12 +190,14 @@ export class StartJobs {
   // rest: the dialog asks as it opens (shared "cc.start.branch.ask": {id, item, at, until}) and reads the answer
   // ("cc.start.branch": {id, name, error}). This runs beside the issue's read, not behind it, and it publishes nothing
   // once the dialog has gone on without it — Next, or a name typed in the field, clears the ask, which is how a request
-  // still queued here is skipped rather than paid for. `until` is how long the dialog waits for it.
+  // still queued here is skipped rather than paid for. `until` is how long the dialog waits for it. A name the item
+  // carries itself is the tracker's own rule and no agent writes one over it, so no run is spent on it either.
   branch(cx, host) {
     const ask = shared(BRANCH_ASK);
     if (!ask || this.branchAnswered === ask.id) return;
     this.branchAnswered = ask.id;
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared(BRANCH_ASK, null);
+    if (ownBranch(ask.item)) return setShared(BRANCH_ASK, null);
     cx.spawn(async (cx) => {
       const made = host.settings.demo ? { name: "", error: "" } : await branchOf(ask.item, host.settings);
       // Worth answering only while the ask is still the dialog's and before it gave up: an answer nobody waits for is

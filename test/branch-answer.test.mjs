@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { agentBranch, branchKey, branchProblem, keyLowercase } from "../mods/cc-sync/branch-answer.js";
+import { agentBranch, branchKey, branchProblem, keyLowercase, ownBranch } from "../mods/cc-sync/branch-answer.js";
 import * as copied from "../mods/cc-start/branch-answer.js";
 
 const jira = (identifier, title, more) => ({ provider: "jira", identifier, title, ...more });
@@ -26,6 +26,7 @@ test("cc-start's copy answers as cc-sync's does", () => {
       for (const lowercase of [true, false]) {
         assert.equal(copied.agentBranch(answer, item, lowercase), agentBranch(answer, item, lowercase), `${answer} ${lowercase}`);
         assert.equal(copied.branchKey(item, lowercase), branchKey(item, lowercase));
+        assert.equal(copied.ownBranch(item), ownBranch(item));
         assert.equal(copied.keyLowercase(item.identifier, { lowercase }), keyLowercase(item.identifier, { lowercase }));
       }
       assert.equal(copied.branchProblem(answer), branchProblem(answer));
@@ -84,6 +85,17 @@ test("a name already cleaned is the same name, whichever case settings give the 
       assert.equal(agentBranch(once, sc, lowercase), once, `${answer} ${lowercase}`);
     }
   }
+});
+
+test("a name the item carries itself is not one an agent writes", () => {
+  // A name Start derives from the key and title is the agent's to write; a tracker's own is not.
+  assert.equal(ownBranch(jira("SC-1", "Add user export")), false);
+  assert.equal(ownBranch(github(57, "Crash on save")), false);
+  assert.equal(ownBranch(undefined), false);
+  // Linear's own branch name carries the team's template (`ian/sol-8-switch`), and a review's branch is the PR's.
+  assert.equal(ownBranch(jira("SC-1", "Add user export", { branchName: "ian/sc-1-add-user-export" })), true);
+  assert.equal(ownBranch({ provider: "linear", identifier: "SOL-8", title: "Switch", branchName: "ian/sol-8-switch" }), true);
+  assert.equal(ownBranch({ provider: "review", identifier: "acme/api#7", number: 7, branch: "me/fix-redirect" }), true);
 });
 
 test("the key a branch carries is the issue's identifier, or a GitHub issue's number", () => {
