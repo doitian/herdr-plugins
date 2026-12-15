@@ -1,6 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { agentArgv, jobEffort } from "../mods/cc-sync/agent-argv.js";
 
 const claude = { key: "claude", run: ["claude"] };
@@ -56,6 +57,10 @@ test("a job queued before the dialog lost its mode control starts in auto whatev
     assert.deepEqual(jobArgv(claude, { agent: claude, mode }), plain, String(mode));
   }
   assert.deepEqual(plain, ["claude", "--permission-mode", "auto", "--", "Work on SOL-8"]);
+  // And nothing in the chain reads it: the dialog writes no mode, cc-sync passes none.
+  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.doesNotMatch(read("../mods/cc-sync/start.js"), /\bmode\b/i);
+  assert.doesNotMatch(read("../mods/cc-start/main.js"), /\bmode\b/i);
 });
 
 test("a legacy job's level stays Claude Code's, as it was when it was queued", () => {
