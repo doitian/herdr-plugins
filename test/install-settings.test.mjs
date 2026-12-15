@@ -98,16 +98,22 @@ test("a file that is already current is not written, so cc-sync sees nothing", (
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
-test("a file that isn't settings is left as it is, tokens included and never echoed", () => {
-  const files = ['{\n  "linear": { "apiKey": "sk-live-TOKEN", "enabled": true, }\n}\n', "null", "[]", '"x"'];
-  for (const text of files) {
+test("a file that isn't settings is left as it is, and the warning never echoes it", () => {
+  const token = "sk-9f2a3c";
+  // V8's own error for an unquoted value quotes the value, so a warning that printed the exception would echo the
+  // token, as it used to. The warning is asserted whole, so bringing the exception back fails this.
+  const files = [
+    [`{"linear": {"apiKey": ${token}, "enabled": true}}\n`, "doesn't parse"],
+    ["null", "isn't a settings object"],
+    ["[]", "isn't a settings object"],
+    ['"x"', "isn't a settings object"],
+  ];
+  for (const [text, why] of files) {
     const app = appHome(text);
     try {
       const { said, status } = install(app);
-      assert.match(said, /settings: .*(doesn't parse|isn't a settings object).*; left it as it is/);
-      // The warning names the file and says it was left alone, and no quote of its text, tokens included.
-      assert.ok(said.includes(settingsPath(app)), said);
-      assert.doesNotMatch(said, /sk-live-TOKEN/);
+      assert.ok(said.includes(`settings: ${settingsPath(app)} ${why}; left it as it is`), said);
+      assert.equal(said.includes(token), false, said);
       assert.equal(read(app, "command-center.json"), text);
       // Nothing was taken out, so nothing was put beside it either.
       assert.equal(existsSync(join(app, BACKUP)), false);
