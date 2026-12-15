@@ -8,17 +8,20 @@
 //
 // Where a task can be put by hand are settings' `stages`: [{ id, name, color }], in the order they follow. The first is
 // where a task is without a choice (In review: its agents have stopped, or it came back after one worked) and the
-// others hold until an agent works again. `id` is what shared "cc.stage" and the synced files keep, so a stage renamed
-// with its id keeps its tasks; one whose id is gone from the settings puts them in the first. These three are the
-// defaults, and what a Herdr app uses while its settings load (a mod can't import another's, so cc-sync/settings.js
-// carries them too, for the file it writes).
+// others hold while an agent on it has not worked since, and for settings' `holdHours` on a task with no agent left.
+// `id` is what shared "cc.stage" and the synced files keep, so a stage renamed with its id keeps its tasks; one whose id
+// is gone from the settings puts them in the first. These three are the defaults, and what a Herdr app uses while its
+// settings load (a mod can't import another's, so cc-sync/settings.js carries them too, for the file it writes).
 export const DEFAULT_STAGES = [
   { id: "review", name: "In review", color: "accent" },
   { id: "ready", name: "Ready", color: "ansi2" },
   { id: "shipped", name: "Shipped", color: "ansi5" },
 ];
 const FIXED_STAGES = [["progress", "In progress"], ["offline", "Offline"], ["todo", "To do"]];
-const RESERVED = new Set(FIXED_STAGES.map(([id]) => id));
+// The id "Use its own stage" writes: the choice taken off a task by hand, kept in shared state and the synced files as
+// any other stage so a later clearing beats a stage another host chose earlier. stageOf reads it as no choice at all.
+export const NO_STAGE = "auto";
+const RESERVED = new Set([...FIXED_STAGES.map(([id]) => id), NO_STAGE]);
 
 // Settings' stages as stages: an id (from the name when it has none), a name, and a theme colour. Nothing usable is the
 // default three, since a task needs somewhere to come back to. An id is a slug of at most 32 characters, as state.js
@@ -28,7 +31,8 @@ export function manualStages(stages) {
   for (const s of Array.isArray(stages) ? stages : []) {
     const name = String(s?.name ?? s?.id ?? "").trim();
     const id = String(s?.id ?? name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/g, "");
-    // In progress, Offline and To do are not a task's to choose, and a second stage with an id would be ambiguous.
+    // In progress, Offline, To do and the cleared choice are not a task's to choose, and a second stage with an id
+    // would be ambiguous.
     if (!name || !id || RESERVED.has(id) || out.some((o) => o.id === id)) continue;
     out.push({ id, name, color: String(s?.color ?? "").trim() || "dim" });
   }
@@ -89,25 +93,37 @@ const finished = (item) => item?.stateType === "completed" || item?.stateType ==
 // A task whose PR is merged has nothing left to wait for: it stays in the manual stages, even without an agent.
 const merged = (task) => task.pr?.state === "merged";
 
+// The window a stage chosen by hand holds a task with no agent, from settings' `holdHours`: 0 holds it not at all, and
+// anything that isn't a number of hours is the default. Milliseconds, as the times it is compared with are.
+export const DEFAULT_HOLD_HOURS = 24;
+export const holdWindow = (hours) => 3_600_000 * (typeof hours === "number" && Number.isFinite(hours) && hours >= 0 ? hours : DEFAULT_HOLD_HOURS);
+
 // The agents' states come first, the most pressing one winning (an agent on an offline machine has none): an agent that needs you makes the task In progress
 // and marked `needsYou`, which lists it ahead of the rest there; else a working agent makes it In progress.
 // Otherwise any manual stage you put it in but the first holds, until an agent works again: what it did then is to
-// review, so the task comes back to the first one. Without agents it stays where you put it. Otherwise the first with
-// an agent (idle, or finished), or the first when its PR is merged even without an agent; To do otherwise.
+// review, so the task comes back to the first one. A task with no agent left keeps that stage for the window only, and
+// then stands where it would without a choice; `NO_STAGE`, which is "Use its own stage", is that without one.
+// Otherwise the first with an agent (idle, or finished), or the first when its PR is merged even without an agent; To
+// do otherwise.
 // manual: the manual stages' ids, in order. chosen: { stage, at }; an agent whose state changed after `at` has worked
-// since. A bare stage (how it was first stored) has no time and holds. A stage the settings no longer have is the first
-// one, and the task is movable there as in any stage you put it in: a task whose stage was taken away comes back to
-// it, with or without agents.
-function stageOf(agents, chosen, manual, merged = false) {
-  const at = (stage, movable = false, needsYou = false) => ({ stage, movable, needsYou });
+// since. A bare stage (how it was first stored) has no time and holds, but is older than any window. A stage the
+// settings no longer have is the first one, and the task is movable there as in any stage you put it in: a task whose
+// stage was taken away comes back to it, with or without agents. `chosen` in the answer is the stage a choice of yours
+// put it in being the one it stands in, so there is one to take off with "Use its own stage".
+function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), holdMs = holdWindow() } = {}) {
+  const [stored, since] = typeof chosen === "string" ? [chosen, Infinity] : [chosen?.stage, chosen?.at ?? 0];
+  const picked = stored === NO_STAGE ? undefined : stored;
+  const at = (stage, movable = false, needsYou = false) => ({ stage, movable, needsYou, chosen: Boolean(picked) && picked === stage });
   // An agent on a machine that is offline says nothing now: what Herdr last heard of it doesn't count.
   const here = agents.filter((a) => !a.offline);
   if (here.some((a) => a.status === "blocked")) return at("progress", false, true);
   if (here.some((a) => a.status === "working")) return at("progress");
-  const [picked, since] = typeof chosen === "string" ? [chosen, Infinity] : [chosen?.stage, chosen?.at ?? 0];
   if (picked && !manual.includes(picked)) return at(manual[0], true);
   const stage = picked ?? manual[0];
-  if (manual.indexOf(stage) > 0 && agents.every((a) => (a.since ?? 0) <= since)) return at(stage, true);
+  // A live agent that has not worked since holds the stage where you put it; with none left the choice holds for the
+  // window and no longer.
+  const held = agents.length ? agents.every((a) => (a.since ?? 0) <= since) : Number.isFinite(since) && now - since < holdMs;
+  if (manual.indexOf(stage) > 0 && held) return at(stage, true);
   if (merged) return at(manual[0], true);
   if (agents.length && !here.length) return at("offline");
   return here.length ? at(manual[0], true) : at("todo");
@@ -158,14 +174,18 @@ const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0
 // task whatever its branch, or with "none" to no task but its own. closed: the agents Herdr no longer runs, as the sidebar last
 // saw them ({ address, app, program, programKey, icon, tint, space, spaceName, tab, tabName, machine, label, cwd, branch, repo, link }).
 // git: { <repo key>: { branch, upstream, ahead, behind, changed } } as cc-sync reads it, keyed like repos. stages: settings'
-// manual stages, as manualStages returns them.
+// manual stages, as manualStages returns them. holdHours: how long a stage chosen by hand holds a task with no agent.
 export function buildTasks(data, live) {
   const gh = data.github ?? {};
   // A task put in a stage the settings no longer have is in the first one.
   const manual = manualStages(data.stages).map((s) => s.id);
   // The tasks you starred, which lead their stage.
   const stars = new Set(Array.isArray(data.starred) ? data.starred : []);
-  const day = today(data.now ?? Date.now());
+  const now = data.now ?? Date.now();
+  const day = today(now);
+  const holdMs = holdWindow(data.holdHours);
+  // Where every task stands: one clock and one window for them all.
+  const stand = (agents, chosen, isMerged) => stageOf(agents, chosen, manual, { merged: isMerged, now, holdMs });
   // Settings' ignore list names tasks by key, short (fiber#931) or with the owner (nervosnetwork/fiber#931).
   const ignore = (Array.isArray(data.ignore) ? data.ignore : []).map((key) => String(key).trim().toLowerCase());
   const ignored = (item) => Boolean(item) && ignore.some((key) => named(item, key));
@@ -225,7 +245,7 @@ export function buildTasks(data, live) {
     task.prs = found.filter((p, n) => found.findIndex((q) => q.url === p.url) === n)
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
-    Object.assign(task, stageOf(agents, data.chosen?.[task.key], manual, merged(task)),
+    Object.assign(task, stand(agents, data.chosen?.[task.key], merged(task)),
       { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams), parent: null, children: [] });
     task.rank = rank(task, day);
     return task;
@@ -256,8 +276,8 @@ export function buildTasks(data, live) {
     if (!parent.children.length) continue;
     const family = [...parent.agents, ...parent.children.flatMap((child) => child.agents)];
     // Where a child stands on its own, for its mark: its agents, or its merged PR when it has none.
-    const own = new Map(parent.children.map((child) => [child, stageOf(child.agents, undefined, manual, merged(child)).stage]));
-    const base = stageOf(family, data.chosen?.[parent.key], manual, merged(parent));
+    const own = new Map(parent.children.map((child) => [child, stand(child.agents, undefined, merged(child)).stage]));
+    const base = stand(family, data.chosen?.[parent.key], merged(parent));
     let stage = base.stage, movable = base.movable;
     // Without an agent of its own, a parent is as far along as its children: the earliest manual stage any of them
     // stands in, once none of their agents is working.
@@ -313,7 +333,8 @@ export function nextStar(prev, key, on) {
 }
 
 // Shared "cc.stage" once `key` is put in `stage` at `at`. The first manual stage is kept as a stage too, not as no
-// entry: with settings' `sync` it has to beat an older later stage another host still has. With `live` (the keys of the
+// entry: with settings' `sync` it has to beat an older later stage another host still has, and `NO_STAGE` is kept the
+// same way, being the choice a task's own stage was given back. With `live` (the keys of the
 // tasks there are), those of tasks that are gone (a closed tab, a finished issue) drop out. A bare stage gets a time,
 // from which an agent's work ends it.
 export function nextStage(prev, key, stage, live, at) {
@@ -347,7 +368,7 @@ export function carryStage(prev, { key, to, stage, others, manual, live, at }) {
 // with no children is, must not come back with the choice it lost, so no entry is pruned.
 export function resetStage(prev, { was, siblings, agents, manual, at }) {
   const left = entryOf(prev, was);
-  if (!left.stage || left.stage === manual[0] || siblings || agents || left.at > at) return prev;
+  if (!left.stage || left.stage === manual[0] || left.stage === NO_STAGE || siblings || agents || left.at > at) return prev;
   return nextStage(prev, was, manual[0], null, at);
 }
 

@@ -66,6 +66,26 @@ test("a stage of its own is any slug the settings give it, and nothing else", ()
   assert.equal(merge(mine, theirs).stage["linear:A-1"].stage, "qa");
 });
 
+test("a choice cleared by hand is a stage like any other: it merges by its time and is never dropped", () => {
+  // "auto" is the id cc-tasks writes for "Use its own stage".
+  const cleared = state({ "linear:A-1": { stage: "auto", at: 300 }, "linear:A-2": "auto" });
+  assert.deepEqual(cleared.stage, { "linear:A-1": { stage: "auto", at: 300 }, "linear:A-2": { stage: "auto", at: 0 } });
+  // It beats a stage another app chose earlier, from either side, and a later choice of theirs beats it.
+  assert.equal(merge(state({ "linear:A-1": { stage: "ready", at: 100 } }), cleared).stage["linear:A-1"].stage, "auto");
+  assert.equal(merge(state({ "linear:A-1": { stage: "shipped", at: 200 } }), cleared).stage["linear:A-1"].stage, "auto");
+  assert.equal(merge(cleared, state({ "linear:A-1": { stage: "shipped", at: 400 } })).stage["linear:A-1"].stage, "shipped");
+});
+
+test("a cleared choice reaches another app, and stays", async () => {
+  const a = app({ "cc.stage": { "jira:SC-1": { stage: "auto", at: 300 } } });
+  const b = app({ "cc.stage": { "jira:SC-1": { stage: "ready", at: 100 } } });
+  await round(b);
+  await round(a, [b]);
+  await round(b, [a]);
+  for (const x of [a, b]) assert.deepEqual(x.get("cc.stage"), { "jira:SC-1": { stage: "auto", at: 300 } });
+  assert.deepEqual(parseFile(a.text(), NOW).stage, { "jira:SC-1": { stage: "auto", at: 300 } });
+});
+
 test("parents: the later choice wins, and No parent is a choice too", () => {
   const a = state({}, { "linear:A-2": "linear:A-1" }, { "linear:A-2": 100 });
   const b = state({}, { "linear:A-2": "linear:A-3" }, { "linear:A-2": 200 });
