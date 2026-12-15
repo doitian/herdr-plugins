@@ -4,12 +4,12 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULTS } from "./mods/cc-sync/settings.js";
+import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,6 +17,7 @@ const app = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app"
 const LAYOUT = "command-center";
 const MARKER = ".cc-managed";
 const SETTINGS = join(app, "command-center.json");
+const SETTINGS_BEFORE = `${SETTINGS}.before-command-center`;
 const THEMES = join(app, "themes");
 const PROGRAMS_STATE = join(app, "command-center-programs.json");
 const KEY_SECTION = `layout:${LAYOUT}`;
@@ -86,6 +87,28 @@ function copyLookChoices() {
   if (!settings.layouts?.main || settings.layouts[LAYOUT]) return;
   settings.layouts[LAYOUT] = { ...settings.layouts.main };
   writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+}
+
+// The settings file follows this version's options: one it gained is added with its default, and one it no longer has
+// is taken out, so a new option appears without editing the file. It holds API tokens, so only you can read it, and a
+// file that has to lose an option is kept beside it first. A file that doesn't parse is left alone, rather than losing
+// its tokens.
+function settleFile() {
+  if (!existsSync(SETTINGS)) { writeFileSync(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n", { mode: 0o600 }); console.log(`  wrote default settings to ${SETTINGS}`); return; }
+  const before = readFileSync(SETTINGS, "utf8");
+  let current;
+  try { current = JSON.parse(before); } catch (e) { console.log(`  settings: ${SETTINGS} doesn't parse (${e?.message ?? e}); left it as it is`); return; }
+  if (!current || typeof current !== "object" || Array.isArray(current)) { console.log(`  settings: ${SETTINGS} isn't a settings object; left it as it is`); return; }
+  const { settings, added, removed } = settleSettings(current);
+  // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
+  if (!added.length && !removed.length) return;
+  if (removed.length) { writeFileSync(SETTINGS_BEFORE, before, { mode: 0o600 }); chmodSync(SETTINGS_BEFORE, 0o600); }
+  writeFileSync(SETTINGS, JSON.stringify(settings, null, 2) + "\n");
+  chmodSync(SETTINGS, 0o600);
+  const said = [];
+  if (added.length) said.push(`added ${added.join(", ")}`);
+  if (removed.length) said.push(`removed ${removed.join(", ")}`);
+  console.log(`  settings: ${said.join("; ")}${removed.length ? `; the file before kept as ${basename(SETTINGS_BEFORE)}` : ""}`);
 }
 
 // Herdr starts Cursor as `agent`. The grok-build cask installs that name too, as another name for Grok, and then
@@ -219,8 +242,7 @@ for (const t of themes) {
 }
 console.log(`  ${themes.length} theme${themes.length === 1 ? "" : "s"}: ${themes.join(", ")}`);
 
-// An existing settings file is never touched. It holds API tokens, so only you can read it.
-if (!existsSync(SETTINGS)) { writeFileSync(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n", { mode: 0o600 }); console.log(`  wrote default settings to ${SETTINGS}`); }
+settleFile();
 copyLookChoices();
 fixCursor(true);
 
