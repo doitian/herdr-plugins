@@ -48,6 +48,13 @@ export function typedName(typed, draft) {
   return mine && mine !== String(draft ?? "").trim() ? mine.replace(/\s+/g, "-") : "";
 }
 
+// Whether the branch field has been changed from the name it was given, an emptied field included: what is in it is the
+// person's then, so an agent's answer is nobody's — even if the field happens to hold the given name again by the time
+// the answer arrives.
+export function branchEdited(field, draft) {
+  return String(field ?? "").trim() !== String(draft ?? "").trim();
+}
+
 // What the branch field takes from an answer cc-sync published for its ask: the answer's name as a branch
 // (agentBranch), only while the dialog still waits for that ask (`ask`, { id, at, until, item }), on step 1 of that same
 // item, before the ask's deadline, and while the field still holds the name it was given — a name typed in it, an
@@ -58,6 +65,6 @@ export function branchAnswer({ answer, ask, item, field, draft, step, lowercase 
   if (step !== 1 || ownBranch(item) || !ask?.id || answer?.id !== ask.id) return "";
   if (ask.until && Date.now() > ask.until) return "";
   if (!item || item.provider !== ask.item?.provider || item.identifier !== ask.item?.identifier) return "";
-  if (String(field ?? "").trim() !== String(draft ?? "").trim()) return "";
+  if (branchEdited(field, draft)) return "";
   return agentBranch(answer.name, item, lowercase);
 }

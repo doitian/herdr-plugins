@@ -60,6 +60,14 @@ test("an unusable answer is dropped, so the derived name stays", () => {
   assert.equal(agentBranch("add-user-export", sc), "");
   assert.equal(agentBranch("feature/sc-1-add-user-export", sc), "");
   assert.equal(agentBranch("sc-2-add-user-export", sc), "");
+  // The cut lands on a dash, and the key has a dash of its own: an answer whose only dash before the cut is the key's
+  // (a slash, then one long segment) is no name rather than the key's first word.
+  const sc1120 = jira("SC-1120", "Add user export");
+  assert.equal(agentBranch(`SC-1120/${"a".repeat(40)}-rest`, sc1120), "");
+  // A cut that keeps the key is a name: the key, the slash, and what fits — and asking again gives that same name.
+  const slashed = agentBranch(`SC-1120/${"a".repeat(30)}-rest`, sc1120);
+  assert.equal(slashed, `sc-1120/${"a".repeat(30)}-rest`);
+  assert.equal(agentBranch(slashed, sc1120), slashed);
   // A name git doesn't take is none either.
   assert.equal(agentBranch("sc-1-add..b", sc), "");
   assert.equal(agentBranch("sc-1-add.lock", sc), "");
@@ -78,7 +86,7 @@ test("the key's case follows settings' branch, and only the key ever keeps it", 
 });
 
 test("a name already cleaned is the same name, whichever case settings give the key", () => {
-  const answers = ["sc-1-add-user-export", "SC-1-Add-User-Export", "`Branch: sc-1-add user export`", "sc-1-", "no key here"];
+  const answers = ["sc-1-add-user-export", "SC-1-Add-User-Export", "`Branch: sc-1-add user export`", "sc-1-", "no key here", "sc-1/fix-redirect"];
   for (const lowercase of [true, false]) {
     for (const answer of answers) {
       const once = agentBranch(answer, sc, lowercase);

@@ -4,7 +4,7 @@
 // agent's answer may replace the name while the field still holds it, and only then.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { branchAnswer, branchName, branchProblem, keyLowercase, typedName } from "../mods/cc-start/branch.js";
+import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, typedName } from "../mods/cc-start/branch.js";
 
 const jira = (identifier, title, more) => ({ provider: "jira", identifier, title, ...more });
 const linear = (identifier, title, more) => ({ provider: "linear", identifier, title, ...more });
@@ -140,6 +140,15 @@ test("an answer goes into the field only while the field still holds the name it
   // And an unusable answer leaves the derived name: no key, or punctuation a branch can't carry.
   assert.equal(take(given, { answer: answer("add-user-export") }), "");
   assert.equal(take(given, { answer: answer("sc-1-add.lock") }), "");
+});
+
+test("an emptied field, or anything changed in it, is the person's and drops the ask", () => {
+  assert.equal(branchEdited(given, given), false);
+  assert.equal(branchEdited(` ${given} `, given), false);
+  // An emptied field is a change like any other: the ask goes, so the answer can't come back over what you typed next.
+  assert.equal(branchEdited("", given), true);
+  assert.equal(branchEdited("my-own-name", given), true);
+  assert.equal(branchEdited(undefined, ""), false);
 });
 
 test("the name an answer puts in the field is the branch Start makes, in the case settings give the key", () => {

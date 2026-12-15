@@ -57,12 +57,16 @@ export function agentBranch(answer, item, lowercase = true, limit = 48) {
   const line = String(answer ?? "").split("\n").map((s) => s.trim()).find(Boolean) ?? "";
   const said = line.replace(/^(?:branch(?:\s*name)?\s*[:=-]\s*)/i, "").replace(/^[`'"*_]+|[`'"*_,;.]+$/g, "").trim();
   const key = branchKey(item, false), lower = key.toLowerCase();
+  // The answer carries the task's key at its start, or it is no name for this task.
+  const keyed = (name) => !lower || name === lower || name.startsWith(`${lower}-`) || name.startsWith(`${lower}/`);
   let name = said.toLowerCase().replace(/[^a-z0-9/_.-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-/._]+|[-/._]+$/g, "");
-  if (!name || (lower && name !== lower && !name.startsWith(`${lower}-`) && !name.startsWith(`${lower}/`))) return "";
-  // A branch reads short: the cut falls on a dash, so it never lands inside the key, which comes first.
+  if (!name || !keyed(name)) return "";
+  // A branch reads short: the cut falls on a dash where it can. The key has a dash of its own, so a cut inside it is a
+  // cut with no name left — asked about again rather than cut down to the key's first word.
   if (name.length > limit) {
     const at = name.lastIndexOf("-", limit - 1);
     name = (at > 0 ? name.slice(0, at) : name.slice(0, limit)).replace(/[-/._]+$/, "");
+    if (!keyed(name)) return "";
   }
   name = lowercase ? name : keyAsWritten(name, key);
   return branchProblem(name) ? "" : name;

@@ -109,7 +109,7 @@ const textOf = (answer, job) => (answer?.texts ?? [])
 // the dialog keeps the name the item and settings make.
 async function branchOf(item, settings) {
   const ai = settings.ai?.branch, lowercase = keyLowercase(item.identifier, settings.branch);
-  const r = await exec("node", [`${appHome()}/mods/cc-tasks/cc-task.mjs`, "branch", JSON.stringify({ ai, key: branchKey(item, lowercase), title: item.title })], { timeout: 60_000 }).catch(() => null);
+  const r = await exec("node", [`${appHome()}/mods/cc-tasks/cc-task.mjs`, "branch", JSON.stringify({ ai, key: branchKey(item, lowercase), title: item.title })], { timeout: 240_000 }).catch(() => null);
   let said = "";
   try { said = r?.code === 0 ? String(JSON.parse(r.stdout.trim().split("\n").pop()).branch ?? "") : ""; } catch {}
   const name = agentBranch(said, item, lowercase);
@@ -199,6 +199,9 @@ export class StartJobs {
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared(BRANCH_ASK, null);
     if (ownBranch(ask.item)) return setShared(BRANCH_ASK, null);
     cx.spawn(async (cx) => {
+      // Gone on without it since this was queued (Next, a field edit, Cancel, Esc), or past the deadline: no run is
+      // spent on an answer nobody waits for.
+      if (shared(BRANCH_ASK)?.id !== ask.id || (ask.until && Date.now() > ask.until)) return cx.notify();
       const made = host.settings.demo ? { name: "", error: "" } : await branchOf(ask.item, host.settings);
       // Worth answering only while the ask is still the dialog's and before it gave up: an answer nobody waits for is
       // dropped here, so a late one never reaches the field.

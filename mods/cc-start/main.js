@@ -8,7 +8,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
-import { branchAnswer, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
+import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 
@@ -103,9 +103,11 @@ export default class Start extends View {
     this.branch = InputState.new({ placeholder: "the branch to make", value: branchName(item, keyLowercase(item.identifier, shared("cc.settings")?.branch)) ?? "" });
     this.branchDraft = this.branch.value();
     // The ask for the agent's branch name while this dialog waits for it ({ id, at, until, item }), else null: going on
-    // without the answer, or a name typed in the field, sets it back to null, which is what ignores a late answer.
+    // without the answer, or any change to the field, sets it back to null, which is what ignores a late answer.
     this.branchAsk = null;
-    this.branch.on("change", (_e, cx) => { if (typedName(this.branch.value(), this.branchDraft)) this.dropBranchAsk(); cx.notify(); });
+    // Any change of the field is the person's, an emptied one included, and the answer is nobody's from then on: it is the
+    // name it was given that the answer may replace, not what sits there after an edit.
+    this.branch.on("change", (_e, cx) => { if (branchEdited(this.branch.value(), this.branchDraft)) this.dropBranchAsk(); cx.notify(); });
     // No `rows`: the 240 px box below is its height, and a rows count on top of that leaves the message's last line
     // out of reach when the box is scrolled to the end.
     this.message = TextareaState.new({ placeholder: "Reading the issue…" });
