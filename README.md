@@ -367,9 +367,11 @@ readable only by you, when it's missing, and on every install brings it up to da
 the file doesn't are added with their defaults, the ones it no longer has are taken out, and it prints which it added
 and which it removed. Nothing you set is changed: a value stays as it is, a list (`stages`, `ignore`,
 `jira.customFields`) is taken whole, and the two maps whose keys are yours, `models` (one per agent) and
-`branch.overrides` (one per ticket prefix), never gain or lose a key. A file that has to lose an option is kept beside
-it as `command-center.json.before-command-center` first; a file that doesn't parse is left as it is, and the sidebar
-says so. Tokens stay in this file: mods other than `cc-sync` see only whether a source is ready.
+`branch.overrides` (one per ticket prefix, when the settings have a `branch`), never gain or lose a key. A file that has
+to lose an option is kept beside it as `command-center.json.before-command-center` first, 0600 like the file itself,
+and a later install that has to take something out replaces that copy, as the themes' copies are; a file that doesn't
+parse is left as it is, and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see only whether a
+source is ready.
 
 | Key | Default | |
 |---|---|---|
@@ -435,8 +437,8 @@ new, then twice as long after each run in a row that failed or brought nothing n
 
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`), and of how an install brings `command-center.json` up to date
-(`mods/cc-sync/settings.js`). `node scripts/check-syntax.mjs` checks that every JavaScript
-and JSON file parses.
+(`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home). `node scripts/check-syntax.mjs`
+checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26
 on Ubuntu and Node 24 on Windows.
