@@ -193,6 +193,37 @@ test("a stage you put a task in holds a task with no agents for a window, then i
   assert.deepEqual([bare.stage, bare.chosen], ["todo", false]);
 });
 
+test("a choice of the first manual stage holds a task with no agents for the window too", () => {
+  const HOUR = 3_600_000, now = 1_000_000_000;
+  // of: how long ago the first stage was chosen, then the agents on the task (none).
+  const of = (ago, more = {}) => {
+    const [task] = buildTasks({ now, linear: { issues: [linear("A-1")] }, repos: repos(1),
+      chosen: { "linear:A-1": { stage: "review", at: now - ago } }, ...more }, live());
+    return [task.stage, task.movable, task.chosen];
+  };
+  // In review is where you put it, with its own stage to go back to once the window is out: To do, with no PR.
+  assert.deepEqual(of(HOUR), ["review", true, true]);
+  assert.deepEqual(of(23 * HOUR), ["review", true, true]);
+  assert.deepEqual(of(25 * HOUR), ["todo", true, false]);
+  // Whichever stage comes first: a stage of your own holds the same way.
+  const stages = [{ id: "triage", name: "Triage" }, { id: "ready", name: "Ready" }];
+  const [triage] = buildTasks({ now, linear: { issues: [linear("A-1")] }, repos: repos(1), stages,
+    chosen: { "linear:A-1": { stage: "triage", at: now - HOUR } } }, live());
+  assert.deepEqual([triage.stage, triage.chosen], ["triage", true]);
+  // A merged PR would be there without a choice, and inside the window the choice is still yours to take off.
+  const [done] = buildTasks({ now, linear: { issues: [linear("A-1")] }, repos: repos(1), github: { prs: [prOf("a-1-x", "merged")] },
+    chosen: { "linear:A-1": { stage: "review", at: now - 23 * HOUR } } }, live());
+  assert.deepEqual([done.stage, done.chosen], ["review", true]);
+  // With a live agent the window plays no part: a first-stage choice is no choice of its own, so the task stands there
+  // as any task with an idle agent does, however old the entry is, and a working agent takes it back to In progress.
+  const idle = live(["idle", "a-1-x"]);
+  idle.agents[0].since = now - 1000;
+  const old = { now, linear: { issues: [linear("A-1")] }, repos: repos(1), stages,
+    chosen: { "linear:A-1": { stage: "triage", at: now - 25 * HOUR } } };
+  assert.deepEqual(buildTasks(old, idle).map((t) => [t.stage, t.chosen]), [["triage", true]]);
+  assert.deepEqual(buildTasks(old, live(["working", "a-1-x"])).map((t) => [t.stage, t.movable]), [["progress", false]]);
+});
+
 test("a task whose agents have all closed keeps the window too, and a live agent still holds its stage", () => {
   const HOUR = 3_600_000, now = 1_000_000_000;
   const data = (ago, more = {}) => ({ now, linear: { issues: [linear("A-1")] }, repos: repos(1),
@@ -548,8 +579,13 @@ test("settling the list moves both parents' stages, children arriving together i
   assert.deepEqual(tasks.map((t) => [t.item.identifier, t.stage]), [["A-1", "ready"], ["A-4", "todo"], ["A-2", "todo"], ["A-3", "todo"]]);
   const settled = settleStages(chosen, pending, tasks, ids, 300);
   assert.deepEqual(settled, { stage: { "linear:A-1": { stage: "review", at: 200 }, "linear:A-4": { stage: "ready", at: 200 } }, pending: {}, changed: true });
+  // A-1 stands in the first stage the reset wrote, inside the window its choice has; with no agent and no PR it is To do
+  // once that is out.
   assert.deepEqual(buildTasks({ now: 1_000, linear: { issues }, repos: repos(3), parents, chosen: settled.stage }, live()).map((t) => [t.item.identifier, t.stage]),
-    [["A-4", "ready"], ["A-2", "ready"], ["A-3", "ready"], ["A-1", "todo"]]);
+    [["A-1", "review"], ["A-4", "ready"], ["A-2", "ready"], ["A-3", "ready"]]);
+  const [back] = buildTasks({ now: 200 + 25 * 3_600_000, linear: { issues }, repos: repos(3), parents, chosen: settled.stage }, live())
+    .filter((t) => t.key === "linear:A-1");
+  assert.equal(back.stage, "todo");
   // No stage set at all yet: the carry makes the first.
   assert.deepEqual(settleStages(undefined, pending, tasks, ids, 300).stage, { "linear:A-4": { stage: "ready", at: 200 } });
 });

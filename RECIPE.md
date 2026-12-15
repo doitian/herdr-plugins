@@ -125,20 +125,20 @@ a summary of its agent's work.
   from settings' `stages`; the first is kept as `{stage: <its id>, at}`, `"review"` by default) holds while no
   agent's `since` is later than `at`: once one has worked again the task comes back to the first stage. On a task
   with no agent left (its agents all closed, or it never had one — a parent's are its family's, so a child's agents
-  hold it too) the choice holds for settings' `holdHours` (24) from `at`, and then the task stands where it would
-  without one: To do, or the first stage when its PR is merged. The list shows that on its next rebuild: Herdr renders
-  on what changed, not on a clock, so the release lands with the next agent state, fetch or click. A bare
-  stage, stored before choices had a time, is older than any window. `stageOf`'s answer carries `chosen`, whether the
-  stage the task stands in is the one a choice of yours put it there, which is when the row offers "Use its own stage":
+  hold it too) the choice holds for settings' `holdHours` (24) from `at` — the first stage included, where a live
+  agent's choice of it is no choice at all — and then the task stands where it would without one: To do, or the first
+  stage when its PR is merged. The list shows that on its next rebuild: Herdr renders on what changed, not on a clock,
+  so the release lands with the next agent state, fetch or click. A bare stage, stored before choices had a time, is
+  older than any window. `stageOf`'s answer carries `chosen`, whether the stage the task stands in is the one a choice
+  of yours put it there, which is when the row offers "Use its own stage":
   that writes `auto` (tasks.js' `NO_STAGE`) as the choice — the task stands as if it had none — rather than dropping
   the entry, so the time beats an older stage another host still has, and it stays a stage to `state.js` all the way
   through a merge. Something older that doesn't know `auto` reads it as a stage its settings lack, so the task stands
   in its first stage until a newer choice replaces it; a stale stage id from older settings still does that here, too.
   Otherwise the first stage with an agent (`idle` or `done`), To do without one. To do is movable like a stage of
   yours (`at("todo", true)`): picking one there is the same choice, so it holds and lapses under the same rule, and In
-  progress and Offline are the only answers that offer no stage. A stage the settings no longer list
-  puts the task in the first. A PR's state moves nothing. A group's heading says in `blocked` how many of its
-  tasks need you.
+  progress and Offline are the only answers that offer no stage. A stage the settings no longer list puts the task in
+  the first. A PR's state moves nothing. A group's heading says in `blocked` how many of its tasks need you.
 - Parents: the tracker's first (Linear `parent { identifier }`, Jira `fields.parent.key`, when that issue is
   listed), else shared `cc.parents` (`{child's key: parent's key}`, "" for No parent, with when each was chosen in
   `cc.parentsAt`), set from "Set parent…" (details, right-click

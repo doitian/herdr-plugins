@@ -101,8 +101,9 @@ export const holdWindow = (hours) => 3_600_000 * (typeof hours === "number" && N
 // The agents' states come first, the most pressing one winning (an agent on an offline machine has none): an agent that needs you makes the task In progress
 // and marked `needsYou`, which lists it ahead of the rest there; else a working agent makes it In progress.
 // Otherwise any manual stage you put it in but the first holds, until an agent works again: what it did then is to
-// review, so the task comes back to the first one. A task with no agent left keeps that stage for the window only, and
-// then stands where it would without a choice; `NO_STAGE`, which is "Use its own stage", is that without one.
+// review, so the task comes back to the first one. A task with no agent left keeps the stage you put it in, the first
+// one included, for the window only, and then stands where it would without a choice; `NO_STAGE`, which is "Use its
+// own stage", is that without one.
 // Otherwise the first with an agent (idle, or finished), or the first when its PR is merged even without an agent; To
 // do otherwise. A task in To do is movable by hand like one in a stage of yours: a stage you pick there is the same
 // choice, under the same rules, so it holds for its window and lapses when one of its agents works.
@@ -121,10 +122,12 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
   if (here.some((a) => a.status === "working")) return at("progress");
   if (picked && !manual.includes(picked)) return at(manual[0], true);
   const stage = picked ?? manual[0];
-  // A live agent that has not worked since holds the stage where you put it; with none left the choice holds for the
-  // window and no longer.
-  const held = agents.length ? agents.every((a) => (a.since ?? 0) <= since) : Number.isFinite(since) && now - since < holdMs;
-  if (manual.indexOf(stage) > 0 && held) return at(stage, true);
+  // A live agent that has not worked since holds the stage where you put it, the first one aside; with no agent left
+  // the choice holds for the window, the first stage included, and a task with no choice at all has no window.
+  const held = agents.length
+    ? manual.indexOf(stage) > 0 && agents.every((a) => (a.since ?? 0) <= since)
+    : Boolean(picked) && Number.isFinite(since) && now - since < holdMs;
+  if (held) return at(stage, true);
   if (merged) return at(manual[0], true);
   if (agents.length && !here.length) return at("offline");
   return here.length ? at(manual[0], true) : at("todo", true);

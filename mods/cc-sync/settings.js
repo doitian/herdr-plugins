@@ -102,6 +102,15 @@ function settle(current, defaults, at, added, removed) {
   return out;
 }
 
+// The settings the other mods read, as shared "cc.settings": what the file holds that they act on, and each source's
+// readiness beside its own settings (`sources`: { name: { ready } }). The tokens and keys stay out, and so does
+// everything only cc-sync uses.
+export function publishedSettings(s, { file = "", error = null, sources = {} } = {}) {
+  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models,
+    create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch,
+    ...Object.fromEntries(Object.entries(sources).map(([name, src]) => [name, { enabled: s[name]?.enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name]?.everyMin }])) };
+}
+
 export async function loadSettings(path) {
   let text;
   try { text = await fs.readFile(path, "utf8"); } catch { return { settings: withDefaults({}), error: null }; }

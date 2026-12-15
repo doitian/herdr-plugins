@@ -157,20 +157,20 @@ In progress, Offline and To do are the sidebar's own; the stages you move a task
 | Stage | A task is there when |
 |---|---|
 | In progress | one of its agents needs you (marked "needs you", and ahead of the stage's other tasks) or is working |
-| In review | its PR is merged, or it has agents and they are idle or have finished: the first of your stages, where a task is without a choice |
+| In review | its PR is merged, or it has agents and they are idle or have finished: the first of your stages, where a task is without a choice; or you put it there and its agents are gone, for `holdHours` |
 | Ready | you put it there |
 | Shipped | you put it there |
 | Offline | all its agents are on a machine that can't be reached now, and no PR of it is merged (shown only then, before To do) |
 | To do | it has no agent and no merged PR (and can still be moved by hand) |
 
 Pick **In review**, **Ready** or **Shipped** under "Move to" in the details, or in the right-click menu, on any
-task that isn't In progress or Offline; a task in To do has them too, so one that fell out of a stage can be put
-back. Every stage but the first holds until one of the task's agents works again: the task is then In progress, and
-when the agent stops it is back In review, since there is something new
-to review. A task with no agent left — its agents' tabs are closed, or it never had one — keeps the stage you put it
-in for settings' `holdHours` (24 hours), and after that stands where it would without a choice: To do, or In review
-when its PR is merged. That is how a ticket nobody is working on leaves Ready on its own; **Use its own stage**, beside
-the stages in the menu and under "Move to", takes the choice off at once and in every app this one is connected to.
+task that isn't In progress or Offline; a task in To do has them too, so one that fell out of a stage can be put back.
+Every stage but the first holds until one of the task's agents works again: the task is then In progress, and when
+the agent stops it is back In review, since there is something new to review. A task with no agent left — its
+agents' tabs are closed, or it never had one — keeps the stage you put it in, In review included, for settings'
+`holdHours` (24 hours), and after that stands where it would without a choice: To do, or In review when its PR is
+merged. That is how a ticket nobody is working on leaves Ready on its own; **Use its own stage**, beside the stages
+in the menu and under "Move to", takes the choice off at once and in every app this one is connected to.
 A merged PR puts a task whose agents aren't working in the first of your stages, or in the one you moved it to, so it
 can be reviewed and moved on when its agent's tab is gone; an open or closed PR moves nothing by itself, and a merged
 one moves nothing while an agent works.
