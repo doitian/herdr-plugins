@@ -3,7 +3,7 @@
 // a pick the filter hides is not highlighted, and an empty list has nothing to start in.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effectiveRepo } from "../mods/cc-start/repos.js";
+import { effectiveRepo, repoAt } from "../mods/cc-start/repos.js";
 
 const repo = (root) => ({ root, name: root.split("/").pop(), slugs: [] });
 
@@ -38,4 +38,34 @@ test("a pick on another host's repos, or one that is gone, is not a repo here", 
   assert.equal(effectiveRepo(REPOS, "/elsewhere/delta", null), ALPHA);
   // A repo with no root is no pick at all.
   assert.equal(effectiveRepo([{ root: null, name: "odd" }, BETA], null, null).root, null);
+});
+
+// Step 2 starts in the repo Next carried over, looked up in the list as it is now: a scan that publishes repos in
+// between must not move it, and one that drops it must leave nothing rather than someone else's repo.
+test("a scan publishing a repo ahead of the chosen one leaves the destination alone", () => {
+  const destination = { machine: null, root: BETA.root };
+  const later = [repo("/code/aaa-aardvark"), ALPHA, BETA, GAMMA];
+  assert.equal(repoAt(later, destination), BETA);
+  assert.equal(repoAt([ALPHA, BETA], destination).root, BETA.root);
+  // A repo the fallback would have picked first is not the destination.
+  assert.equal(repoAt(later, destination), repoAt(REPOS, destination));
+});
+
+test("a chosen root that vanishes leaves no destination", () => {
+  const destination = { machine: null, root: BETA.root };
+  assert.equal(repoAt([ALPHA, GAMMA], destination), null);
+  assert.equal(repoAt([], destination), null);
+  assert.equal(repoAt(undefined, destination), null);
+  assert.equal(repoAt(REPOS, null), null);
+  assert.equal(repoAt(REPOS, {}), null);
+});
+
+test("both the machine and the root have to match", () => {
+  const local = repo("/code/alpha"), remote = { ...local, machine: "builder" };
+  assert.equal(repoAt([local, remote], { machine: "builder", root: local.root }), remote);
+  assert.equal(repoAt([local, remote], { machine: null, root: local.root }), local);
+  assert.equal(repoAt([local, remote], { machine: "other", root: local.root }), null);
+  // A remote repo is not the local one of the same path, and a destination with no machine is the local one.
+  assert.equal(repoAt([local], { machine: "builder", root: local.root }), null);
+  assert.equal(repoAt([remote], { root: local.root }), null);
 });
