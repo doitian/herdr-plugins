@@ -221,7 +221,7 @@ export class StartJobs {
     const message = job.message?.trim() || textOf(answered, job) || textOf(await firstMessage(item, settings), job);
     let argv, copied = "";
     if (job.agent) {
-      const agent = agentArgv(job.agent, { mode: job.mode, model: job.model, effort: jobEffort(job), message });
+      const agent = agentArgv(job.agent, { model: job.model, effort: jobEffort(job), message });
       argv = setup ? setupArgv(repo.main, setup, agent, on ? await windowsOn(on) : windowsHost()) : agent;
     } else {
       // A shell gets no first message: the prompt goes to the clipboard of the machine the shell opens on.
