@@ -85,6 +85,23 @@ a summary of its agent's work.
   for Linear a Team field and a chip per team, for Jira Project and Type fields and chips Story, Task, Bug, Chore
   where the project has them; a Title field; a 270 px Description box; a line saying what happens (or "Drafting from
   the agent's transcript…", "Creating…", or the error in `blocked`); Draft again, Cancel, Create in Linear/Jira.
+- **Standup**, a 780 px dialog:
+  - **Header:** "Standup", chips Last 24 h (settings' `standup.hours`), Last 72 h and Since the last one, the window
+    and when the standup shown was made, a zoom button (`zoom.svg`, `unzoom.svg` while zoomed) and Esc. Zoomed, it is a
+    94% × 92% dialog. A dialog can't be resized, so the button opens a new one and closes itself, handing over the
+    window chip, unfolded rows, typed times and ticks, and sent jobs; localStorage `standupZoom` remembers the choice.
+  - **Body:** it scrolls when the window is short. Under STANDUP, with **Copy** in `accent`, the standup as
+    `TextView.markdown` on `raised` in a box of its own height that scrolls. It is made again from the rows in the
+    dialog, with the titles the trackers gave and the PRs linked (`linkPrs`). Under TIME SPENT, which a click folds
+    (localStorage `standupTable`; the report then takes the room), with all of the window's activity without overlaps
+    beside it, a
+    header row (Ticket, Active, You, Logged, To log), then a 34 px row per ticket: a 16 px tick box (only on a Jira
+    ticket that tracks time), a chevron, the key in `accent` (opens the ticket), the title, the three times, an 84 px
+    To log field (its border `blocked` while it doesn't read as a duration) or why there is none, then … ✓ ✗ once it
+    is sent. Unfolded, a line per span (`09:12–10:40 · Claude Code · on mac2 · branch`) and per commit. Other, for
+    agents on no ticket, comes last and has no tick.
+  - **Foot:** a line saying what Log will do, or what is happening or wrong, then Make again, Close and Log N
+    (primary).
 - **Start**, a 600 px dialog in two steps, "Step 1 of 2" beside Esc: the task's key, source and title, then the step's
   fields, then Cancel and Next (Cancel, Back and Start on the second step). The first step is where the work starts:
   WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
@@ -160,6 +177,25 @@ a summary of its agent's work.
   on a child.
 - Offline: an agent in a space whose machine's `machines()` layout is `unavailable` has no state; a task whose
   agents are all such is Offline, unless you put it in a stage after the first one.
+- Standup:
+  - **Making it:** `cc-task.mjs standup` (palette `cc-tasks.standup`, taken by the tab row's button copy, which opens
+    the dialog) runs `activity` on each ready machine (`at(on, …)`, over `hc exec` like `read`). That command finds
+    the Claude Code and pi transcripts with lines in the window and cuts them into pieces: one folder and branch each,
+    a subfolder counting as the session's own folder. Each piece has the minutes it was written in, your minutes, and
+    a 6000-character digest; with them come your commits (`git log --all --source`, once per repo, worktrees shared).
+  - **Which ticket:** `standup.js` gives each piece a ticket in this order: the folder's link by hand, then the task
+    the branch names (`onBranch`), then a key with a known prefix in the branch, then the task the sidebar has an agent
+    of that folder on. A folder two tasks share counts for neither.
+  - **The rows:** it builds spans (gap, pad, cut to the window, overlaps merged per ticket), drops the tasks
+    `standup.include` / `standup.exclude` leave out, and runs `ai.standup` once per ticket, four at a time, for done /
+    next / blockers. It writes `data/cc-standup/last.json` and `<date>.json`.
+  - **The Jira side:** the dialog asks cc-sync in `cc.worklog.request` → `cc.worklog.meta`. That is one `key in (…)`
+    search for `summary` and `timetracking` (tracking is the field being there, `{}` included), then your worklogs on
+    each ticket since the window opened (`/myself`, `worklog?startedAfter=`).
+  - **Logging:** Log appends `{ id, key, seconds, started, comment }` jobs to `cc.worklog.jobs`. cc-sync takes each
+    off the queue before it is sent, skips one matching a worklog you have (same seconds, `started` within 60 s), and
+    posts `worklog?adjustEstimate=auto` with `started` as local time with its offset and the comment as ADF. It answers
+    in `cc.worklog.results` by job id and toasts how it went; the dialog then reads the Jira side again.
 - Create ticket: `cc-task.mjs draft` (one Haiku run over the transcript) fills the title and description; Create
   posts a job to shared `cc.create.jobs`; `cc-sync` creates the issue assigned to you (Linear `issueCreate`, Jira
   `POST /rest/api/3/issue` with the description as ADF), labels the terminal `cc.task=<key>`, reads the source again

@@ -46,6 +46,19 @@ function shape(n) {
   };
 }
 
+// Issues by key, whatever their state or assignee: the Standup's tickets the sidebar no longer lists (finished since,
+// or someone else's), for their title, link and labels. A key Linear doesn't know is left out.
+export async function issuesByKey(key, ids) {
+  const out = {};
+  await Promise.all([...new Set(ids.filter(Boolean))].slice(0, 50).map(async (id) => {
+    try {
+      const { issue: n } = await gql(key, "query($id: String!) { issue(id: $id) { identifier title url state { name } labels { nodes { name } } } }", { id });
+      if (n) out[id] = { title: n.title ?? "", url: n.url ?? "", state: n.state?.name ?? "", labels: (n.labels?.nodes ?? []).map((l) => l.name) };
+    } catch { /* not one Linear knows, or not one you can see */ }
+  }));
+  return out;
+}
+
 // Every issue assigned to me that isn't completed or canceled. completed/canceled are filtered here, not in the
 // query, so a Linear schema change in the filter can't empty the list.
 export async function openIssues(key) {

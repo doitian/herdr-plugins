@@ -1,7 +1,7 @@
 // The layout's background worker, in the 8 px strip under the terminals (always shown, so always running; it draws
 // nothing). It is the only fetcher: Linear, Jira and GitHub go to shared "cc.linear", "cc.jira" and "cc.github",
-// the repos behind the open terminals to "cc.repos". It also runs Start's jobs and, with settings' `sync`, keeps
-// the stages chosen by hand and Set parent the same on every host.
+// the repos behind the open terminals to "cc.repos". It also runs Start's jobs, logs the Standup dialog's time on Jira
+// and, with settings' `sync`, keeps the stages chosen by hand and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
 import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines, window as appWindow } from "herdr";
@@ -13,6 +13,7 @@ import { DEFAULTS, withDefaults, loadSettings, publishedSettings } from "./setti
 import { repoOf, remotesOf, gitState, windowsHost } from "./git.js";
 import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
+import { WorklogJobs } from "./worklog.js";
 import { StateSync } from "./sync.js";
 import { backoff } from "./backoff.js";
 import { hostInfo, hostSettings } from "./hosts.js";
@@ -63,6 +64,7 @@ export default class Sync extends View {
     this.scanAsked = shared("cc.repos.scan") ?? 0;
     this.jobs = new StartJobs();
     this.creating = new CreateJobs();
+    this.worklogs = new WorklogJobs();
     this.stateSync = new StateSync({ get: shared, set: setShared });
     if (checking()) return;
     // Settings first, then the rest: before they load, every source would look unconfigured.
@@ -148,6 +150,7 @@ export default class Sync extends View {
     if (!this.settings.demo) {
       waits.push(this.fetchDue(cx), this.stateSync.check(cx, this.settings.sync));
       this.creating.check(cx, this);
+      this.worklogs.check(cx, this);
     }
     this.wakeIn(cx, Math.min(...waits));
   }

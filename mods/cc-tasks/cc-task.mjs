@@ -13,7 +13,9 @@
 //                                 print it as JSON: {agent, cwd, terminal, on, title, notes?}
 //   cc-task.mjs prompt <json>     write an agent's first message from an issue, and print it as JSON: {title, issue}
 //   cc-task.mjs branch <json>     write a task's branch name from its title: {key, title}
-// summarize, draft, prompt and branch take `ai`: {agent, model, effort}, which program writes it and how (settings'
+//   cc-task.mjs standup <json>    what you and your agents did in a window, on every machine, per task: the time
+//                                 spent and a standup, written to <app home>/data/cc-standup/last.json (see standup())
+// summarize, draft, prompt, branch and standup take `ai`: {agent, model, effort}, which program writes it and how (settings'
 // `ai`), and run it on this computer. `on` names the machine (`hc machine ls`) a repo or an agent is on, null for this
 // one: the work there is this file's read, context and store, run by `hc exec --on` with this file's source on stdin.
 
@@ -56,10 +58,10 @@ function elsewhere(on, cmd, arg, seconds = 60) {
   return { code: r.error ? -1 : r.status, stdout: r.stdout ?? "", said: said.split("\n").pop() };
 }
 
-// A data command (read, context, store) where `on` says, with its answer.
-function at(on, cmd, arg) {
+// A data command (read, context, store, activity) where `on` says, with its answer.
+function at(on, cmd, arg, seconds) {
   if (!on) return DATA[cmd](arg);
-  const r = elsewhere(on, cmd, arg);
+  const r = elsewhere(on, cmd, arg, seconds);
   if (r.code !== 0) throw new Error(`${on}: ${r.said || `exit ${r.code}`}`);
   return JSON.parse(r.stdout.trim().split("\n").pop());
 }
@@ -148,7 +150,8 @@ const AGENTS = { "claude-code": ["Claude Code", claudeTranscript], claude: ["Cla
 const stripReminders = (s) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
 const resultText = (content) => (typeof content === "string" ? content : (content ?? []).map((x) => x.text ?? "").join("\n")).trim();
 
-// Both formats as one list of messages: { line, role, parts: [{ text } | { tool, id, input } | { result, id, ok, text }] }.
+// Both formats as one list of messages: { line, role, at, parts: [{ text } | { tool, id, input } | { result, id, ok, text }] },
+// `at` being when it was written (ms), and for Claude Code the folder and branch it was written in (`cwd`, `branch`).
 function readTranscript(file) {
   // Whole lines only: the last piece is "" or a line still being written, left for the next run.
   const lines = readFileSync(file, "utf8").split("\n").slice(0, -1);
@@ -165,7 +168,7 @@ function readTranscript(file) {
         else if (c.type === "tool_use") parts.push({ tool: c.name, id: c.id, input: c.input ?? {} });
         else if (c.type === "tool_result") parts.push({ result: true, id: c.tool_use_id, ok: !c.is_error, text: resultText(c.content) });
       }
-      messages.push({ line, role: o.type, parts });
+      messages.push({ line, role: o.type, at: Date.parse(o.timestamp ?? ""), cwd: o.cwd, branch: o.gitBranch, parts });
     } else if (o.type === "message" && o.message) {
       const m = o.message;
       if (m.role === "toolResult") parts.push({ result: true, id: m.toolCallId, ok: !m.isError, text: resultText(m.content) });
@@ -175,14 +178,14 @@ function readTranscript(file) {
           else if (c.type === "toolCall") parts.push({ tool: c.name, id: c.id, input: c.arguments ?? {} });
         }
       } else return;
-      messages.push({ line, role: m.role === "assistant" ? "assistant" : "user", parts });
+      messages.push({ line, role: m.role === "assistant" ? "assistant" : "user", at: Date.parse(o.timestamp ?? ""), parts });
     }
   });
   return { messages, lines: lines.length };
 }
 
 // The messages as short lines for the summarizer. Over budget: your first prompt, your latest ones (up to half), then the latest work.
-function digest(messages) {
+function digest(messages, budget = BUDGET) {
   const out = [], edits = new Set(), plans = new Set(), tools = new Map();
   for (const m of messages) {
     for (const p of m.parts) {
@@ -206,11 +209,11 @@ function digest(messages) {
     }
   }
   const keep = out.map(() => false);
-  let room = BUDGET;
+  let room = budget;
   const take = (n) => { if (!keep[n] && room > 0) { keep[n] = true; room -= out[n].s.length; } };
   const first = out.findIndex((x) => x.person);
   if (first >= 0) take(first);
-  for (let n = out.length - 1; n >= 0 && room > BUDGET / 2; n--) if (out[n].person) take(n);
+  for (let n = out.length - 1; n >= 0 && room > budget / 2; n--) if (out[n].person) take(n);
   for (let n = out.length - 1; n >= 0 && room > 0; n--) take(n);
   const text = out.flatMap((x, n) => keep[n] ? [x.s] : n && keep[n - 1] ? ["(…)"] : []).join("\n");
   return { text, edits: [...edits], plans: [...plans] };
@@ -234,6 +237,8 @@ function spawnAsync(cmd, args, { timeout, ...opts }) {
 // "opencode", model, effort }; nothing set is Claude Code with Haiku. Claude Code is held to the schema; pi and
 // OpenCode are asked for JSON, and their answer is read for it. Resolves to { out } or { why, raw }.
 async function ask(ai, prompt, schema) {
+  // A transcript can hold a NUL, which no program's arguments can.
+  prompt = prompt.replace(/\0/g, "");
   const agent = String(ai?.agent || "claude").toLowerCase().replace(/[^a-z]/g, ""), model = String(ai?.model ?? "").trim(), effort = String(ai?.effort ?? "").trim();
   const cwd = join(APP, "data", "cc-claude");
   mkdirSync(cwd, { recursive: true });
@@ -297,7 +302,70 @@ function store({ root, key, summary, error }) {
   return { stored: true };
 }
 
-const DATA = { read, context, store };
+// Every transcript on this computer with work in the window, each cut into pieces: runs of lines in one folder on one
+// branch. A piece has the minutes something was written in it (`at`), the minutes you wrote in it (`person`: your
+// prompts and answers) and a digest of what was said. pi writes no branch on its lines: its piece takes the branch its
+// folder is on now. Then your commits in the window, in each repo those folders are in, with the ref that reached them.
+const minutes = (times) => [...new Set(times.filter(Number.isFinite).map((ms) => ms - (ms % 60_000)))];
+const PIECE_BUDGET = 6000;
+
+function activity({ since, until = Date.now() }) {
+  const files = [];
+  const scan = (root, agent) => {
+    for (const d of list(root)) for (const f of list(join(root, d))) if (f.endsWith(".jsonl")) files.push([agent, join(root, d, f)]);
+  };
+  scan(join(CLAUDE_HOME, "projects"), "Claude Code");
+  scan(join(PI_HOME, "sessions"), "pi");
+  const branchOf = new Map();
+  const current = (cwd) => {
+    if (!branchOf.has(cwd)) branchOf.set(cwd, run("git", ["-C", cwd, "branch", "--show-current"]) ?? "");
+    return branchOf.get(cwd);
+  };
+  const sessions = [];
+  for (const [agent, file] of files) {
+    if (mtime(file) < since) continue;
+    let messages;
+    try { ({ messages } = readTranscript(file)); } catch { continue; }
+    const inWindow = messages.filter((m) => m.at >= since && m.at <= until);
+    if (!inWindow.length) continue;
+    // An agent that steps into a subfolder is still at work in the folder it started in.
+    const folder = (agent === "pi" ? firstLine(file)?.cwd : messages.find((m) => m.cwd)?.cwd) ?? "";
+    const runs = [];
+    for (const m of inWindow) {
+      const cwd = folder && (m.cwd ?? folder).startsWith(folder) ? folder : m.cwd ?? folder;
+      const named = agent === "pi" ? current(cwd) : m.branch ?? "", branch = named === "HEAD" ? "" : named;
+      const last = runs[runs.length - 1];
+      if (last && last.cwd === cwd && last.branch === branch) last.messages.push(m);
+      else runs.push({ cwd, branch, messages: [m] });
+    }
+    sessions.push({ agent, file, pieces: runs.map(({ cwd, branch, messages: ms }) => {
+      const { text, edits } = digest(ms, PIECE_BUDGET);
+      const person = ms.filter((m) => m.role === "user" && m.parts.some((p) => p.text && !p.result));
+      return { cwd, branch, at: minutes(ms.map((m) => m.at)), person: minutes(person.map((m) => m.at)), text, edits: edits.slice(0, 20) };
+    }) });
+  }
+  // Worktrees of one repo share its commits: each repo is read once, from the first of its checkouts.
+  const repos = new Map();
+  for (const s of sessions) for (const p of s.pieces) {
+    if (!p.cwd) continue;
+    const [top, common] = (run("git", ["-C", p.cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]) ?? "").split("\n");
+    if (top && common && !repos.has(common)) repos.set(common, top);
+  }
+  const commits = [];
+  for (const [common, top] of repos) {
+    const email = run("git", ["-C", top, "config", "user.email"]);
+    if (!email) continue;
+    const log = run("git", ["-C", top, "log", "--all", "--source", "-F", `--author=${email}`, `--since=${new Date(since).toISOString()}`,
+      `--until=${new Date(until).toISOString()}`, "--format=%H%x09%at%x09%S%x09%s"]);
+    for (const line of (log ?? "").split("\n").filter(Boolean)) {
+      const [hash, seconds, ref, ...subject] = line.split("\t");
+      commits.push({ cwd: top, repo: common.replace(/\/\.git$/, "").split("/").pop(), hash: hash.slice(0, 10), at: Number(seconds) * 1000, ref: ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, ""), subject: subject.join("\t") });
+    }
+  }
+  return { sessions, commits };
+}
+
+const DATA = { read, context, store, activity };
 
 const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
 const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
@@ -451,13 +519,87 @@ async function branch(t) {
   console.log(JSON.stringify({ branch: String(out.branch).trim() }));
 }
 
+const STANDUP = JSON.stringify({
+  type: "object", required: ["done", "next", "blockers"],
+  properties: {
+    done: { type: "array", items: { type: "string" } },
+    next: { type: "array", items: { type: "string" } },
+    blockers: { type: "array", items: { type: "string" } },
+  },
+});
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const STANDUP_TEXT = 40_000;
+
+// One task's part of the standup, from its transcripts, commits and the stages you moved it to; `row` is null-keyed for
+// the agents' work on no ticket.
+function standupPrompt(t, row, fmt) {
+  const pieces = row.pieces.filter((p) => p.text), share = Math.floor(STANDUP_TEXT / Math.max(1, pieces.length));
+  const moves = (t.stages ?? []).filter((s) => s.key === row.key).map((s) => `${clock(s.at)} moved to ${s.name}`);
+  return [
+    `You write one developer's standup from what they and their AI coding agents did ${row.key ? "on one ticket" : "outside any ticket"} in the last ${Math.round((t.until - t.since) / 3_600_000)} hours.`,
+    "- done: what was achieved, at most 5 items, outcome first (shipped, merged, fixed, decided, reviewed), not the steps taken to get there.",
+    "- next: what is left to do next, at most 3 items.",
+    "- blockers: what waits on someone or something else, at most 2; empty when nothing does.",
+    `Plain words, each item under 120 characters${row.key ? ", without the ticket key" : ", each saying which repo or folder it was in"}. Say only what the material below supports; never invent.`,
+    row.key ? `\nTicket: ${row.key} ${row.title}${row.state ? ` (${row.state})` : ""}` : "\nWork on no ticket.",
+    `\nTime active: ${fmt(Math.round(row.activeMs / 1000))}, of it with the developer at the keyboard: ${fmt(Math.round(row.youMs / 1000))}`,
+    `\nMoved in the sidebar: ${moves.join("; ") || "nothing"}`,
+    `\nCommits: ${row.commits.map((c) => `${clock(c.at)} ${c.repo} ${c.subject}`).join("; ") || "none"}`,
+    "\nTranscripts, in order:",
+    ...pieces.map((p) => `\n${p.agent}${p.machine ? ` on ${p.machine}` : ""} in ${p.cwd}${p.branch ? ` on ${p.branch}` : ""}, ${clock(p.spans[0][0])}–${clock(p.spans[p.spans.length - 1][1])}`
+      + `${p.edits.length ? `, files edited: ${p.edits.map((f) => f.split("/").pop()).join(", ")}` : ""}:\n${p.text.length > share ? `(…)\n${p.text.slice(-share)}` : p.text}`),
+  ].join("\n");
+}
+
+// What you and your agents did between `since` and `until`, on this computer and each machine in `machines`: each
+// task's time spent and its part of the standup (one run per task, four at a time, by settings' ai.standup), written to
+// <app home>/data/cc-standup/last.json and a copy by day, for the Standup dialog to read. t: { since, until, machines:
+// [null | name], tasks: [{ key, title, item }], links, homes, slugs, prefixes, stages: [{ key, name, at }], gapMinutes, padMinutes,
+// filter: { include, exclude }, prs: [{ number, repo, url }] (to link the PRs it names), ai }.
+async function standup(t) {
+  const { rows, standupMarkdown, formatDuration } = await import(new URL("./standup.js", import.meta.url));
+  const dir = join(APP, "data", "cc-standup"), lock = join(dir, ".lock");
+  if (existsSync(lock) && Date.now() - mtime(lock) < 10 * 60_000) throw new Error("A standup is already being written.");
+  writeAtomic(lock, String(process.pid));
+  try {
+    const hosts = [], missed = [];
+    for (const on of t.machines ?? [null]) {
+      try { hosts.push({ machine: on, ...at(on, "activity", { since: t.since, until: t.until }, 120) }); } catch (e) { missed.push(`${on ?? "this computer"}: ${e.message}`); }
+    }
+    const made = rows(hosts, { tasks: t.tasks ?? [], links: t.links ?? {}, homes: t.homes ?? {}, prefixes: t.prefixes ?? {}, slugs: t.slugs ?? {}, filter: t.filter ?? {},
+      since: t.since, until: t.until, gapMinutes: t.gapMinutes ?? 15, padMinutes: t.padMinutes ?? 5 });
+    const all = [...made.rows, ...(made.other ? [made.other] : [])];
+    let next = 0;
+    const work = async () => {
+      while (next < all.length) {
+        const row = all[next++];
+        if (!row.pieces.some((p) => p.text) && !row.commits.length) continue;
+        const { out, why } = await ask(t.ai, standupPrompt(t, row, formatDuration), STANDUP).catch((e) => ({ why: e.message }));
+        if (out) Object.assign(row, { done: out.done ?? [], next: out.next ?? [], blockers: out.blockers ?? [] });
+        else { row.error = why ?? "no answer"; missed.push(`${row.key || "Other"}: ${row.error}`); }
+      }
+    };
+    await Promise.all([work(), work(), work(), work()]);
+    const slim = (row) => row && { ...row, pieces: row.pieces.map(({ text, edits, ...p }) => p) };
+    const result = { since: t.since, until: t.until, madeAt: Date.now(), rows: made.rows.map(slim), other: slim(made.other), wallMs: made.wallMs,
+      markdown: standupMarkdown(made.rows, made.other, t.prs ?? []), prs: t.prs ?? [], missed };
+    const text = JSON.stringify(result, null, 2);
+    writeAtomic(join(dir, "last.json"), text);
+    writeAtomic(join(dir, `${day(t.until)}.json`), text);
+    console.log(missed.length ? `Written, leaving out ${missed.join("; ")}` : "Standup written.");
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
 function clear(t) {
   const dir = join(t.root, ".agents", "tasks", ".summary");
   for (const f of [`${t.key}.json`, `${t.key}.error`]) rmSync(join(dir, f), { force: true });
   console.log("Summary cleared.");
 }
 
-const COMMANDS = { notes: (t) => console.log(ensureNotes(t)), summarize, clear, draft, prompt: firstPrompt, branch };
+const COMMANDS = { notes: (t) => console.log(ensureNotes(t)), summarize, clear, draft, prompt: firstPrompt, branch, standup };
 // notes and clear are file work only: with `on` the whole command runs there.
 const FORWARD = new Set(["notes", "clear"]);
 
@@ -470,7 +612,7 @@ try {
     if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
   } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
   else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
-  else console.log("usage: cc-task.mjs notes <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json>");
+  else console.log("usage: cc-task.mjs notes <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;

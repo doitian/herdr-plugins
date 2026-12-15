@@ -38,6 +38,8 @@ export const DEFAULTS = {
     // The branch name written from the task's title while Start's dialog is open: a fast one, since it is one short line
     // and Start shows the derived name until it arrives.
     branch: { agent: "claude", model: "haiku", effort: "" },
+    // Each task's part of Tasks: standup, from its transcripts and commits in the window: one run per task.
+    standup: { agent: "claude", model: "haiku", effort: "" },
   },
   // Where "Create ticket" starts from: a Linear team's key, a Jira project's key and issue type. "" asks each time.
   create: { linear: { team: "" }, jira: { project: "", type: "Task" } },
@@ -52,6 +54,15 @@ export const DEFAULTS = {
   linear: { enabled: true, everyMin: 15, apiKey: "" },
   // Jira custom fields to show in a task's Properties, by their Jira name; a URL value opens on click.
   jira: { enabled: true, everyMin: 15, site: "", email: "", apiToken: "", jql: JIRA_JQL, customFields: ["PRD", "Tech Design"] },
+  // Tasks: standup. hours: the window it opens on. Activity is the times you and your agents wrote in transcripts:
+  // two less than gapMinutes apart are one span, each running padMinutes past its last; roundMinutes rounds the time
+  // it offers to log up. comment: a worklog's comment is the ticket's "done" lines (false: no comment). include and
+  // exclude choose the tasks it covers: rules { source, team, labels, repo }, each field optional — source linear, jira,
+  // github or none (work on no ticket); team the start of the key (a Linear team, a Jira project); labels any one of
+  // them; repo a GitHub repo. An include rule narrows only the source it names (all sources without one): only SOL
+  // issues labelled "work" from Linear is [{ "source": "linear", "team": "SOL", "labels": ["work"] }]. A task any
+  // exclude rule names is left out: [{ "source": "linear", "team": "LOG" }].
+  standup: { hours: 24, gapMinutes: 15, padMinutes: 5, roundMinutes: 15, comment: true, include: [], exclude: [] },
   // The stages chosen by hand and Set parent kept the same in every Herdr app this one is connected to (`hc machine
   // ls`) or that is connected to it: a minute after a round that brought something new, doubling while nothing changes
   // up to everyMin, and when the Tasks header's refresh is clicked. On unless enabled is false.
@@ -107,7 +118,7 @@ function settle(current, defaults, at, added, removed) {
 // everything only cc-sync uses.
 export function publishedSettings(s, { file = "", error = null, sources = {} } = {}) {
   return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models,
-    create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch,
+    create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch, standup: s.standup,
     ...Object.fromEntries(Object.entries(sources).map(([name, src]) => [name, { enabled: s[name]?.enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name]?.everyMin }])) };
 }
 

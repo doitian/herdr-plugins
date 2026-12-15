@@ -313,6 +313,78 @@ export async function createIssue(cfg, { project, type, title, description }) {
   return { identifier: out.key, url: `${siteUrl(cfg.site)}/browse/${out.key}` };
 }
 
+// A time as Jira's worklogs take and give it: local time with its offset, 2026-12-15T09:00:00.000+0800.
+// `offsetMin` is minutes east of UTC.
+export function jiraTime(ms, offsetMin = -new Date(ms).getTimezoneOffset()) {
+  const d = new Date(ms + offsetMin * 60_000), pad = (n, w = 2) => String(n).padStart(w, "0");
+  const sign = offsetMin < 0 ? "-" : "+", abs = Math.abs(offsetMin);
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
+    + `.${pad(d.getUTCMilliseconds(), 3)}${sign}${pad(Math.floor(abs / 60))}${pad(abs % 60)}`;
+}
+
+const accounts = new Map();
+async function myself(cfg) {
+  const site = siteUrl(cfg.site);
+  if (!accounts.has(site)) accounts.set(site, (await call(cfg, "/rest/api/3/myself")).accountId);
+  return accounts.get(site);
+}
+
+// Your worklogs on an issue that started at or after `sinceMs`: [{ id, started (ms), seconds }].
+async function myWorklogs(cfg, key, sinceMs, accountId) {
+  const out = [];
+  for (let page = 0; page < 5; page++) {
+    const data = await call(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}/worklog?startedAfter=${Math.max(0, Math.floor(sinceMs))}&startAt=${page * 1000}&maxResults=1000`);
+    const logs = data.worklogs ?? [];
+    for (const w of logs) if (w.author?.accountId === accountId) out.push({ id: w.id, started: Date.parse(w.started), seconds: w.timeSpentSeconds ?? 0 });
+    if (!logs.length || (page + 1) * 1000 >= (data.total ?? 0)) break;
+  }
+  return out;
+}
+
+// For the standup's time table, each of these issues: whether it tracks time (it has the `timetracking` field, which
+// is {} on one nothing is estimated or logged on yet, and missing where time tracking is off or not on its screens),
+// what is spent and left on it, and what you logged on it since `sinceMs`; with its title, state, labels and link for
+// the dialog's rows. A key Jira won't return is left out.
+export async function timeInfo(cfg, keys, sinceMs) {
+  const accountId = await myself(cfg);
+  const unique = [...new Set(keys.filter(Boolean))], found = new Map();
+  const read = async (chunk) => {
+    const data = await call(cfg, "/rest/api/3/search/jql", { method: "POST", body: JSON.stringify({ jql: `key in (${chunk.join(", ")})`, maxResults: 100, fields: ["summary", "status", "labels", "timetracking"] }) });
+    for (const i of data.issues ?? []) found.set(i.key, i.fields ?? {});
+  };
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50);
+    try { await read(chunk); } catch (e) {
+      if (!/answered 400\b/.test(e.message ?? "")) throw e;
+      for (const key of chunk) await read([key]).catch(() => null);
+    }
+  }
+  const issues = {};
+  for (const [key, fields] of found) {
+    const tracking = Object.hasOwn(fields, "timetracking"), tt = fields.timetracking ?? {};
+    const mine = tracking ? await myWorklogs(cfg, key, sinceMs, accountId) : [];
+    issues[key] = { title: fields.summary ?? "", state: fields.status?.name ?? "", labels: Array.isArray(fields.labels) ? fields.labels : [],
+      url: `${siteUrl(cfg.site)}/browse/${key}`, tracking, spentSeconds: tt.timeSpentSeconds ?? 0, remainingSeconds: tt.remainingEstimateSeconds ?? null,
+      estimateSeconds: tt.originalEstimateSeconds ?? null, mineSeconds: mine.reduce((sum, w) => sum + w.seconds, 0), mine };
+  }
+  return { accountId, issues };
+}
+
+// A worklog that is already the one asked for: yours, as long, starting within a minute of it. Logging is never sent
+// twice for one entry, even after a reload replays the job.
+export const sameWorklog = (logs, { seconds, started }) => logs.some((w) => w.seconds === seconds && Math.abs(w.started - started) <= 60_000);
+
+// Logs `seconds` of work on an issue from `started` (ms), with the remaining estimate lowered as Jira's own Log work
+// does. Skipped when you have that worklog already. { skipped } or { id }.
+export async function logWork(cfg, key, { seconds, started, comment }) {
+  if (!(seconds > 0)) throw new Error("nothing to log");
+  const accountId = await myself(cfg);
+  if (sameWorklog(await myWorklogs(cfg, key, started - 60_000, accountId), { seconds, started })) return { skipped: true };
+  const body = { timeSpentSeconds: seconds, started: jiraTime(started), ...(comment ? { comment: toAdf(comment) } : {}) };
+  const out = await call(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}/worklog?adjustEstimate=auto`, { method: "POST", body: JSON.stringify(body) });
+  return { id: out.id ?? "" };
+}
+
 // Sets an issue's parent, or with none clears it. Jira refuses one that isn't a level above the issue.
 export async function setParent(cfg, key, parent) {
   await call(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ fields: { parent: parent ? { key: parent } : null } }) });

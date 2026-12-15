@@ -233,7 +233,7 @@ hiding the sidebar while zoomed (the Tasks button, ⌘⌥T or ⌘⌃T) does too,
 show its terminal.
 The header's ↻ checks Linear, Jira and GitHub now and syncs stages and parents with the other Herdr apps, and the
 gear opens the settings file in a tab on this computer. The palette has "Tasks:
-zoom", "Tasks: show the list or hide the sidebar", "Tasks: refresh" and "Tasks: settings".
+zoom", "Tasks: show the list or hide the sidebar", "Tasks: refresh", "Tasks: settings" and "Tasks: standup" (see Standup).
 
 ### Between hosts
 
@@ -394,6 +394,80 @@ as rich text: headings, lists, checkboxes, code and links.
 
 Nothing in `~/.claude` is changed for this.
 
+## Standup
+
+**Tasks: standup** in the palette opens a dialog with what you and your agents did in the last 24 hours (`standup.hours`;
+**Last 72 h** for a Monday, or **Since the last one**), and the time spent on each ticket, ready to log on Jira.
+
+It reads every Claude Code and pi transcript written in the window, on this computer and on each machine `hc machine
+ls` can reach (that computer needs Node, not this mod), and your commits in the repos they worked in. Each run of
+transcript lines goes to the ticket:
+
+1. that its folder's agent is linked to by hand;
+2. that its branch names: a ticket finished since still counts, by its key's prefix;
+3. that the sidebar has an agent of that folder on.
+
+Work on no ticket is **Other**. Then one run per ticket (Haiku, `ai.standup`; a few cents in all, 15 s to 3 min) writes
+what was done, what is next and what blocks. The standup is that, put together as Markdown, with **Copy**.
+
+Each ticket's key is a Markdown link to the ticket, in its heading, before its blockers and wherever a line names a
+ticket of the report, `[SC-15153](https://…/browse/SC-15153)`; a key inside a longer one or a branch name
+(`sc-15153-fix`) is left alone. A PR it names is a Markdown link too, `[#4973](https://github.com/…/pull/4973)`. The number has to be called a PR in the line
+("PR #4973", "PRs #11, #14"), or the line has to name that PR's repo. The URL comes from the PRs cc-sync reads from
+GitHub (your 50 most recent and those that ask for your review), else from the ticket's own repo. A bare `#123`, such
+as a support ticket's number, stays as it is.
+
+The zoom button beside Esc opens the dialog over most of the window, for a long report, and it opens the same way next
+time. Its window, unfolded rows and the times you typed and ticked come with it. The **Time spent** heading folds the
+table, which gives its room to the report and says in one line how many tickets there are and what is ticked.
+
+The dialog shows the last standup made until you press **Make again**. One older than 12 hours is made again when it
+opens. Each is kept as `data/cc-standup/<date>.json` in the app home, `last.json` being the one shown. A ticket the sidebar
+doesn't list (finished, or someone else's) gets its title, link and labels from its tracker when the dialog opens, and
+an include rule's `labels` is checked then.
+
+**Time spent** has a row per ticket:
+
+- **Active** is when anything was written in its transcripts. Times less than `gapMinutes` (15) apart make one span,
+  and each span runs `padMinutes` (5) past its last time.
+- **You** is the same, counting your own prompts and answers only.
+- **Logged** is the time you logged on the ticket in the window.
+
+Two agents on one ticket at once count that time once. Agents on different tickets in parallel each count it, so the
+heading also gives all of the window's activity without overlaps.
+
+A Jira ticket that tracks time (it has Jira's `timetracking` field, even an empty one) has a tick and a **To log**
+field:
+
+- The field starts at Active less Logged, rounded up to `roundMinutes` (15). It is ticked when that is more than
+  nothing.
+- It takes `1h 30m`, `90m`, `1.5h` or a number of minutes.
+- **Log** makes one worklog per ticked ticket, as Jira's own Log work does. The worklog ends when the ticket's last
+  span did, lowers the remaining estimate, and has the ticket's "done" lines as its comment (`standup.comment: false`
+  for none).
+- A job leaves the queue before it is sent, and a worklog you already have (the same length, starting within a minute)
+  is never sent again, so a reload logs nothing twice.
+
+A chevron unfolds a row's spans and commits.
+
+`standup.include` and `standup.exclude` choose which tasks it covers, with rules `{ "source", "team", "labels", "repo"
+}`, each field optional:
+
+- `source` is `linear`, `jira`, `github` or `none` (work on no ticket);
+- `team` is the start of the key (a Linear team, a Jira project);
+- `labels` matches any one of them;
+- `repo` is a GitHub repo.
+
+An include rule narrows only the source it names (all sources, without one), and an exclude rule takes out what it
+names. Work on a task left out is dropped, not counted as Other:
+
+```json
+"standup": {
+  "include": [{ "source": "linear", "team": "SOL", "labels": ["work"] }],
+  "exclude": [{ "source": "linear", "team": "LOG" }]
+}
+```
+
 ## Settings
 
 `~/.config/herdr-app/command-center.json`, edited by hand (the gear opens it in your notes editor, in a tab on this
@@ -426,6 +500,7 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |
 | `sync` | `{ "enabled": true, "everyMin": 15 }` | the stages chosen by hand and parents the same in every connected Herdr app; `everyMin` is the longest wait between rounds: see Between hosts |
 | `stages` | In review, Ready and Shipped, with their colours | the stages you can move a task to by hand, in their order: see Tasks |
+| `standup` | `{ "hours": 24, "gapMinutes": 15, "padMinutes": 5, "roundMinutes": 15, "comment": true, "include": [], "exclude": [] }` | see Standup |
 | `holdHours` | `24` | how long, in hours, a stage you put a task in holds it once no agent is left on it, before it stands where it would without the choice; `0` holds it not at all: see Tasks |
 
 `ai` has one entry per thing written for you, each `{ "agent", "model", "effort" }`:
@@ -435,11 +510,12 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
   "summary": { "agent": "claude", "model": "haiku", "effort": "" },
   "ticket": { "agent": "claude", "model": "haiku", "effort": "" },
   "prompt": { "agent": "", "model": "", "effort": "" },
-  "branch": { "agent": "claude", "model": "haiku", "effort": "" }
+  "branch": { "agent": "claude", "model": "haiku", "effort": "" },
+  "standup": { "agent": "claude", "model": "haiku", "effort": "" }
 }
 ```
 
-`summary` is a task's summary, `ticket` the title and description Create ticket drafts, `prompt` the first
+`summary` is a task's summary, `standup` each ticket's part of the standup, `ticket` the title and description Create ticket drafts, `prompt` the first
 message Start's box shows, and `branch` the branch name Start's field shows while you read step 1: written from the
 task's title, the key as a branch carries it then a few words of the title, and only where the name is one Start
 derives, so a Linear issue's own branch name or a review's PR branch stands and nothing is written over it. It is
@@ -491,8 +567,8 @@ on Ubuntu and Node 24 on Windows.
 Neither Linear, Jira nor GitHub reads go through Claude or cost anything. Writes to a tracker are these: moving an issue
 into In Progress, which every Start of a Linear or Jira issue does while its state isn't one of the started types (one
 Linear `issueUpdate`, or the Jira workflow transition to the first started status), with no way to opt out; Create ticket
-(Linear `issueCreate`, or Jira `POST /issue`) and Set parent between two issues of one tracker (Linear `issueUpdate`, or
-Jira `PUT /issue`), which run when you ask.
+(Linear `issueCreate`, or Jira `POST /issue`), Set parent between two issues of one tracker (Linear `issueUpdate`, or
+Jira `PUT /issue`) and the Standup's Log (Jira `POST /issue/{key}/worklog`), which run when you ask.
 
 ## Credits
 

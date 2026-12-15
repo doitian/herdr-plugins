@@ -3,6 +3,7 @@
   "title": "Tasks",
   "palette": [
     { "title": "Tasks: show the list or hide the sidebar", "command": "cc-tasks.toggle", "group": "Tasks", "words": "sidebar list details issues linear jira github show hide" },
-    { "title": "Tasks: zoom", "command": "cc-tasks.zoom", "group": "Tasks", "words": "sidebar terminals enlarge maximize" }
+    { "title": "Tasks: zoom", "command": "cc-tasks.zoom", "group": "Tasks", "words": "sidebar terminals enlarge maximize" },
+    { "title": "Tasks: standup", "command": "cc-tasks.standup", "group": "Tasks", "words": "daily summary yesterday worklog log time spent jira" }
   ]
 }

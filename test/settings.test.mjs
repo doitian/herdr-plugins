@@ -142,3 +142,14 @@ test("the settings other mods read carry holdHours, as the file sets it", async 
   assert.equal(published.jira.apiToken, undefined);
   assert.equal(withDefaults({}).holdHours, DEFAULTS.holdHours);
 });
+
+test("the standup's settings and its writer are published, and its rules are lists taken whole", () => {
+  const file = defaults();
+  file.standup.include = [{ source: "linear", team: "SOL", labels: ["work"] }];
+  const { settings, added } = settleSettings(file);
+  assert.deepEqual(added, []);
+  assert.deepEqual(settings.standup.include, [{ source: "linear", team: "SOL", labels: ["work"] }]);
+  const published = publishedSettings(withDefaults(file));
+  assert.equal(published.standup.hours, 24);
+  assert.deepEqual(published.ai.standup, { agent: "claude", model: "haiku", effort: "" });
+});

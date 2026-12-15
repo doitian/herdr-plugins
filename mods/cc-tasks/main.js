@@ -6,12 +6,14 @@
 // cc-sync fetches; this reads shared state and Herdr's live data. With props { button: true } it is the Tasks button
 // at the end of the tab row instead; with props { menu: {…} } a task's popup menu (its Move button, or a right
 // click on it); with props { link: {…} } or { parent: {…} } the popup that links an agent to a task, or gives a
-// task a parent; with props { create: {…} } the dialog that makes a ticket for an agent that has none.
+// task a parent; with props { create: {…} } the dialog that makes a ticket for an agent that has none; with props
+// { standup: true } the Standup dialog: what you and your agents did, and the time spent per ticket to log on Jira.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, NO_STAGE } from "./tasks.js";
+import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
+import { MINUTE, parseDuration, formatDuration, roundUp, included, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
@@ -192,6 +194,31 @@ const browse = (url) => {
 const windowsHost = () => appWindow()?.platform === "windows" && !appSettings().wsl;
 
 const createTicket = (create) => openOverlay({ mod: "cc-tasks", kind: "dialog", width: 640, props: { create } });
+// Zoomed, the dialog takes most of the window, for a long report; it opens as it was last left. `carry` is what a
+// dialog zoomed in or out hands the one that replaces it: the window picked, the rows unfolded, the times typed.
+const STANDUP_ZOOM = "standupZoom";
+const openStandup = (carry = null) => {
+  const zoomed = localStorage.getItem(STANDUP_ZOOM) === "1";
+  return openOverlay({ mod: "cc-tasks", kind: "dialog", ...(zoomed ? { width: 0.94, height: 0.92 } : { width: 780 }), props: { standup: { zoomed, carry } } });
+};
+// The PRs GitHub gave cc-sync, yours and those that ask for your review, for the links in the standup.
+const knownPrs = () => {
+  const g = shared("cc.github") ?? {};
+  return [...(g.prs ?? []), ...(g.reviews ?? [])].filter((p) => p?.number && p.url).map((p) => ({ number: p.number, repo: p.repo, url: p.url }));
+};
+// cc-task.mjs standup writes it; the dialog shows the last one until you make another.
+const STANDUP_FILE = () => `${appHome()}/data/cc-standup/last.json`;
+// A standup older than this is made again when the dialog opens; a newer one is shown as it is, at no cost.
+const STANDUP_FRESH = 12 * 3_600_000;
+const clockOf = (ms) => new Date(ms).toTimeString().slice(0, 5);
+// A time of the window, with its day when that isn't today's: "Dec 14 19:38".
+const whenOf = (ms) => {
+  const d = new Date(ms);
+  return d.toDateString() === new Date().toDateString() ? clockOf(ms) : `${MONTHS[d.getMonth()]} ${d.getDate()} ${clockOf(ms)}`;
+};
+// What the standup's script needs of a tracker item: what onBranch and the include rules read, and what the row shows.
+const slimItem = (item) => ({ provider: item.provider, identifier: item.identifier, branchName: item.branchName, repo: item.repo, number: item.number,
+  branch: item.branch, title: item.title, url: item.url, state: item.state, labels: labelsOf(item).map((l) => l.name) });
 // The agent's icon from the app's program table: a one-color glyph in `color`, or a picture as it is.
 const pic = (a, size, color) => !a?.icon ? null
   : div().flex_none().when(Boolean(a.program ?? a.app), (el) => el.tooltip(a.program ?? a.app))
@@ -217,7 +244,8 @@ export default class Tasks extends View {
   }
 
   init(_props, cx) {
-    this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.link || props()?.parent ? "pick" : props()?.create ? "create" : "panel";
+    this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.link || props()?.parent ? "pick" : props()?.create ? "create"
+      : props()?.standup ? "standup" : "panel";
     this.known = this.seenStore();
     this.resuming = new Set();
     // The terminals resumes made: a second resume in the same folder must not find, and label, the first one's.
@@ -226,6 +254,7 @@ export default class Tasks extends View {
     this.settled = false;
     cx.spawn(async (cx) => { await cx.sleep(2000); this.settled = true; cx.notify(); });
     if (this.role === "create") this.initCreate(cx);
+    if (this.role === "standup") this.initStandup(cx);
     if (this.role === "pick") {
       this.query = "";
       this.at = 0;
@@ -243,6 +272,7 @@ export default class Tasks extends View {
           const c = await nextCommand();
           if (c === "toggle") cycleTasks(cx);
           if (c === "zoom") toggleZoom(cx);
+          if (c === "standup") openStandup();
           cx.notify();
         }
       });
@@ -512,6 +542,290 @@ export default class Tasks extends View {
     this.error = "";
   }
 
+  // The Standup dialog: the last standup made (one older than STANDUP_FRESH is made again at once), and for its Jira
+  // tickets what cc-sync says of their time tracking and the time you logged on them in the window.
+  initStandup(cx) {
+    const carry = props().standup?.carry ?? null;
+    this.handle = cx.focus_handle();
+    this.zoomed = Boolean(props().standup?.zoomed);
+    this.tableOpen = localStorage.getItem("standupTable") !== "closed";
+    this.span = carry?.span ?? "hours";
+    this.report = null;
+    this.generating = false;
+    this.error = "";
+    this.said = "";
+    // { <ticket key>: { input, ticked } } for the Jira tickets that track time, once cc-sync has said so.
+    this.logs = {};
+    // What the dialog this one replaced had typed and ticked: { <ticket key>: { value, ticked } }, put back once.
+    this.carried = carry?.logs ?? null;
+    this.unfolded = new Set(carry?.unfolded ?? []);
+    // The worklog jobs sent from here, by id, to their ticket.
+    this.sent = carry?.sent ?? {};
+    this.meta = null;
+    cx.spawn(async (cx) => {
+      await this.loadStandup(cx);
+      if (!carry && (!this.report || Date.now() - (this.report.madeAt ?? 0) > STANDUP_FRESH)) this.generate(cx);
+    });
+  }
+
+  zoomStandup() {
+    const logs = Object.fromEntries(Object.entries(this.logs).map(([key, l]) => [key, { value: l.input.value(), ticked: l.ticked }]));
+    localStorage.setItem(STANDUP_ZOOM, this.zoomed ? "0" : "1");
+    openStandup({ span: this.span, unfolded: [...this.unfolded], logs: { ...this.carried, ...logs }, sent: this.sent });
+    closeOverlay(props().overlay);
+  }
+
+  async loadStandup(cx) {
+    const text = await readTextFile(STANDUP_FILE()).catch(() => null);
+    let report = null;
+    try { report = text ? JSON.parse(text) : null; } catch { /* a file being written is read again after */ }
+    this.report = report;
+    this.logs = {};
+    this.askWorklogs(cx);
+    cx.notify();
+  }
+
+  // cc-sync reads the Jira side; the fields are made when it answers, with what is left to log: the time active less
+  // what you logged in the window, rounded up.
+  askWorklogs(cx) {
+    const rows = this.report?.rows ?? [];
+    const keys = rows.filter((r) => r.provider === "jira").map((r) => r.key);
+    const linear = rows.filter((r) => r.provider === "linear" && (r.unlisted || !r.title)).map((r) => r.key);
+    this.meta = null;
+    if (!keys.length && !linear.length) return;
+    const id = `${Date.now()}`;
+    this.metaId = id;
+    setShared("cc.worklog.request", { id, keys, linear, since: this.report.since });
+    cx.spawn(async (cx) => {
+      for (let i = 0; i < 240 && this.metaId === id; i++) {
+        const meta = shared("cc.worklog.meta");
+        if (meta?.id === id) {
+          this.meta = meta;
+          const round = (Number(shared("cc.settings")?.standup?.roundMinutes) || 0) * MINUTE;
+          for (const r of this.report.rows) {
+            const info = meta.issues?.[r.key];
+            if (!info?.tracking) continue;
+            const left = roundUp(Math.max(0, r.activeMs - info.mineSeconds * 1000), round), kept = this.carried?.[r.key];
+            const input = InputState.new({ placeholder: "0m", value: kept ? kept.value : left >= MINUTE ? formatDuration(left / 1000) : "" });
+            input.on("change", (_e, cx) => cx.notify());
+            this.logs[r.key] = { input, ticked: kept ? kept.ticked : left >= MINUTE };
+          }
+          this.carried = null;
+          return cx.notify();
+        }
+        await cx.sleep(250);
+      }
+    });
+  }
+
+  // What cc-task.mjs standup is asked: the window, the machines to read, and what the sidebar knows that ties a
+  // transcript to a task — the tasks, the agents' links by hand and the folders they work in, and their repos' remotes.
+  standupArgs() {
+    const settings = shared("cc.settings") ?? {}, s = settings.standup ?? {};
+    const until = Date.now(), hours = this.span === "72" ? 72 : Number(s.hours) > 0 ? Number(s.hours) : 24;
+    const since = this.span === "last" && this.report?.until ? this.report.until : until - hours * 3_600_000;
+    const tasks = this.allTasks(), byCwd = shared("cc.repos")?.byCwd ?? {};
+    const links = {}, homes = {}, slugs = {}, mixed = new Set(), shown = {};
+    for (const task of tasks) {
+      const key = task.item ? label(task.item) : null;
+      if (key) shown[task.key] = key;
+      for (const a of [...task.agents, ...(task.closed ?? [])]) {
+        if (!a.cwd) continue;
+        const where = `${a.machine ?? ""}:${a.cwd}`;
+        if (a.link) { if (links[where] && links[where] !== a.link) mixed.add(where); else links[where] = a.link; }
+        if (key) { if (homes[where] && homes[where] !== key) mixed.add(where); else homes[where] = key; }
+        const repo = byCwd[repoKey(a.cwd, a.machine)];
+        if (repo?.slugs) slugs[where] = repo.slugs;
+      }
+    }
+    // A folder two tasks' agents share says nothing of which one a transcript there was for.
+    for (const where of mixed) { delete links[where]; delete homes[where]; }
+    const stages = manual(), named = (id) => stages.find((x) => x.id === id)?.name ?? (id === "todo" ? "To do" : id);
+    const moves = Object.entries(shared("cc.stage") ?? {})
+      .filter(([key, c]) => shown[key] && c?.at >= since && c.stage !== NO_STAGE)
+      .map(([key, c]) => ({ key: shown[key], name: named(c.stage), at: c.at }));
+    return { since, until, machines: [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)],
+      tasks: tasks.filter((x) => x.item).map((x) => ({ key: label(x.item), title: x.title, item: slimItem(x.item) })),
+      prefixes: Object.fromEntries(tasks.filter((x) => x.item && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(x.item.identifier))
+        .map((x) => [x.item.identifier.split("-")[0].toUpperCase(), x.item.provider])),
+      links, homes, slugs, stages: moves, gapMinutes: Number(s.gapMinutes) || 15, padMinutes: Number(s.padMinutes) || 0,
+      filter: { include: s.include ?? [], exclude: s.exclude ?? [] }, prs: knownPrs(), ai: settings.ai?.standup };
+  }
+
+  generate(cx) {
+    if (this.generating) return;
+    this.generating = true;
+    this.error = "";
+    this.said = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      // The agents Herdr closed are known a moment after the window opens.
+      for (let i = 0; i < 20 && !this.settled; i++) await cx.sleep(250);
+      const r = await taskScript("standup", this.standupArgs(), { timeout: 900_000 })
+        .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      this.generating = false;
+      const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "The standup failed").trim().split("\n").pop();
+      if (r.code === 0) { this.said = said === "Standup written." ? "" : said; await this.loadStandup(cx); }
+      else this.error = said;
+      cx.notify();
+    });
+  }
+
+  // The report's rows as the dialog shows them: with the title, link and state the trackers gave for a ticket the
+  // sidebar doesn't list, and without one settings' include and exclude rules leave out once its labels are known.
+  shownRows() {
+    const meta = this.meta, s = shared("cc.settings")?.standup ?? {}, filter = { include: s.include ?? [], exclude: s.exclude ?? [] };
+    return (this.report?.rows ?? []).map((r) => {
+      const known = meta?.issues?.[r.key] ?? meta?.linear?.[r.key];
+      return known ? { ...r, title: r.title || known.title, url: r.url || known.url, state: r.state || known.state, labels: known.labels } : r;
+    }).filter((r) => !r.unlisted || included({ provider: r.provider, identifier: r.key, labels: r.labels }, filter));
+  }
+
+  // The rows ticked, with their time as typed: { row, seconds } (seconds null when it doesn't read).
+  ticked() {
+    return this.shownRows().filter((r) => this.logs[r.key]?.ticked).map((r) => ({ row: r, seconds: parseDuration(this.logs[r.key].input.value()) }));
+  }
+
+  // Logging is cc-sync's: it has the token. Each ticket is one worklog, ending when its last span of work did, with its
+  // done lines as the comment unless settings' standup.comment is false. The Jira side is read again once all are in.
+  logTime(cx) {
+    const comment = shared("cc.settings")?.standup?.comment !== false, now = Date.now();
+    const jobs = this.ticked().filter((x) => x.seconds > 0).map(({ row, seconds }) => ({ id: `${now}-${row.key}`, key: row.key, seconds,
+      started: Math.min(row.lastEnd || now, now) - seconds * 1000, comment: comment ? (row.done ?? []).map((d) => `- ${d}`).join("\n") : "" }));
+    if (!jobs.length) return;
+    for (const job of jobs) this.sent[job.id] = job.key;
+    setShared("cc.worklog.jobs", [...(shared("cc.worklog.jobs") ?? []), ...jobs]);
+    cx.spawn(async (cx) => {
+      for (let i = 0; i < 480 && jobs.some((j) => !shared("cc.worklog.results")?.[j.id]); i++) await cx.sleep(250);
+      this.askWorklogs(cx);
+      cx.notify();
+    });
+  }
+
+  standupView(t) {
+    const report = this.report, meta = this.meta, results = shared("cc.worklog.results") ?? {}, rows = this.shownRows();
+    // Made again from the rows, so a ticket's title the tracker gave later is in it, and a ticket left out is not.
+    const markdown = report ? standupMarkdown(rows, report.other, [...knownPrs(), ...(report.prs ?? [])]) : "";
+    const room = (globalThis.window?.viewport_size?.().height ?? 900) / (Number(appSettings()?.zoom) || 1);
+    // The body's height: what a dialog may take (Herdr keeps 8% of the window free above and below) or, zoomed, the
+    // dialog's own 92%, less the header and the foot. The report takes what the time table leaves, or all of it.
+    const cap = Math.max(160, Math.round(room * (this.zoomed ? 0.92 : 0.84)) - 150);
+    const reportHeight = !this.tableOpen ? cap - 60 : this.zoomed ? Math.round(cap * 0.55) : Math.min(320, Math.round(cap * 0.45));
+    const pending = Object.keys(this.sent).filter((id) => !results[id]);
+    const ticked = this.ticked(), bad = ticked.find((x) => !(x.seconds > 0));
+    const total = ticked.reduce((sum, x) => sum + (x.seconds > 0 ? x.seconds : 0), 0);
+    const fmt = (ms) => (ms > 0 ? formatDuration(ms / 1000) : "—");
+    const heading = (text, extra) => h_flex().pt(4).gap(8).items_center()
+      .child(div().text_size(10.5).font_medium().text_color(t.dim).child(text)).child(div().flex_1()).when(Boolean(extra), (el) => el.child(extra));
+    const chip = (id, text) => div().id(`span-${id}`).flex_none().px(8).py(3).rounded(6).border_1().text_size(11.5).cursor_pointer()
+      .border_color(this.span === id ? t.accent : t.border).text_color(this.span === id ? t.accent : t.muted).hover((st) => st.bg(t.hover))
+      .on_click((_e, cx) => { this.span = id; cx.notify(); }).child(text);
+    const button = (id, text, primary, action, enabled = true) => h_flex().id(id).h(32).px(14).items_center().rounded(8).flex_none()
+      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .hover((st) => st.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => { if (enabled) { action(cx); cx.notify(); } }).child(text);
+    const cell = (w, text, color = t.muted) => div().w(w).flex_none().text_right().text_size(12).text_color(color).child(text);
+    const hours = Number(shared("cc.settings")?.standup?.hours) > 0 ? Number(shared("cc.settings").standup.hours) : 24;
+
+    const state = (r) => {
+      const sent = Object.entries(this.sent).filter(([, key]) => key === r.key).map(([id]) => results[id] ?? { pending: true }).pop();
+      if (!sent) return null;
+      if (sent.pending) return div().w(14).flex_none().text_size(12).text_color(t.working).child("…");
+      return div().w(14).flex_none().text_size(12).text_color(sent.ok ? t.done : t.blocked).tooltip(sent.ok ? (sent.skipped ? "Already logged" : "Logged") : sent.error)
+        .child(sent.ok ? "✓" : "✗");
+    };
+    const toLog = (r) => {
+      const log = this.logs[r.key];
+      if (log) {
+        const wrong = log.ticked && !(parseDuration(log.input.value()) > 0);
+        return Input.new(log.input).w(84).flex_none().h(26).px(7).rounded(6).border_1().border_color(wrong ? t.blocked : t.input).bg(t.background).text_size(12);
+      }
+      const why = r.provider !== "jira" ? (SOURCE[r.provider] ?? "") : !meta ? "…" : meta.ready === false ? "" : "no time tracking";
+      return div().w(84).flex_none().text_size(11).text_color(t.dim).truncate().child(why);
+    };
+    const row = (r, other = false) => {
+      const log = this.logs[r.key], open = this.unfolded.has(r.key || "other"), info = meta?.issues?.[r.key];
+      return v_flex().flex_none()
+        .child(h_flex().id(`row-${r.key || "other"}`).h(34).px(6).gap(8).items_center().rounded(6).hover((s) => s.bg(t.hover))
+          .child(div().id(`tick-${r.key || "other"}`).w(16).h(16).flex_none().flex().items_center().justify_center().rounded(4)
+            .when(Boolean(log), (el) => el.border_1().border_color(log.ticked ? t.accent : t.input).cursor_pointer()
+              .on_click((_e, cx) => { log.ticked = !log.ticked; cx.notify(); })
+              .when(log.ticked, (el) => el.child(svg(ICON("check")).size(12).text_color(t.accent)))))
+          .child(h_flex().id(`fold-${r.key || "other"}`).flex_1().min_w(0).gap(6).items_center().cursor_pointer()
+            .on_click((_e, cx) => { const k = r.key || "other"; if (this.unfolded.has(k)) this.unfolded.delete(k); else this.unfolded.add(k); cx.notify(); })
+            .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.dim))
+            .when(!other, (el) => el.child(div().id(`key-${r.key}`).flex_none().text_size(12).text_color(t.accent).cursor_pointer()
+              .when(Boolean(r.url), (el) => el.hover((s) => s.opacity(0.75)).on_click((_e, cx) => { browse(r.url); cx.stop_propagation(); }))
+              .child(r.key)))
+            .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(other ? t.muted : t.foreground)
+              .child(other ? "Other: agents on no ticket" : r.title || "")))
+          .child(cell(64, fmt(r.activeMs), t.foreground))
+          .child(cell(56, fmt(r.youMs)))
+          .child(cell(64, info?.tracking ? fmt(info.mineSeconds * 1000) : ""))
+          .child(toLog(r))
+          .child(state(r) ?? div().w(14).flex_none()))
+        .when(open, (el) => el.child(v_flex().pl(52).pr(6).pb(6).gap(2).text_size(11.5).text_color(t.dim)
+          .children(r.pieces.map((p) => div().truncate().child([`${clockOf(p.spans[0][0])}–${clockOf(p.spans[p.spans.length - 1][1])}`, p.agent,
+            p.machine ? `on ${p.machine}` : "", p.branch || p.cwd.split("/").pop()].filter(Boolean).join(" · "))))
+          .children(r.commits.map((c) => div().truncate().child(`${clockOf(c.at)} · commit ${c.hash} · ${c.repo} · ${c.subject}`)))));
+    };
+
+    const status = this.generating ? "Reading the transcripts on each machine and writing the standup… (1–3 min)"
+      : this.error || this.said || (pending.length ? `Logging ${pending.length}…`
+        : bad ? `${bad.row.key} needs a time like 1h 30m.`
+          : meta?.error ? `Jira: ${meta.error}`
+            : meta?.ready === false && rows.some((r) => r.provider === "jira") ? "Set jira.site, email and apiToken in settings to log time."
+              : ticked.length ? `Logs ${formatDuration(total)} on ${ticked.length} ticket${ticked.length === 1 ? "" : "s"} as your worklogs. Nothing is sent until you press Log.`
+                : "Tick a Jira ticket to log its time.");
+
+    return v_flex().id("cc-standup").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
+      .w_full().p(20).gap(10).bg(t.popover).text_color(t.foreground).text_size(13)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_none().text_size(16).font_semibold().child("Standup"))
+        .child(div().w(6))
+        .child(chip("hours", `Last ${hours} h`)).child(chip("72", "Last 72 h"))
+        .when(Boolean(report?.until), (el) => el.child(chip("last", "Since the last one")))
+        .child(div().flex_1())
+        .when(Boolean(report), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim)
+          .child(`${whenOf(report.since)} – ${whenOf(report.until)}, made ${ago(report.madeAt)}`)))
+        .child(div().id("cc-standup-zoom").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6)
+          .opacity(this.generating ? 0.4 : 1).cursor_pointer().hover((s) => s.bg(t.hover))
+          .tooltip(this.generating ? "Wait for the standup" : this.zoomed ? "Back to a dialog" : "Zoom the report over the window")
+          .on_click((_e, cx) => { if (!this.generating) this.zoomStandup(); cx.notify(); })
+          .child(svg(`mods/cc-tasks/${this.zoomed ? "unzoom" : "zoom"}.svg`).size(14).text_color(t.muted)))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
+      .child(v_flex().id("cc-standup-body").when(this.zoomed, (el) => el.h(cap)).when(!this.zoomed, (el) => el.max_h(cap)).pr(9).gap(8).overflow_y_scrollbar()
+        .when(!report, (el) => el.child(div().py(20).text_color(t.muted).child(this.generating ? "Making your first standup…" : "No standup yet: press Make.")))
+        .when(Boolean(report), (el) => el
+          .child(heading("STANDUP", div().id("cc-standup-copy").flex_none().text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.75))
+            .on_click((_e, cx) => { cx.write_to_clipboard(markdown); this.said = "Copied the standup."; cx.notify(); }).child("Copy")))
+          // Its own height, scrolling, so the time table under it is in sight from the start.
+          .child(div().flex_none().h(reportHeight).px(12).py(10).rounded(8).bg(t.raised)
+            .child(TextView.markdown("cc-standup-text", markdown).size_full().text_size(12.5).text_color(t.foreground).selectable(true).scrollable(true)))
+          // A click on the heading folds the table, which gives its room to the report; folded, it says what Log would do.
+          .child(h_flex().id("cc-standup-table").pt(4).gap(6).items_center().cursor_pointer()
+            .on_click((_e, cx) => { this.tableOpen = !this.tableOpen; localStorage.setItem("standupTable", this.tableOpen ? "open" : "closed"); cx.notify(); })
+            .child(svg(ICON(this.tableOpen ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.dim))
+            .child(div().text_size(10.5).font_medium().text_color(t.dim).child("TIME SPENT"))
+            .child(div().flex_1())
+            .child(div().flex_none().text_size(11).text_color(t.dim).child(this.tableOpen ? `all of it, without overlaps: ${fmt(report.wallMs)}`
+              : `${rows.length} ticket${rows.length === 1 ? "" : "s"}, ${fmt(report.wallMs)} in all${ticked.length ? `; ${ticked.length} ticked, ${formatDuration(total)}` : ""}`)))
+          .when(this.tableOpen, (el) => el.child(h_flex().px(6).gap(8).text_size(10.5).text_color(t.dim)
+            .child(div().w(16).flex_none()).child(div().flex_1().child("Ticket"))
+            .child(cell(64, "Active", t.dim)).child(cell(56, "You", t.dim)).child(cell(64, "Logged", t.dim))
+            .child(div().w(84).flex_none().child("To log")).child(div().w(14).flex_none()))
+          .when(!rows.length && !report.other, (el) => el.child(div().px(6).py(8).text_color(t.muted).child("No activity in the window.")))
+          .children(rows.map((r) => row(r)))
+          .when(Boolean(report.other), (el) => el.child(row({ ...report.other, key: "" }, true))))))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).text_size(11.5).text_color(this.error || bad ? t.blocked : t.dim).child(status))
+        .child(button("cc-standup-make", report ? "Make again" : "Make", false, (cx) => this.generate(cx), !this.generating))
+        .child(button("cc-standup-close", "Close", false, () => closeOverlay(props().overlay)))
+        .child(button("cc-standup-log", `Log ${ticked.length || ""}`.trim(), true, (cx) => this.logTime(cx),
+          Boolean(ticked.length && !bad && !pending.length && !this.generating))));
+  }
+
   creator(t) {
     const c = props().create, meta = shared("cc.create.meta") ?? {}, ticket = this.ticket(), jira = this.provider === "jira";
     const result = shared("cc.create.result");
@@ -708,6 +1022,7 @@ export default class Tasks extends View {
     if (this.role === "menu") return this.menu(t);
     if (this.role === "pick") return this.picker(t);
     if (this.role === "create") return this.creator(t);
+    if (this.role === "standup") return this.standupView(t);
     const settings = shared("cc.settings") ?? {};
     // The button and the key change the view here too, without a command to this copy.
     const view = viewNow();
