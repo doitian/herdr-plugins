@@ -28,7 +28,8 @@ node install.mjs --uninstall
 ```
 
 Edit here, then run `node install.mjs` again: Herdr reloads the mods in place. The installer only replaces folders
-it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, and binds ⌘⌥T (the toggle
+it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, adds and takes away options in
+`command-center.json` to match this version (see Settings), and binds ⌘⌥T (the toggle
 of the Tasks sidebar: the list when the sidebar is hidden or shows a task, hidden when the list shows), ⌘⌃T for the
 same toggle, and ⌘⇧T (the new-tab menu) in `keys.json`, leaving a key you already use. On Windows and Linux the toggle
 is Ctrl+Alt+T and the menu Alt+Shift+T: ⌘ is the Windows key there, and Ctrl+Shift+T is Herdr's new tab. Ctrl+Alt is
@@ -382,8 +383,18 @@ Nothing in `~/.claude` is changed for this.
 
 `~/.config/herdr-app/command-center.json`, edited by hand (the gear opens it in your notes editor, in a tab on this
 computer even while another machine's space is shown) and applied as soon as you save it. The installer writes it,
-readable only by you, when it's missing. Tokens stay in this file: mods other than `cc-sync` see only whether a source
-is ready.
+readable only by you, when it's missing, and on every install brings it up to date: the options this version has and
+the file doesn't are added with their defaults, the ones it no longer has are taken out, and it prints which it added
+and which it removed. Nothing you set is changed: a value stays as it is, a list (`stages`, `ignore`,
+`jira.customFields`) is taken whole, and the two maps whose keys are yours, `models` (one per agent) and
+`branch.overrides` (one per ticket prefix), never gain or lose a key. A file that has
+to lose an option is kept beside it as `command-center.json.before-command-center` first, 0600 like the file itself,
+and a later install that has to take something out replaces that copy, as the themes' copies are. Both are staged in a
+private temporary file and renamed into place, so a write that fails (a full disk, say) leaves the file as it was. A
+`command-center.json` that is a symlink is left as it is: the install names it and fails rather than writing through it,
+since the file it edits is the one Herdr reads, and the same goes for a copy path that is a symlink or is the settings
+file itself. A symlinked app home folder is fine. A file that doesn't parse is left as it is, named but never quoted,
+and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see only whether a source is ready.
 
 | Key | Default | |
 |---|---|---|
@@ -393,7 +404,8 @@ is ready.
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts and first messages, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
-| `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` || `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
+| `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
+| `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
 | `linear` | `{ "enabled": true, "everyMin": 15, "apiKey": "" }` | a personal API key (linear.app → Settings → Security & access) |
 | `jira` | `{ "enabled": true, "everyMin": 15, "site": "", "email": "", "apiToken": "", "jql": …, "customFields": ["PRD", "Tech Design"] }` | an API token from id.atlassian.com → Security; `customFields` names the fields in Properties |
@@ -447,9 +459,10 @@ new, then twice as long after each run in a row that failed or brought nothing n
 | `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees, and with `sync` on keeps stages and parents the same between hosts |
 | `cc-start` | dialog | Start: repo, agent, model, effort, first message |
 
-`node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`) and of how hosts'
-stages and parents are merged (`mods/cc-sync/state.js`). `node scripts/check-syntax.mjs` checks that every JavaScript
-and JSON file parses.
+`node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
+stages and parents are merged (`mods/cc-sync/state.js`), and of how an install brings `command-center.json` up to date
+(`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home). `node scripts/check-syntax.mjs`
+checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26
 on Ubuntu and Node 24 on Windows.

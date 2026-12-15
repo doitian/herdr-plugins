@@ -1,6 +1,6 @@
 // Command Center settings: ~/.config/herdr-app/command-center.json, edited by hand (the Tasks header's gear opens it).
 // cc-sync reads it again each minute and publishes it, without the tokens, as shared "cc.settings".
-// install.mjs imports DEFAULTS to write a new file.
+// install.mjs imports DEFAULTS to write a new file, and settleSettings to bring an existing one up to date.
 
 import * as fs from "fs/promises";
 
@@ -59,6 +59,37 @@ export function withDefaults(s) {
   const out = {};
   for (const [k, v] of Object.entries(DEFAULTS)) {
     out[k] = isObject(v) && k !== "models" ? { ...v, ...(isObject(s?.[k]) ? s[k] : {}) } : s?.[k] !== undefined ? s[k] : v;
+  }
+  return out;
+}
+
+// The maps whose keys are yours, not the code's: the models you offer an agent, and the branch rule for a ticket
+// prefix. They are options, but nothing inside them is added or taken away.
+const OWN_MAPS = new Set(["models", "branch.overrides"]);
+
+// The settings file as this version's options say it should be: every option the defaults have and the file doesn't, at
+// every level, with the default value, and nothing the defaults' shape lacks. What the file sets is never changed, and
+// a list is a value: `stages`, `ignore` and `jira.customFields` are taken whole.
+export function settleSettings(current) {
+  const added = [], removed = [];
+  return { settings: settle(current, DEFAULTS, "", added, removed), added, removed };
+}
+
+function settle(current, defaults, at, added, removed) {
+  const out = {};
+  for (const [key, value] of Object.entries(isObject(current) ? current : {})) {
+    const path = at ? `${at}.${key}` : key;
+    if (!Object.hasOwn(defaults, key)) { removed.push(path); continue; }
+    // An object where the file has something else, or the other way round, is a value it set too.
+    out[key] = OWN_MAPS.has(path) || !isObject(value) || !isObject(defaults[key])
+      ? value
+      : settle(value, defaults[key], path, added, removed);
+  }
+  for (const [key, value] of Object.entries(defaults)) {
+    if (Object.hasOwn(out, key)) continue;
+    const path = at ? `${at}.${key}` : key;
+    out[key] = JSON.parse(JSON.stringify(value));
+    added.push(path);
   }
   return out;
 }

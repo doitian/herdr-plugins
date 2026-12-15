@@ -4,12 +4,12 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULTS } from "./mods/cc-sync/settings.js";
+import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,6 +17,7 @@ const app = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app"
 const LAYOUT = "command-center";
 const MARKER = ".cc-managed";
 const SETTINGS = join(app, "command-center.json");
+const SETTINGS_BEFORE = `${SETTINGS}.before-command-center`;
 const THEMES = join(app, "themes");
 const PROGRAMS_STATE = join(app, "command-center-programs.json");
 const KEY_SECTION = `layout:${LAYOUT}`;
@@ -86,6 +87,71 @@ function copyLookChoices() {
   if (!settings.layouts?.main || settings.layouts[LAYOUT]) return;
   settings.layouts[LAYOUT] = { ...settings.layouts.main };
   writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+}
+
+// The install edits the file the app reads. A link at the path itself is the owner's own arrangement (a dotfiles repo,
+// say), so it is reported and never written through; the folder it is in may well be a link, which is fine.
+const isLink = (file) => {
+  try { return lstatSync(file).isSymbolicLink(); } catch { return false; }
+};
+
+// Two names for one directory entry: the settings file and its would-be copy, as a hard link or a case-only alias on a
+// case-insensitive volume makes them.
+const sameEntry = (one, other) => {
+  try { const a = statSync(one), b = statSync(other); return a.dev === b.dev && a.ino === b.ino; } catch { return false; }
+};
+
+// A write that fails — a full disk, say — must not leave half a settings file, or tokens in a backup at the mode it
+// used to have. So it goes to a new private file beside it, and only a complete one is renamed over the file; a failure
+// takes the temporary with it.
+function writePrivate(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    rmSync(temp, { force: true });
+    writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
+    renameSync(temp, file);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    throw e;
+  }
+}
+
+// The settings file follows this version's options: one it gained is added with its default, and one it no longer has
+// is taken out, so a new option appears without editing the file. It holds API tokens, so only you can read it, and a
+// file that has to lose an option is kept beside it first. A file that doesn't parse is left alone, rather than losing
+// its tokens. False when it couldn't be written, which fails the install.
+function settleFile() {
+  if (isLink(SETTINGS)) { console.log(`  settings: ${SETTINGS} is a link; left it as it is`); return false; }
+  if (!existsSync(SETTINGS)) {
+    try { writePrivate(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n"); console.log(`  wrote default settings to ${SETTINGS}`); return true; }
+    catch (e) { console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"})`); return false; }
+  }
+  const before = readFileSync(SETTINGS, "utf8");
+  let current;
+  // The exception isn't printed: Node can quote the file's text around the error, tokens included.
+  try { current = JSON.parse(before); } catch { console.log(`  settings: ${SETTINGS} doesn't parse; left it as it is`); return true; }
+  if (!current || typeof current !== "object" || Array.isArray(current)) { console.log(`  settings: ${SETTINGS} isn't a settings object; left it as it is`); return true; }
+  const { settings, added, removed } = settleSettings(current);
+  // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
+  if (!added.length && !removed.length) return true;
+  // The copy is ours to write, so a link there is refused rather than followed or replaced, and so is a name that is the
+  // settings file itself: either would lose what the copy is for.
+  if (removed.length) {
+    if (isLink(SETTINGS_BEFORE)) { console.log(`  settings: ${SETTINGS_BEFORE} is a link; left both as they are`); return false; }
+    if (sameEntry(SETTINGS, SETTINGS_BEFORE)) { console.log(`  settings: ${SETTINGS_BEFORE} is the same file as ${SETTINGS}; left both as they are`); return false; }
+  }
+  const writes = removed.length
+    ? [[SETTINGS_BEFORE, before], [SETTINGS, JSON.stringify(settings, null, 2) + "\n"]]
+    : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n"]];
+  for (const [file, text] of writes) {
+    try { writePrivate(file, text); }
+    catch (e) { console.log(`  settings: couldn't write ${file} (${e?.code ?? "error"}); left it as it is`); return false; }
+  }
+  const said = [];
+  if (added.length) said.push(`added ${added.join(", ")}`);
+  if (removed.length) said.push(`removed ${removed.join(", ")}`);
+  console.log(`  settings: ${said.join("; ")}${removed.length ? `; the file before kept as ${basename(SETTINGS_BEFORE)}` : ""}`);
+  return true;
 }
 
 // Herdr starts Cursor as `agent`. The grok-build cask installs that name too, as another name for Grok, and then
@@ -219,12 +285,10 @@ for (const t of themes) {
 }
 console.log(`  ${themes.length} theme${themes.length === 1 ? "" : "s"}: ${themes.join(", ")}`);
 
-// An existing settings file is never touched. It holds API tokens, so only you can read it.
-if (!existsSync(SETTINGS)) { writeFileSync(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n", { mode: 0o600 }); console.log(`  wrote default settings to ${SETTINGS}`); }
+let failed = !settleFile();
 copyLookChoices();
 fixCursor(true);
 
-let failed = false;
 // A mod we used to ship stays behind after an update; its marker says it's ours to remove.
 const appMods = join(app, "mods");
 for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {

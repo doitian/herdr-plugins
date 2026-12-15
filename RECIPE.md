@@ -211,7 +211,15 @@ a summary of its agent's work.
   (`cc-tasks` with props `{button: true}`) after it. The `pane_gaps` option gives `tasks` what it gives `panel`.
 - `cc-sync` (always shown, so always running; draws `chrome`):
   - `settings.js`: `command-center.json` with defaults; read when it changes (`watchFolder` on the app home) and each
-    minute; published without tokens as `cc.settings`.
+    minute; published without tokens as `cc.settings`. Its `settleSettings` (pure, tested by `node --test`) is what
+    `install.mjs` settles an existing file with: every option the defaults have and the file lacks is added with the
+    default value, at every level, and every key the defaults' shape doesn't have is removed; a list is taken whole,
+    `models` and `branch.overrides` keep every key they hold, and a value is never overwritten. It returns what it added
+    and removed; `install.mjs` prints that, keeps the file as it was as `command-center.json.before-command-center`
+    (0600, replaced by the next install that removes something) whenever it removes anything, and doesn't write a file
+    that is already current. Every write of it is staged in a 0600 temporary file and renamed into place, so one that
+    fails leaves the file that was there; a symlink at the settings path, or at the backup path or that is the settings
+    file itself, is named and left alone and the install fails, while a symlinked app home folder is written through.
   - `hosts.js`: a machine as herdr-core reaches it: its home and Herdr folder, asked once (`node -e` there, then
     `sh`); its own `command-center.json`, read each time (`{repoRoots, worktree, …}`, null when it hasn't this app, a
     read or parse error thrown); and whether its shell is PowerShell, asked once.
