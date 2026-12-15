@@ -270,9 +270,10 @@ computer's own settings and state. The files never shrink: a choice for a task t
   first shown. So the selection follows the filter, and clearing it gives you your own pick back. A filter that leaves
   no repo leaves nothing selected, and Next says so (clear the filter, or pick another host) instead of going on; a
   host with no repo yet leaves the same, and Next says to wait for the scan. Next carries the highlighted row to the
-  second step as the repo the work starts in (machine and root), so a scan that lists other repos in between does not
-  move it: if the list no longer has it, the second step says so, Start is disabled and a Start press says to go Back,
-  and Back keeps your pick and the filter;
+  second step as the repo the work starts in (its machine and root, looked up in that machine's own repos and for a
+  machine the dialog still offers), so neither a scan that lists other repos in between nor another machine becoming
+  ready moves it: if that repo or its machine is gone, the second step says so, Start is disabled and a Start press
+  says to go Back, and Back keeps your pick and the filter;
 - the agent: any agent Herdr knows is installed on that host, or a shell;
 - the model: typed, or one of the models listed for that agent in settings' `models` (Claude Code's `fable`,
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.

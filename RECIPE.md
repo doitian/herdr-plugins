@@ -92,14 +92,15 @@ a summary of its agent's work.
   follows the filter; a filter that leaves no row leaves nothing selected (the line says "Pick a repo", Start is
   disabled) and Next says so instead of going on — as it does while the host has no repo yet, telling you to wait for
   the scan. Clearing the filter brings the picked repo back. Next carries that row to the second step as the repo the
-  work starts in (its machine and root), so a scan that lists other repos in between does not move it; if the list no
-  longer has it, the second step says so (and a Start press says to go Back), Start is disabled until you go Back and
-  pick again, and Back keeps the pick and the filter as they were. The second is who does it: AGENT (the agents
-  installed on that host, then Shell; Claude Code has no mode control, it always starts in Auto mode), for any agent
-  with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh | Max (Default is no flag at
-  all, and every Start opens there: only a level picked in this dialog is passed, never one remembered); a Model field
-  and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`, `sonnet`, `haiku` for Claude
-  Code by default); the FIRST MESSAGE heading with two pills beside it,
+  work starts in — its machine and root, looked up in that machine's own repos and for a machine the dialog still
+  offers — so neither a scan that lists other repos in between nor another machine becoming ready moves it; if that
+  repo or its machine is there no longer, the second step says so (and a Start press says to go Back), Start is
+  disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is who
+  does it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in
+  Auto mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh |
+  Max (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
+  remembered); a Model field and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`,
+  `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it,
   drawn as the task list's filters are, both on when the step opens and shown while the box is empty or once the answer
   names their part — `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where
   it was read from, then the title, description and comments in tags); then a 240 px box holding the whole first message,
