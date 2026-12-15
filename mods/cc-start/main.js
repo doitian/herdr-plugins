@@ -10,7 +10,6 @@ import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.
 import { effortLevels } from "./effort.js";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
-const MODES = [{ id: "plan", label: "Plan mode" }, { id: "auto", label: "Auto mode" }, { id: "manual", label: "Ask first" }];
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
 const MODELS = { claude: ["fable", "opus", "sonnet", "haiku"] };
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
@@ -73,7 +72,6 @@ export default class Start extends View {
     this.where = "worktree";
     this.step = 1;
     this.agent = last.agent ?? "claude";
-    this.mode = last.mode ?? "auto";
     // Never remembered, and never taken from the `last` record: the effort starts at Default, and only a level picked
     // here reaches the job.
     this.effort = "";
@@ -282,12 +280,12 @@ export default class Start extends View {
     const agent = this.agents.find((a) => a.key === this.agent), model = (this.models[this.agent] ?? "").trim();
     // Only a level this agent's row in effort.js can carry is passed, so a level picked for another one goes nowhere.
     const effort = effortLevels(this.agent).some((e) => e.id === this.effort) ? this.effort : "";
-    localStorage.setItem("last", JSON.stringify({ agent: this.agent, mode: this.mode, host: repo.machine ?? "" }));
+    localStorage.setItem("last", JSON.stringify({ agent: this.agent, host: repo.machine ?? "" }));
     localStorage.setItem("models", JSON.stringify(this.models));
     // `effortPick`: the level picked here, under a name of its own. The older `effort` field was written for every
     // agent while only Claude Code's command used it, so a level left in one must not come back as an explicit choice.
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
-      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, mode: this.mode, model, effortPick: effort, message: this.message.value().trim(),
+      branch: branchOf(item), name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, model, effortPick: effort, message: this.message.value().trim(),
       // What the message carries: cc-sync composes it that way when the box has none to send.
       pr: this.wantPr, ticket: this.wantTicket,
       // The ask only while it is still being read, and the box is as it left it: a box you emptied, or a draft of the
@@ -384,8 +382,6 @@ export default class Start extends View {
         .when(this.step === 2, (el) => el
           .child(heading("AGENT"))
           .child(seg("agent", this.agents.map((a) => ({ id: a.key, label: a.name })), this.agent, (v) => this.pick(v)))
-          .when(this.agent === "claude", (el) => el
-            .child(div().pt(8)).child(seg("mode", MODES, this.mode, (v) => { this.mode = v; })))
           // Default is no flag at all, and an agent whose table row names no level gets no Effort seg.
           .when(efforts.length > 0, (el) => el
             .child(div().pt(8)).child(h_flex().gap(6).items_center()
