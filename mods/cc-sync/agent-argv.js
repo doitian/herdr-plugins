@@ -22,3 +22,10 @@ export function jobEffort(job) {
   if (Object.hasOwn(job ?? {}, "effortPick")) return String(job.effortPick ?? "");
   return job?.agent?.key === "claude" ? String(job.effort ?? "") : "";
 }
+
+// The command a queued job's agent gets: the agent's own row, the model and level the job carries, and `message` (the
+// job's own, or the one cc-sync read for it). A job queued while the dialog still had a mode control carries a `mode`
+// of its own, and it goes nowhere: Claude Code starts in auto either way.
+export function jobArgv(job, message) {
+  return agentArgv(job.agent, { model: job.model, effort: jobEffort(job), message });
+}

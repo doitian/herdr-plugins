@@ -12,7 +12,7 @@ import { fullIssue as linearIssue } from "./linear.js";
 import { fullIssue as jiraIssue } from "./jira.js";
 import { fullIssue as githubIssue } from "./github.js";
 import { composeMessage, commentsText, prSentence, ticketText } from "./message.js";
-import { agentArgv, jobEffort } from "./agent-argv.js";
+import { jobArgv } from "./agent-argv.js";
 
 const JOBS = "cc.start.jobs";
 // A job left in shared state this long waited for cc-sync to be mounted (another layout): the person has moved on.
@@ -221,7 +221,7 @@ export class StartJobs {
     const message = job.message?.trim() || textOf(answered, job) || textOf(await firstMessage(item, settings), job);
     let argv, copied = "";
     if (job.agent) {
-      const agent = agentArgv(job.agent, { model: job.model, effort: jobEffort(job), message });
+      const agent = jobArgv(job, message);
       argv = setup ? setupArgv(repo.main, setup, agent, on ? await windowsOn(on) : windowsHost()) : agent;
     } else {
       // A shell gets no first message: the prompt goes to the clipboard of the machine the shell opens on.

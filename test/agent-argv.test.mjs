@@ -1,8 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { agentArgv, jobEffort } from "../mods/cc-sync/agent-argv.js";
+import { agentArgv, jobArgv, jobEffort } from "../mods/cc-sync/agent-argv.js";
 
 const claude = { key: "claude", run: ["claude"] };
 const pi = { key: "pi", run: ["pi"] };
@@ -46,39 +45,41 @@ test("an effort level reaches the agents whose flag names it, and no other", () 
   assert.deepEqual(agentArgv(claude, { effort: "high", message: "Work on SOL-8" }), ["claude", "--permission-mode", "auto", "--effort", "high", "--", "Work on SOL-8"]);
 });
 
-// The argv a job in `cc.start.jobs` gets, as cc-sync builds it.
-const jobArgv = (agent, job) => agentArgv(agent, { model: job.model, effort: jobEffort(job), message: "Work on SOL-8" });
+// The command a job in `cc.start.jobs` gets, as cc-sync builds it (`jobArgv` is what StartJobs calls).
+const job = (extra) => jobArgv(extra, "Work on SOL-8");
 
-test("a job queued before the dialog lost its mode control starts in auto whatever its mode says", () => {
-  // `mode` is the field the dialog wrote while it had a Plan mode | Auto mode | Ask first control; cc-sync no longer
-  // passes it, so an in-flight job with one still gets the same command as a job without it.
-  const plain = jobArgv(claude, { agent: claude });
-  for (const mode of ["plan", "auto", "manual", "", undefined]) {
-    assert.deepEqual(jobArgv(claude, { agent: claude, mode }), plain, String(mode));
-  }
+test("a job queued before the dialog lost its mode control starts Claude Code in auto, and nothing else changes", () => {
+  // `mode` is the field the dialog wrote while it had a Plan mode | Auto mode | Ask first control; cc-sync reads none
+  // of it, so an in-flight job with one launches the same command as a job without it.
+  const plain = job({ agent: claude });
   assert.deepEqual(plain, ["claude", "--permission-mode", "auto", "--", "Work on SOL-8"]);
-  // And nothing in the chain reads it: the dialog writes no mode, cc-sync passes none.
-  const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-  assert.doesNotMatch(read("../mods/cc-sync/start.js"), /\bmode\b/i);
-  assert.doesNotMatch(read("../mods/cc-start/main.js"), /\bmode\b/i);
+  for (const mode of ["plan", "auto", "manual", "", undefined]) {
+    assert.deepEqual(job({ agent: claude, mode }), plain, String(mode));
+  }
+  // A job with everything else on it too: the mode still changes nothing.
+  assert.deepEqual(job({ agent: claude, mode: "plan", model: "opus", effortPick: "xhigh" }),
+    ["claude", "--permission-mode", "auto", "--effort", "xhigh", "--model", "opus", "--", "Work on SOL-8"]);
+  // Other agents never take a mode flag, whatever the job holds.
+  assert.deepEqual(job({ agent: pi, mode: "plan", model: "anthropic/sonnet" }), ["pi", "--model", "anthropic/sonnet", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: opencode, mode: "plan" }), ["opencode", "--prompt", "Work on SOL-8"]);
 });
 
 test("a legacy job's level stays Claude Code's, as it was when it was queued", () => {
   // `effort` is the field before the dialog's own pick: Start wrote it for every agent, but only Claude Code's command
   // ever used it, so a pi job queued with a leftover level launched without --thinking and still does.
-  assert.deepEqual(jobArgv(claude, { agent: claude, effort: "max" }), ["claude", "--permission-mode", "auto", "--effort", "max", "--", "Work on SOL-8"]);
-  assert.deepEqual(jobArgv(pi, { agent: pi, effort: "max", model: "anthropic/sonnet" }), ["pi", "--model", "anthropic/sonnet", "Work on SOL-8"]);
-  assert.deepEqual(jobArgv(opencode, { agent: opencode, effort: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
-  assert.deepEqual(jobArgv({ key: "future", run: ["future"] }, { agent: { key: "future", run: ["future"] }, effort: "max" }),
+  assert.deepEqual(job({ agent: claude, effort: "max" }), ["claude", "--permission-mode", "auto", "--effort", "max", "--", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: pi, effort: "max", model: "anthropic/sonnet" }), ["pi", "--model", "anthropic/sonnet", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: opencode, effort: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: { key: "future", run: ["future"] }, effort: "max" }),
     ["future", "Work on SOL-8"]);
 });
 
 test("a level picked in the dialog reaches pi and Claude Code, and Default is no flag", () => {
-  assert.deepEqual(jobArgv(pi, { agent: pi, effortPick: "max" }), ["pi", "--thinking", "max", "Work on SOL-8"]);
-  assert.deepEqual(jobArgv(claude, { agent: claude, effortPick: "xhigh" }), ["claude", "--permission-mode", "auto", "--effort", "xhigh", "--", "Work on SOL-8"]);
-  assert.deepEqual(jobArgv(opencode, { agent: opencode, effortPick: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: pi, effortPick: "max" }), ["pi", "--thinking", "max", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: claude, effortPick: "xhigh" }), ["claude", "--permission-mode", "auto", "--effort", "xhigh", "--", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: opencode, effortPick: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
   // Default is the pick with no level, and a level in the old field beside it is not a second, implicit choice.
   assert.equal(jobEffort({ agent: claude, effort: "max", effortPick: "" }), "");
-  assert.deepEqual(jobArgv(claude, { agent: claude, effort: "max", effortPick: "" }), ["claude", "--permission-mode", "auto", "--", "Work on SOL-8"]);
-  assert.deepEqual(jobArgv(pi, { agent: pi, effort: "max", effortPick: "low" }), ["pi", "--thinking", "low", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: claude, effort: "max", effortPick: "" }), ["claude", "--permission-mode", "auto", "--", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: pi, effort: "max", effortPick: "low" }), ["pi", "--thinking", "low", "Work on SOL-8"]);
 });
