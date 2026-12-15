@@ -117,8 +117,9 @@ The sidebar shows one view at a time, picked in its header:
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
   or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
   A right click on a task opens a menu: Star (Unstar while it is starred), the stages to move it to (In review,
-  Ready and Shipped as they come) and Use its own stage for a task one of them holds, Set parent, and for an issue
-  or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create a ticket.
+  Ready and Shipped as they come, for a task in To do too) and Use its own stage for a task one of them holds, Set
+  parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create a
+  ticket.
 - **Details**, one task: its labels, where it stands (its stage, priority, due date, PRs and its branch with that
   checkout's git state), then sections you can fold: Agents
   (click one to go to its terminal; **Start work** is here; each in two lines, its app's icon, its name and PR, with
@@ -160,11 +161,12 @@ In progress, Offline and To do are the sidebar's own; the stages you move a task
 | Ready | you put it there |
 | Shipped | you put it there |
 | Offline | all its agents are on a machine that can't be reached now, and no PR of it is merged (shown only then, before To do) |
-| To do | it has no agent and no merged PR |
+| To do | it has no agent and no merged PR (and can still be moved by hand) |
 
-Open the details of a task that isn't In progress or To do and pick **In review**, **Ready** or **Shipped** under
-"Move to"; the right-click menu has the stages too. Every stage but the first holds until one of the task's agents
-works again: the task is then In progress, and when the agent stops it is back In review, since there is something new
+Pick **In review**, **Ready** or **Shipped** under "Move to" in the details, or in the right-click menu, on any
+task that isn't In progress or Offline; a task in To do has them too, so one that fell out of a stage can be put
+back. Every stage but the first holds until one of the task's agents works again: the task is then In progress, and
+when the agent stops it is back In review, since there is something new
 to review. A task with no agent left — its agents' tabs are closed, or it never had one — keeps the stage you put it
 in for settings' `holdHours` (24 hours), and after that stands where it would without a choice: To do, or In review
 when its PR is merged. That is how a ticket nobody is working on leaves Ready on its own; **Use its own stage**, beside

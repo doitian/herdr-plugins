@@ -104,7 +104,8 @@ export const holdWindow = (hours) => 3_600_000 * (typeof hours === "number" && N
 // review, so the task comes back to the first one. A task with no agent left keeps that stage for the window only, and
 // then stands where it would without a choice; `NO_STAGE`, which is "Use its own stage", is that without one.
 // Otherwise the first with an agent (idle, or finished), or the first when its PR is merged even without an agent; To
-// do otherwise.
+// do otherwise. A task in To do is movable by hand like one in a stage of yours: a stage you pick there is the same
+// choice, under the same rules, so it holds for its window and lapses when one of its agents works.
 // manual: the manual stages' ids, in order. chosen: { stage, at }; an agent whose state changed after `at` has worked
 // since. A bare stage (how it was first stored) has no time and holds, but is older than any window. A stage the
 // settings no longer have is the first one, and the task is movable there as in any stage you put it in: a task whose
@@ -126,7 +127,7 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
   if (manual.indexOf(stage) > 0 && held) return at(stage, true);
   if (merged) return at(manual[0], true);
   if (agents.length && !here.length) return at("offline");
-  return here.length ? at(manual[0], true) : at("todo");
+  return here.length ? at(manual[0], true) : at("todo", true);
 }
 
 // Where a task's notes and summary live, in the repo of its first agent in one, one on this computer before one on a

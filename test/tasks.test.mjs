@@ -52,8 +52,9 @@ test("a task without agents is To do, unless its PR is merged; one its tracker f
   const tasks = buildTasks(data, live());
   assert.deepEqual(stages(tasks), { "linear:A-1": "todo", "linear:A-2": "todo", "linear:A-4": "review", "github:acme/api#7": "todo", "review:acme/api#8": "todo" });
   assert.equal(tasks.find((t) => t.key === "linear:A-4").pr.state, "merged");
-  // Only the one whose PR is merged has somewhere to move.
-  assert.deepEqual(tasks.filter((t) => t.movable).map((t) => t.key), ["linear:A-4"]);
+  // Every one of them can be moved by hand from where it stands, To do included: that is how an epic in Ready gets
+  // back, and how it is put somewhere else again.
+  assert.deepEqual(tasks.filter((t) => t.movable).map((t) => t.key), tasks.map((t) => t.key));
 });
 
 test("agents join their issue; the rest are tasks of their own", () => {
@@ -182,10 +183,10 @@ test("a stage you put a task in holds a task with no agents for a window, then i
     return [task.stage, task.movable, task.chosen];
   };
   assert.deepEqual(of(23 * HOUR), ["ready", true, true]);
-  assert.deepEqual(of(25 * HOUR), ["todo", false, false]);
+  assert.deepEqual(of(25 * HOUR), ["todo", true, false]);
   // The window is settings' holdHours, in hours, and a value that isn't a number of hours is the default.
   assert.deepEqual(of(25 * HOUR, { holdHours: 48 }), ["ready", true, true]);
-  assert.deepEqual(of(23 * HOUR, { holdHours: 0 }), ["todo", false, false]);
+  assert.deepEqual(of(23 * HOUR, { holdHours: 0 }), ["todo", true, false]);
   assert.deepEqual(of(23 * HOUR, { holdHours: "soon" }), ["ready", true, true]);
   // A bare stage, stored before choices had a time, is older than any window.
   const [bare] = buildTasks({ now, linear: { issues: [linear("A-1")] }, repos: repos(1), chosen: { "linear:A-1": "ready" } }, live());
@@ -225,8 +226,8 @@ test("Use its own stage puts a task back where it would stand without a choice",
   const now = 1_000_000_000, own = { stage: NO_STAGE, at: now };
   const of = (more = {}, l = live()) => buildTasks({ now, linear: { issues: [linear("A-1")] }, repos: repos(1), ...more }, l)
     .map((t) => [t.stage, t.movable, t.chosen]);
-  // No agent and no merged PR: To do, where a task with no choice is.
-  assert.deepEqual(of({ chosen: { "linear:A-1": own } }), [["todo", false, false]]);
+  // No agent and no merged PR: To do, where a task with no choice is, and movable from there like any other.
+  assert.deepEqual(of({ chosen: { "linear:A-1": own } }), [["todo", true, false]]);
   // A merged PR: the first manual stage.
   assert.deepEqual(of({ chosen: { "linear:A-1": own }, github: { prs: [prOf("a-1-x", "merged")] } }), [["review", true, false]]);
   // A live agent, idle: In review, and still movable by hand, as any task there.
@@ -247,9 +248,32 @@ test("Use its own stage puts a task back where it would stand without a choice",
 test("a merged PR keeps an agentless task in the manual stages", () => {
   const data = (prs) => ({ linear: { issues: [linear("A-1")] }, repos: repos(1), github: { prs } });
   const of = (prs) => { const [task] = buildTasks(data(prs), live()); return [task.stage, task.movable]; };
-  assert.deepEqual(of([]), ["todo", false]);
-  assert.deepEqual(of([prOf("a-1-x", "closed")]), ["todo", false]);
+  assert.deepEqual(of([]), ["todo", true]);
+  assert.deepEqual(of([prOf("a-1-x", "closed")]), ["todo", true]);
   assert.deepEqual(of([prOf("a-1-x", "merged")]), ["review", true]);
+});
+
+test("a task in To do can be moved by hand, and the stage it is put in holds like any other choice", () => {
+  const now = 1_000_000_000, HOUR = 3_600_000;
+  const data = (chosen) => ({ now, linear: { issues: [linear("A-1")] }, repos: repos(1), chosen });
+  const of = (chosen, l = live()) => {
+    const [task] = buildTasks(data(chosen), l);
+    return [task.stage, task.movable, task.chosen];
+  };
+  // To do, with no agent and no choice, and the stages on offer from there.
+  assert.deepEqual(of(undefined), ["todo", true, false]);
+  // A choice whose window ran out leaves it in To do, still movable, with nothing of yours left to take off.
+  const lapsed = { "linear:A-1": { stage: "ready", at: now - 25 * HOUR } };
+  assert.deepEqual(of(lapsed), ["todo", true, false]);
+  // Moving it writes a choice like any other, and stageOf honours it: the stage, and the row that takes it off.
+  const moved = nextStage(lapsed, "linear:A-1", "ready", null, now);
+  assert.deepEqual(moved, { "linear:A-1": { stage: "ready", at: now } });
+  assert.deepEqual(of(moved), ["ready", true, true]);
+  // A live agent working still releases it, and one whose work came after the choice brings it back to be reviewed.
+  assert.deepEqual(of(moved, live(["working", "a-1-x"])), ["progress", false, false]);
+  const idle = live(["idle", "a-1-x"]);
+  idle.agents[0].since = now - 1000;
+  assert.deepEqual(of(nextStage(lapsed, "linear:A-1", "ready", null, now - 10_000), idle), ["review", true, false]);
 });
 
 test("a finished issue hides the agents on its branch too", () => {
@@ -434,7 +458,7 @@ test("a parent with no agent of its own follows its children's stages", () => {
   const parents = { "linear:A-2": "linear:A-1", "linear:A-3": "linear:A-1" };
   const of = (prs) => Object.fromEntries(buildTasks({ linear: { issues }, repos: repos(3), parents, github: { prs } }, live())
     .map((t) => [t.item.identifier, [t.stage, t.movable]]));
-  assert.deepEqual(of([]), { "A-1": ["todo", false], "A-2": ["todo", false], "A-3": ["todo", false] });
+  assert.deepEqual(of([]), { "A-1": ["todo", true], "A-2": ["todo", false], "A-3": ["todo", false] });
   // A child's merged PR puts it In review; its parent, with no agent, follows and the other child stands there too.
   assert.deepEqual(of([prOf("a-2-x", "merged")]), { "A-1": ["review", true], "A-2": ["review", false], "A-3": ["review", false] });
 });
@@ -676,8 +700,8 @@ test("a closed agent stays on its task, greyed, and decides nothing of it", () =
   const data = { linear: { issues: [linear("A-1")] }, repos: repos(1) };
   const gone = closedAgent("t9", "a-1-x");
   const [task] = buildTasks(data, { ...live(), closed: [gone] });
-  // It is no live agent: the task is To do, where its live agents (none) leave it, and cannot be moved.
-  assert.deepEqual([task.stage, task.movable, task.agents.length], ["todo", false, 0]);
+  // It is no live agent: the task is To do, where its live agents (none) leave it, and it is moved by hand from there.
+  assert.deepEqual([task.stage, task.movable, task.agents.length], ["todo", true, 0]);
   assert.deepEqual(task.closed.map((a) => [a.address, a.closed, a.branch]), [["t9", true, "a-1-x"]]);
   // With a live agent beside it, it comes after, and the live one still decides.
   const [busy] = buildTasks(data, { ...live(["idle", "a-1-x"]), closed: [gone] });

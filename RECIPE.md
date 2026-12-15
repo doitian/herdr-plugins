@@ -60,14 +60,15 @@ a summary of its agent's work.
     popup, each part when it applies: Star / Unstar, Start work… / Start another… and Open in Linear/Jira/GitHub
     (or, for an agent on no task, Link to a task… and Create a ticket…), Set parent…, then the stages you can move it
     to, as settings have them (a dot in its colour, the name, a tick on the current one), and "Use its own stage"
-    after them while one of them holds the task (its `chosen`). The popup's height counts that row.
+    after them while one of them holds the task (its `chosen`). The popup's height counts that row. The stages are
+    there for a task in To do too, where nothing is ticked.
   - **The details**: the mark (the spinner while an agent works, else the star while the task is starred, a click toggling it), the title at 14 px semibold and an open-in-browser icon; the key in `accent` with
     its source and project; all its labels as pills; a `raised` box with the stage, priority and due date, a line per PR (`PR #88`, Open /
     Draft / Merged / Closed, `checks ✓ ✗ …`, approved / changes requested / review required, its title), a line
     with a git-branch icon, the branch its first agent is on and how that checkout stands (`!`, `↑2`, `↓1` as in the
     list), and "Move to" with the stages settings name, in their order (the current one in `accent`), and "Use its own
-    stage" after them while one of them holds the task, unless it is In progress or To do. Then
-    sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
+    stage" after them while one of them holds the task, unless the task is In progress or Offline (To do has them too).
+    Then sections behind 1 px lines, each a chevron, a name, sometimes a count badge, and text buttons at the end:
     Agents (**Start work** / **Start another**; a row per agent in two lines: its app icon, its name and its PR's
     number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
     checkout's git says), Notes
@@ -133,7 +134,9 @@ a summary of its agent's work.
   the entry, so the time beats an older stage another host still has, and it stays a stage to `state.js` all the way
   through a merge. Something older that doesn't know `auto` reads it as a stage its settings lack, so the task stands
   in its first stage until a newer choice replaces it; a stale stage id from older settings still does that here, too.
-  Otherwise the first stage with an agent (`idle` or `done`), To do without one. A stage the settings no longer list
+  Otherwise the first stage with an agent (`idle` or `done`), To do without one. To do is movable like a stage of
+  yours (`at("todo", true)`): picking one there is the same choice, so it holds and lapses under the same rule, and In
+  progress and Offline are the only answers that offer no stage. A stage the settings no longer list
   puts the task in the first. A PR's state moves nothing. A group's heading says in `blocked` how many of its
   tasks need you.
 - Parents: the tracker's first (Linear `parent { identifier }`, Jira `fields.parent.key`, when that issue is
