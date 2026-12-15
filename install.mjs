@@ -22,13 +22,16 @@ const PROGRAMS_STATE = join(app, "command-center-programs.json");
 const KEY_SECTION = `layout:${LAYOUT}`;
 // cmd is the Windows key on Windows, and Linux desktops keep most Super keys for themselves, so there the menu is on
 // Alt+Shift+T, like Herdr's own Alt+1-9; Ctrl+Shift+T is Herdr's new tab. The toggle is Ctrl+Alt+T, AltGr+T on
-// Windows.
-const MAC_KEYS = { tasks: "cmd-alt-t", menu: "cmd-shift-t" };
-const PC_KEYS = { tasks: "ctrl-alt-t", menu: "alt-shift-t" };
+// Windows; macOS toggles on Cmd+Alt+T and, as an extra, Cmd+Ctrl+T.
+const MAC_KEYS = { tasks: ["cmd-alt-t", "cmd-ctrl-t"], menu: "cmd-shift-t" };
+const PC_KEYS = { tasks: ["ctrl-alt-t"], menu: "alt-shift-t" };
 const KEY = process.platform === "darwin" ? MAC_KEYS : PC_KEYS;
 const OTHER_KEY = KEY === MAC_KEYS ? PC_KEYS : MAC_KEYS;
-const KEYS = { [KEY.tasks]: "cc-tasks.toggle" };
-const GLOBAL_KEYS = { [KEY.menu]: "mod.open:cc-new-menu" };
+const bindings = (keys) => ({
+  [KEY_SECTION]: Object.fromEntries(keys.tasks.map((key) => [key, "cc-tasks.toggle"])),
+  global: { [keys.menu]: "mod.open:cc-new-menu" },
+});
+const KEYS = bindings(KEY), OTHER_KEYS = bindings(OTHER_KEY);
 // Windows and Linux first had the toggle on Alt+Shift+T and the menu on Alt+T.
 const OLD_PC_KEYS = [
   [KEY_SECTION, "alt-shift-t", "cc-tasks.toggle"],
@@ -59,10 +62,8 @@ function editKeys(add) {
     if (bound?.[key] === action) delete bound[key];
   }
   // The other platform's keys, from an install that predates them: they do nothing here.
-  bindKeys(keys, KEY_SECTION, { [OTHER_KEY.tasks]: "cc-tasks.toggle" }, false);
-  bindKeys(keys, "global", { [OTHER_KEY.menu]: "mod.open:cc-new-menu" }, false);
-  bindKeys(keys, KEY_SECTION, KEYS, add);
-  bindKeys(keys, "global", GLOBAL_KEYS, add);
+  for (const [section, wanted] of Object.entries(OTHER_KEYS)) bindKeys(keys, section, wanted, false);
+  for (const [section, wanted] of Object.entries(KEYS)) bindKeys(keys, section, wanted, add);
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
 }
 

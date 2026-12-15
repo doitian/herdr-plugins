@@ -198,9 +198,10 @@ a summary of its agent's work.
   goes while the new one is read, so a Start before it arrives leaves cc-sync to read the issue, and the box is refilled
   only if you haven't edited it. A build a newer ask overtook is dropped, so the answer kept is the newest one's. Toasts:
   "Starting …", "… is ready" (click to go there), "… didn't start".
-- ⌘⌥T (Ctrl+Alt+T on Windows and Linux) and the Tasks button bring the list up when the column is hidden or shows a
-  task's details, and hide the column when the list shows: `layout.show` for a hidden column and the shared "cc.view"
-  set to the list for both, a `layout.set` with the column hidden (and the zoom left, if it had it) for the last.
+- ⌘⌥T or ⌘⌃T (Ctrl+Alt+T on Windows and Linux) and the Tasks button bring the list up when the column is hidden or
+  shows a task's details, and hide the column when the list shows: `layout.show` for a hidden column and the shared
+  "cc.view" set to the list for both, a `layout.set` with the column hidden (and the zoom left, if it had it) for
+  the last.
 
 ## Built from
 
@@ -370,9 +371,10 @@ a summary of its agent's work.
   goal, four plan steps and three decisions).
 - Going to another agent's pane moves the highlight there and scrolls it into view; with Details shown, it shows
   that agent's task.
-- ⌘⌥T (Ctrl+Alt+T on Windows and Linux) and the Tasks button hide and show the Tasks column; the gear opens
+- ⌘⌥T or ⌘⌃T (Ctrl+Alt+T on Windows and Linux) and the Tasks button hide and show the Tasks column; the gear opens
   `command-center.json` in a new tab.
 - The expand button in the Tasks header fills the terminal area with it; the same button, the Tasks button or
-  ⌘⌥T (Ctrl+Alt+T on Windows and Linux) while zoomed gives the terminals back, with the column at the width it had.
+  ⌘⌥T or ⌘⌃T (Ctrl+Alt+T on Windows and Linux) while zoomed gives the terminals back, with the column at the width it
+  had.
 - With a Linear API key and Jira's site, email and token, their issues appear within a minute; a branch named
   after an issue puts its agent under that issue, and its open PR shows there.
