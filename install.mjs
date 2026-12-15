@@ -139,6 +139,13 @@ function settleFile() {
   const { settings, added, removed } = settleSettings(current);
   // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
   if (!added.length && !removed.length) return true;
+  // A settings file linked at the backup's own path would have the second write overwrite the copy the first one kept.
+  let live = null;
+  try { live = realpathSync(SETTINGS); } catch {}
+  if (removed.length && live === resolve(realpathSync(dirname(SETTINGS_BEFORE)), basename(SETTINGS_BEFORE))) {
+    console.log(`  settings: ${SETTINGS} is ${basename(SETTINGS_BEFORE)}, where its copy would go; left both as they are`);
+    return false;
+  }
   const writes = removed.length
     ? [[SETTINGS_BEFORE, before, false], [SETTINGS, JSON.stringify(settings, null, 2) + "\n", true]]
     : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n", true]];

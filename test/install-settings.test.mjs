@@ -210,6 +210,24 @@ test("a link whose target's folder is missing fails without touching the link", 
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
+test("a settings file linked at the backup's own path is refused before anything is written", { skip: !POSIX }, () => {
+  const file = structuredClone(DEFAULTS);
+  file.oldOption = 1;
+  const text = JSON.stringify(file, null, 2) + "\n";
+  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
+  try {
+    writeFileSync(join(app, BACKUP), text);
+    symlinkSync(join(app, BACKUP), settingsPath(app));
+    const { said, status } = install(app);
+    assert.match(said, /is command-center\.json\.before-command-center, where its copy would go; left both as they are/);
+    assert.equal(status, 1);
+    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
+    // Neither path was written: the file still holds the option the settle would have removed.
+    assert.equal(readFileSync(join(app, BACKUP), "utf8"), text);
+    assert.equal(readFileSync(settingsPath(app), "utf8"), text);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
 test("a backup that is a link to another file is replaced, not written through", { skip: !POSIX }, () => {
   const file = structuredClone(DEFAULTS);
   file.oldOption = 1;
