@@ -8,7 +8,7 @@ import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, 
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 import { effortLevels } from "./effort.js";
-import { effectiveRepo, repoAt } from "./repos.js";
+import { destinationRepo, effectiveRepo } from "./repos.js";
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
@@ -325,16 +325,18 @@ export default class Start extends View {
     // Your pick, else the suggestion, else the first, out of the list the filter shows: the row that is highlighted is
     // the repo Next acts on. `this.repo` stays your pick, so clearing the filter brings it back.
     const repo = effectiveRepo(shown, this.repo, suggested);
-    // What this step starts in: on step 1 the highlighted row, on step 2 the repo Next carried over — looked up in the
-    // list as it is now, and nothing at all if it is gone.
-    const target = this.step === 2 ? repoAt(repos, this.destination) : repo, gone = this.step === 2 && !target;
+    // What this step starts in: on step 1 the highlighted row; on step 2 the repo Next confirmed, on the machine it
+    // confirmed it on, whether or not the live host filter would show it now. `machine` is the machine the work starts
+    // on, and the destination is gone when that machine is no longer offered.
+    const target = this.step === 2 ? destinationRepo(all, hosts, this.destination) : repo, gone = this.step === 2 && !target;
+    const machine = this.step === 2 ? this.destination?.machine ?? "" : host;
     const model = this.models[this.agent] ?? "", efforts = effortLevels(this.agent);
     // Settings' `models` lists the ones you use, per agent, by its key ("claude") or its name here ("Claude Code").
     const agent = this.agents.find((a) => a.key === this.agent), listed = shared("cc.settings")?.models ?? MODELS;
     const names = [this.agent, agent?.name ?? ""].map((n) => n.toLowerCase());
     const offered = [...new Set(Object.entries(listed).filter(([name, list]) => names.includes(name.toLowerCase()) && Array.isArray(list)).flatMap(([, list]) => list.map(String)))];
     // A worktree on another machine is set up with that machine's own command, which cc-sync publishes as "cc.hosts".
-    const remote = host ? shared("cc.hosts")?.[host] : null;
+    const remote = machine ? shared("cc.hosts")?.[machine] : null;
     const setup = String((remote?.setup ?? shared("cc.settings")?.worktree?.setup) ?? "").trim();
     const setupNote = remote?.error ? "; its settings can't be read there" : setup ? `; set up with ${setup}` : "";
     // An agent settings' ai.prompt names writes the message as its own prose, which no pill can drop: the ticket one is
@@ -344,7 +346,7 @@ export default class Start extends View {
     // Two steps: where the work starts, then who does it. Each one scrolls when the window is too short for it.
     const summary = gone ? "That repo is gone from the list; Back and pick it again."
       : !target ? "Pick a repo"
-      : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${host ? ` on ${host}` : ""}${setupNote}`
+      : this.where === "worktree" ? `Branch ${branchOf(item)}, in a new space${machine ? ` on ${machine}` : ""}${setupNote}`
       : `In ${path(target)}, on the branch it has checked out${target.space ? "" : ", as a new space"}`;
     const cap = this.cap();
 

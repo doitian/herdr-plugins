@@ -9,14 +9,18 @@ export function effectiveRepo(shown, pick, suggested) {
   return kept(pick) ?? kept(suggested?.root) ?? list[0] ?? null;
 }
 
-// The repo a destination names, out of the list as it is now. Next stores the repo it highlighted — its machine and
-// root — and step 2 and Start look that up rather than taking the fallback again, so a scan that publishes repos in
-// between cannot move where the work starts. Both the machine and the root have to match: the same path on another
-// computer is another repo. Nothing found means the list no longer has it: the dialog then sends you back rather than
-// starting somewhere else, so the rule lives here to be tested on its own (test/repos.test.mjs).
-
+// The repo a destination names, out of the list as it is now: both the machine and the root have to match, so the
+// same path on another computer is another repo, and nothing found means the list no longer has it.
 export function repoAt(repos, destination) {
   if (destination?.root == null) return null;
   const machine = destination.machine ?? "";
   return (repos ?? []).find((r) => (r.machine ?? "") === machine && r.root === destination.root) ?? null;
+}
+
+// The repo a confirmed destination names, on the machine it was confirmed on. `hosts` is the machines the dialog still
+// offers ("" for this computer), so the lookup does not ride on the live step-1 host filter — a machine that becomes
+// ready in between leaves a destination confirmed elsewhere alone — and a confirmed machine that has gone away (its
+// layout no longer ready) leaves no destination rather than the same path on another computer.
+export function destinationRepo(repos, hosts, destination) {
+  return (hosts ?? []).includes(destination?.machine ?? "") ? repoAt(repos, destination) : null;
 }

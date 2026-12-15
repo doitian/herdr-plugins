@@ -3,7 +3,7 @@
 // a pick the filter hides is not highlighted, and an empty list has nothing to start in.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { effectiveRepo, repoAt } from "../mods/cc-start/repos.js";
+import { destinationRepo, effectiveRepo, repoAt } from "../mods/cc-start/repos.js";
 
 const repo = (root) => ({ root, name: root.split("/").pop(), slugs: [] });
 
@@ -68,4 +68,32 @@ test("both the machine and the root have to match", () => {
   // A remote repo is not the local one of the same path, and a destination with no machine is the local one.
   assert.equal(repoAt([local], { machine: "builder", root: local.root }), null);
   assert.equal(repoAt([remote], { root: local.root }), null);
+});
+
+// Step 2 resolves the destination on the machine Next confirmed it on, so a machine becoming ready afterwards — which
+// changes the live step-1 host filter and its repo list — leaves it alone, and the confirmed machine going away (or
+// its repo) leaves no destination rather than the same path on another computer.
+test("an unrelated host becoming ready leaves the confirmed repo available", () => {
+  const local = repo("/code/alpha"), remote = { ...local, machine: "builder" };
+  // Step 1 with only this computer ready: local alpha is confirmed there, on a list showing nothing else.
+  const confirmed = destinationRepo([local], [""], { machine: null, root: local.root });
+  assert.equal(confirmed, local);
+  // Builder's layout comes ready in between: the dialog's hosts and `all` both gain it, ahead of the local repo.
+  const hosts = ["", "builder"], all = [remote, local, repo("/code/beta")];
+  assert.equal(destinationRepo(all, hosts, { machine: null, root: local.root }), local);
+  // Its own repos are not the destination either: only the confirmed machine's repo of that root is.
+  assert.equal(destinationRepo(all, hosts, { machine: "builder", root: local.root }), remote);
+});
+
+test("the confirmed machine going away leaves no destination", () => {
+  const remote = { ...repo("/code/alpha"), machine: "builder" };
+  // Builder's repo is still listed, but its layout is no longer ready: nothing to start in, not the local repo of the
+  // same path or anything else.
+  assert.equal(destinationRepo([remote], [""], { machine: "builder", root: remote.root }), null);
+  assert.equal(destinationRepo([remote, repo("/code/alpha")], ["", "other"], { machine: "builder", root: remote.root }), null);
+  // A local destination needs no machine entry, and one with no destination at all has none.
+  const local = repo("/code/alpha");
+  assert.equal(destinationRepo([local], [""], { machine: null, root: local.root }), local);
+  assert.equal(destinationRepo([local], [], { machine: null, root: local.root }), null);
+  assert.equal(destinationRepo([local], [""], null), null);
 });
