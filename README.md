@@ -391,10 +391,10 @@ and which it removed. Nothing you set is changed: a value stays as it is, a list
 to lose an option is kept beside it as `command-center.json.before-command-center` first, 0600 like the file itself,
 and a later install that has to take something out replaces that copy, as the themes' copies are. Both are staged in a
 private temporary file and renamed into place, so a write that fails (a full disk, say) leaves the file as it was. A
-settings file that is a symlink (one kept in a dotfiles repo, say) is edited where it points and stays a link, and a
-link whose target is missing gets the defaults there; the backup is written at its own path, never through a link. A
-file that doesn't parse is left as it is, named but never quoted, and the sidebar says so. Tokens stay in this file:
-mods other than `cc-sync` see only whether a source is ready.
+`command-center.json` that is a symlink is left as it is: the install names it and fails rather than writing through it,
+since the file it edits is the one Herdr reads, and the same goes for a copy path that is a symlink or is the settings
+file itself. A symlinked app home folder is fine. A file that doesn't parse is left as it is, named but never quoted,
+and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see only whether a source is ready.
 
 | Key | Default | |
 |---|---|---|

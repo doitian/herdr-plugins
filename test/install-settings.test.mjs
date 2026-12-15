@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,7 @@ function appHome(text) {
 // own; PATH points nowhere else, so asking for `agent` or `grok` finds nothing, as on a machine without them.
 function stubHerdr(app) {
   const bin = join(app, "bin");
-  mkdirSync(bin);
+  mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "herdr-app"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   return bin;
 }
@@ -126,109 +126,43 @@ test("a file that isn't settings is left as it is, and the warning never echoes 
   }
 });
 
-test("a settings file that is a symlink stays linked", { skip: !POSIX }, () => {
+test("a linked settings file is refused and left as it is", { skip: !POSIX }, () => {
   const file = structuredClone(DEFAULTS);
   delete file.demo;
+  const text = JSON.stringify(file, null, 2) + "\n";
   const app = mkdtempSync(join(tmpdir(), "cc-install-"));
   const repo = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
+  const target = join(repo, "cc.json");
   try {
-    writeFileSync(join(repo, "command-center.json"), JSON.stringify(file, null, 2) + "\n");
-    symlinkSync(join(repo, "command-center.json"), settingsPath(app));
-    const { said } = install(app);
-    assert.match(said, /settings: added demo/);
-    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
-    assert.equal(JSON.parse(readFileSync(join(repo, "command-center.json"), "utf8")).demo, DEFAULTS.demo);
+    writeFileSync(target, text);
+    symlinkSync(target, settingsPath(app));
+    for (const run of [0, 1]) {
+      // The second run is over a file that is already current: a linked one is refused all the same.
+      if (run) writeFileSync(target, JSON.stringify(DEFAULTS, null, 2) + "\n");
+      const { said, status } = install(app);
+      assert.ok(said.includes(`settings: ${settingsPath(app)} is a link; left it as it is`), said);
+      assert.equal(status, 1);
+      assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
+    }
+    assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), DEFAULTS);
   } finally { rmSync(app, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
 });
 
-test("a settings link whose target is missing gets the defaults at the target, and stays a link", { skip: !POSIX }, () => {
+test("a dangling settings link is refused and no target is made", { skip: !POSIX }, () => {
   const app = mkdtempSync(join(tmpdir(), "cc-install-"));
   const repo = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
-  const target = join(repo, "command-center.json");
+  const target = join(repo, "cc.json");
   try {
     symlinkSync(target, settingsPath(app));
     const { said, status } = install(app);
-    assert.match(said, /wrote default settings/);
-    assert.equal(status, 0);
+    assert.ok(said.includes(`settings: ${settingsPath(app)} is a link; left it as it is`), said);
+    assert.equal(status, 1);
     assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
-    assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), DEFAULTS);
+    assert.equal(existsSync(target), false);
   } finally { rmSync(app, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); }
 });
 
-test("a relative link is followed where its directory really lives", { skip: !POSIX }, () => {
-  // The app home is itself a link, as a stow-style dotfiles setup folds it, so `..` in the settings link's target means
-  // the real app folder's parent, not the link's.
-  const root = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
-  const realApp = join(root, "real", "app"), linkedApp = join(root, "linked", "app");
-  const target = join(root, "real", "shared", "cc.json");
-  try {
-    mkdirSync(realApp, { recursive: true });
-    mkdirSync(join(root, "real", "shared"));
-    mkdirSync(join(root, "linked"));
-    symlinkSync(realApp, linkedApp);
-    const file = structuredClone(DEFAULTS);
-    delete file.demo;
-    writeFileSync(target, JSON.stringify(file, null, 2) + "\n");
-    symlinkSync(join("..", "shared", "cc.json"), join(realApp, "command-center.json"));
-    const { said } = install(linkedApp);
-    assert.match(said, /settings: added demo/);
-    assert.ok(lstatSync(join(realApp, "command-center.json")).isSymbolicLink());
-    assert.equal(JSON.parse(readFileSync(target, "utf8")).demo, DEFAULTS.demo);
-    assert.equal(existsSync(join(root, "linked", "shared")), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("a relative link whose target is missing makes it where it really lives", { skip: !POSIX }, () => {
-  const root = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
-  const realApp = join(root, "real", "app"), linkedApp = join(root, "linked", "app");
-  const target = join(root, "real", "shared", "cc.json");
-  try {
-    mkdirSync(realApp, { recursive: true });
-    mkdirSync(join(root, "real", "shared"));
-    mkdirSync(join(root, "linked"));
-    symlinkSync(realApp, linkedApp);
-    symlinkSync(join("..", "shared", "cc.json"), join(realApp, "command-center.json"));
-    const { said } = install(linkedApp);
-    assert.match(said, /wrote default settings/);
-    assert.ok(lstatSync(join(realApp, "command-center.json")).isSymbolicLink());
-    assert.deepEqual(JSON.parse(readFileSync(target, "utf8")), DEFAULTS);
-    assert.equal(existsSync(join(root, "linked", "shared")), false);
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("a link whose target's folder is missing fails without touching the link", { skip: !POSIX }, () => {
-  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
-  try {
-    symlinkSync(join(app, "gone", "cc.json"), settingsPath(app));
-    const link = readlinkSync(settingsPath(app));
-    const { said, status } = install(app);
-    assert.match(said, /settings: couldn't write .*\(ENOENT\)/);
-    assert.equal(status, 1);
-    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
-    assert.equal(readlinkSync(settingsPath(app)), link);
-    assert.equal(existsSync(join(app, "gone")), false);
-  } finally { rmSync(app, { recursive: true, force: true }); }
-});
-
-test("a settings file linked at the backup's own path is refused before anything is written", { skip: !POSIX }, () => {
-  const file = structuredClone(DEFAULTS);
-  file.oldOption = 1;
-  const text = JSON.stringify(file, null, 2) + "\n";
-  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
-  try {
-    writeFileSync(join(app, BACKUP), text);
-    symlinkSync(join(app, BACKUP), settingsPath(app));
-    const { said, status } = install(app);
-    assert.match(said, /is command-center\.json\.before-command-center, where its copy would go; left both as they are/);
-    assert.equal(status, 1);
-    assert.ok(lstatSync(settingsPath(app)).isSymbolicLink());
-    // Neither path was written: the file still holds the option the settle would have removed.
-    assert.equal(readFileSync(join(app, BACKUP), "utf8"), text);
-    assert.equal(readFileSync(settingsPath(app), "utf8"), text);
-  } finally { rmSync(app, { recursive: true, force: true }); }
-});
-
-test("a backup that is a link to another file is replaced, not written through", { skip: !POSIX }, () => {
+test("a linked backup is refused and neither path is written", { skip: !POSIX }, () => {
   const file = structuredClone(DEFAULTS);
   file.oldOption = 1;
   const text = JSON.stringify(file, null, 2) + "\n";
@@ -237,28 +171,47 @@ test("a backup that is a link to another file is replaced, not written through",
   try {
     writeFileSync(other, "{}\n");
     symlinkSync(other, join(app, BACKUP));
-    const { said } = install(app);
-    assert.match(said, /the file before kept as/);
+    const { said, status } = install(app);
+    assert.ok(said.includes(`settings: ${join(app, BACKUP)} is a link; left both as they are`), said);
+    assert.equal(status, 1);
+    assert.equal(readFileSync(settingsPath(app), "utf8"), text);
     assert.equal(readFileSync(other, "utf8"), "{}\n");
-    assert.equal(lstatSync(join(app, BACKUP)).isSymbolicLink(), false);
-    assert.equal(readFileSync(join(app, BACKUP), "utf8"), text);
-    assert.equal(mode(app, BACKUP), 0o600);
+    assert.ok(lstatSync(join(app, BACKUP)).isSymbolicLink());
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
-test("a backup that links to the settings file keeps the original, not the settled file", { skip: !POSIX }, () => {
+test("a backup that is the settings file itself is refused", { skip: !POSIX }, () => {
   const file = structuredClone(DEFAULTS);
   file.oldOption = 1;
   const text = JSON.stringify(file, null, 2) + "\n";
   const app = appHome(text);
   try {
-    symlinkSync(settingsPath(app), join(app, BACKUP));
-    const { said } = install(app);
-    assert.match(said, /removed oldOption/);
-    assert.equal(lstatSync(join(app, BACKUP)).isSymbolicLink(), false);
+    // One directory entry under two names, which is also how a case-only alias reads on a case-insensitive volume.
+    linkSync(settingsPath(app), join(app, BACKUP));
+    const { said, status } = install(app);
+    assert.ok(said.includes(`settings: ${join(app, BACKUP)} is the same file as ${settingsPath(app)}; left both as they are`), said);
+    assert.equal(status, 1);
+    assert.equal(readFileSync(settingsPath(app), "utf8"), text);
     assert.equal(readFileSync(join(app, BACKUP), "utf8"), text);
-    assert.equal("oldOption" in JSON.parse(readFileSync(settingsPath(app), "utf8")), false);
   } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("a symlinked app home folder is written normally", { skip: !POSIX }, () => {
+  const root = mkdtempSync(join(tmpdir(), "cc-dotfiles-"));
+  const realApp = join(root, "real"), linkedApp = join(root, "linked");
+  try {
+    mkdirSync(realApp);
+    symlinkSync(realApp, linkedApp);
+    const file = structuredClone(DEFAULTS);
+    delete file.demo;
+    writeFileSync(join(realApp, "command-center.json"), JSON.stringify(file, null, 2) + "\n");
+    const { said, status } = install(linkedApp);
+    assert.match(said, /settings: added demo/);
+    assert.equal(status, 0);
+    assert.equal(JSON.parse(readFileSync(join(realApp, "command-center.json"), "utf8")).demo, DEFAULTS.demo);
+    // The rest of the install went through the folder link too.
+    assert.ok(existsSync(join(realApp, "layouts", "command-center.svg")));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 // The installer copies the layout's SVG (2,295 bytes) and the theme (305 bytes) before it settles the settings, so a

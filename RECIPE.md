@@ -218,8 +218,8 @@ a summary of its agent's work.
     and removed; `install.mjs` prints that, keeps the file as it was as `command-center.json.before-command-center`
     (0600, replaced by the next install that removes something) whenever it removes anything, and doesn't write a file
     that is already current. Every write of it is staged in a 0600 temporary file and renamed into place, so one that
-    fails leaves the file that was there; a symlinked settings file is written where it points (a dangling link's target
-    is made), and the backup is published at its own path, never through a link.
+    fails leaves the file that was there; a symlink at the settings path, or at the backup path or that is the settings
+    file itself, is named and left alone and the install fails, while a symlinked app home folder is written through.
   - `hosts.js`: a machine as herdr-core reaches it: its home and Herdr folder, asked once (`node -e` there, then
     `sh`); its own `command-center.json`, read each time (`{repoRoots, worktree, …}`, null when it hasn't this app, a
     read or parse error thrown); and whether its shell is PowerShell, asked once.

@@ -4,10 +4,10 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
@@ -89,33 +89,27 @@ function copyLookChoices() {
   writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
 }
 
-// The file a settings path stands for: a symlink's target, followed through links, whether or not that file exists yet,
-// so a dotfiles-managed file is written where it lives and the link stays a link — a dangling one included, whose target
-// this then makes. A relative target is resolved against the directory the link really lives in, links and all.
-function linkedTarget(file) {
-  let target = file;
-  for (let links = 0; ; links++) {
-    if (links > 32) throw Object.assign(new Error("too many symbolic links"), { code: "ELOOP" });
-    let isLink;
-    try { isLink = lstatSync(target).isSymbolicLink(); }
-    catch (e) { if (e?.code === "ENOENT") return target; throw e; }
-    if (!isLink) return target;
-    const to = readlinkSync(target);
-    target = isAbsolute(to) ? to : resolve(realpathSync(dirname(target)), to);
-  }
-}
+// The install edits the file the app reads. A link at the path itself is the owner's own arrangement (a dotfiles repo,
+// say), so it is reported and never written through; the folder it is in may well be a link, which is fine.
+const isLink = (file) => {
+  try { return lstatSync(file).isSymbolicLink(); } catch { return false; }
+};
+
+// Two names for one directory entry: the settings file and its would-be copy, as a hard link or a case-only alias on a
+// case-insensitive volume makes them.
+const sameEntry = (one, other) => {
+  try { const a = statSync(one), b = statSync(other); return a.dev === b.dev && a.ino === b.ino; } catch { return false; }
+};
 
 // A write that fails — a full disk, say — must not leave half a settings file, or tokens in a backup at the mode it
-// used to have. So it goes to a new private file in the same folder, and only a complete one is renamed over the file;
-// a failure takes the temporary with it. `throughLinks` is off for the backup: it is ours, so a link at its own path is
-// replaced rather than followed into some other file.
-function writePrivate(file, text, throughLinks = true) {
-  const target = throughLinks ? linkedTarget(file) : file;
-  const temp = `${target}.${process.pid}.tmp`;
+// used to have. So it goes to a new private file beside it, and only a complete one is renamed over the file; a failure
+// takes the temporary with it.
+function writePrivate(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
   try {
     rmSync(temp, { force: true });
     writeFileSync(temp, text, { mode: 0o600, flag: "wx" });
-    renameSync(temp, target);
+    renameSync(temp, file);
   } catch (e) {
     rmSync(temp, { force: true });
     throw e;
@@ -127,6 +121,7 @@ function writePrivate(file, text, throughLinks = true) {
 // file that has to lose an option is kept beside it first. A file that doesn't parse is left alone, rather than losing
 // its tokens. False when it couldn't be written, which fails the install.
 function settleFile() {
+  if (isLink(SETTINGS)) { console.log(`  settings: ${SETTINGS} is a link; left it as it is`); return false; }
   if (!existsSync(SETTINGS)) {
     try { writePrivate(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n"); console.log(`  wrote default settings to ${SETTINGS}`); return true; }
     catch (e) { console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"})`); return false; }
@@ -139,18 +134,17 @@ function settleFile() {
   const { settings, added, removed } = settleSettings(current);
   // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
   if (!added.length && !removed.length) return true;
-  // A settings file linked at the backup's own path would have the second write overwrite the copy the first one kept.
-  let live = null;
-  try { live = realpathSync(SETTINGS); } catch {}
-  if (removed.length && live === resolve(realpathSync(dirname(SETTINGS_BEFORE)), basename(SETTINGS_BEFORE))) {
-    console.log(`  settings: ${SETTINGS} is ${basename(SETTINGS_BEFORE)}, where its copy would go; left both as they are`);
-    return false;
+  // The copy is ours to write, so a link there is refused rather than followed or replaced, and so is a name that is the
+  // settings file itself: either would lose what the copy is for.
+  if (removed.length) {
+    if (isLink(SETTINGS_BEFORE)) { console.log(`  settings: ${SETTINGS_BEFORE} is a link; left both as they are`); return false; }
+    if (sameEntry(SETTINGS, SETTINGS_BEFORE)) { console.log(`  settings: ${SETTINGS_BEFORE} is the same file as ${SETTINGS}; left both as they are`); return false; }
   }
   const writes = removed.length
-    ? [[SETTINGS_BEFORE, before, false], [SETTINGS, JSON.stringify(settings, null, 2) + "\n", true]]
-    : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n", true]];
-  for (const [file, text, throughLinks] of writes) {
-    try { writePrivate(file, text, throughLinks); }
+    ? [[SETTINGS_BEFORE, before], [SETTINGS, JSON.stringify(settings, null, 2) + "\n"]]
+    : [[SETTINGS, JSON.stringify(settings, null, 2) + "\n"]];
+  for (const [file, text] of writes) {
+    try { writePrivate(file, text); }
     catch (e) { console.log(`  settings: couldn't write ${file} (${e?.code ?? "error"}); left it as it is`); return false; }
   }
   const said = [];
