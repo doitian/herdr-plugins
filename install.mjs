@@ -4,7 +4,7 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -89,22 +89,46 @@ function copyLookChoices() {
   writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
 }
 
+// A write that fails — a full disk, say — must not leave half a settings file, or tokens in a backup at the mode it
+// used to have. So it goes to a private temporary file in the same folder, and only a complete one is renamed over the
+// file; a failure takes the temporary with it.
+function writePrivate(file, text) {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    rmSync(temp, { force: true });
+    writeFileSync(temp, text, { mode: 0o600 });
+    renameSync(temp, file);
+  } catch (e) {
+    rmSync(temp, { force: true });
+    throw e;
+  }
+}
+
 // The settings file follows this version's options: one it gained is added with its default, and one it no longer has
 // is taken out, so a new option appears without editing the file. It holds API tokens, so only you can read it, and a
 // file that has to lose an option is kept beside it first. A file that doesn't parse is left alone, rather than losing
 // its tokens.
 function settleFile() {
-  if (!existsSync(SETTINGS)) { writeFileSync(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n", { mode: 0o600 }); console.log(`  wrote default settings to ${SETTINGS}`); return; }
+  if (!existsSync(SETTINGS)) {
+    try { writePrivate(SETTINGS, JSON.stringify(DEFAULTS, null, 2) + "\n"); console.log(`  wrote default settings to ${SETTINGS}`); }
+    catch (e) { console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"})`); }
+    return;
+  }
   const before = readFileSync(SETTINGS, "utf8");
   let current;
-  try { current = JSON.parse(before); } catch (e) { console.log(`  settings: ${SETTINGS} doesn't parse (${e?.message ?? e}); left it as it is`); return; }
+  // The exception isn't printed: Node can quote the file's text around the error, tokens included.
+  try { current = JSON.parse(before); } catch { console.log(`  settings: ${SETTINGS} doesn't parse; left it as it is`); return; }
   if (!current || typeof current !== "object" || Array.isArray(current)) { console.log(`  settings: ${SETTINGS} isn't a settings object; left it as it is`); return; }
   const { settings, added, removed } = settleSettings(current);
   // cc-sync watches this folder, so a file that is already current is not written, nor its timestamp touched.
   if (!added.length && !removed.length) return;
-  if (removed.length) { writeFileSync(SETTINGS_BEFORE, before, { mode: 0o600 }); chmodSync(SETTINGS_BEFORE, 0o600); }
-  writeFileSync(SETTINGS, JSON.stringify(settings, null, 2) + "\n");
-  chmodSync(SETTINGS, 0o600);
+  try {
+    if (removed.length) writePrivate(SETTINGS_BEFORE, before);
+    writePrivate(SETTINGS, JSON.stringify(settings, null, 2) + "\n");
+  } catch (e) {
+    console.log(`  settings: couldn't write ${SETTINGS} (${e?.code ?? "error"}); left it as it is`);
+    return;
+  }
   const said = [];
   if (added.length) said.push(`added ${added.join(", ")}`);
   if (removed.length) said.push(`removed ${removed.join(", ")}`);

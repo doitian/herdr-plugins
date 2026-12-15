@@ -369,9 +369,10 @@ and which it removed. Nothing you set is changed: a value stays as it is, a list
 `jira.customFields`) is taken whole, and the two maps whose keys are yours, `models` (one per agent) and
 `branch.overrides` (one per ticket prefix, when the settings have a `branch`), never gain or lose a key. A file that has
 to lose an option is kept beside it as `command-center.json.before-command-center` first, 0600 like the file itself,
-and a later install that has to take something out replaces that copy, as the themes' copies are; a file that doesn't
-parse is left as it is, and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see only whether a
-source is ready.
+and a later install that has to take something out replaces that copy, as the themes' copies are. Both are staged in a
+private temporary file and renamed into place, so a write that fails (a full disk, say) leaves the file as it was. A
+file that doesn't parse is left as it is, named but never quoted, and the sidebar says so. Tokens stay in this file:
+mods other than `cc-sync` see only whether a source is ready.
 
 | Key | Default | |
 |---|---|---|

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,14 +22,20 @@ function appHome(text) {
 
 // The installer checks each mod with herdr-app. PATH points nowhere, so that fails at once, alike on CI and on a
 // machine that has the app, and install.mjs exits 1: what it printed is what these tests read.
-function install(app) {
+function install(app, limit = null) {
   const env = { ...process.env, HERDR_APP_HOME: app, PATH: "" };
-  try { return execFileSync(process.execPath, [join(root, "install.mjs")], { encoding: "utf8", env, stdio: "pipe" }); }
+  const run = limit
+    // A file-size limit makes the next bigger write fail with EFBIG like a full disk does, rather than half-write it.
+    ? ["/bin/sh", ["-c", 'trap "" XFSZ 2>/dev/null; ulimit -f "$1" || exit 1; shift; exec "$@"', "sh", String(limit), process.execPath, join(root, "install.mjs")]]
+    : [process.execPath, [join(root, "install.mjs")]];
+  try { return execFileSync(run[0], run[1], { encoding: "utf8", env, stdio: "pipe" }); }
   catch (e) { return `${e.stdout ?? ""}${e.stderr ?? ""}`; }
 }
 
 const read = (app, name) => readFileSync(join(app, name), "utf8");
 const mode = (app, name) => statSync(join(app, name)).mode & 0o777;
+// No staged write was left behind.
+const temps = (app) => readdirSync(app).filter((name) => name.endsWith(".tmp"));
 
 test("an install adds what is missing, takes out what isn't an option, and keeps the file before", () => {
   const file = structuredClone(DEFAULTS);
@@ -37,6 +43,7 @@ test("an install adds what is missing, takes out what isn't an option, and keeps
   delete file.jira.customFields;
   delete file.demo;
   file.jira.legacy = true;
+  file.jira.apiToken = "sk-live-TOKEN";
   file.oldOption = 1;
   file.models = { claude: ["only"], "Claude Code": ["fable"] };
   file.stages = [{ id: "mine", name: "Mine" }];
@@ -57,6 +64,8 @@ test("an install adds what is missing, takes out what isn't an option, and keeps
     assert.deepEqual(settled.models, file.models);
     assert.deepEqual(settled.stages, file.stages);
     assert.equal(read(app, BACKUP), text);
+    assert.ok(read(app, BACKUP).includes("sk-live-TOKEN"));
+    assert.deepEqual(temps(app), []);
     if (POSIX) {
       assert.equal(mode(app, "command-center.json"), 0o600);
       assert.equal(mode(app, BACKUP), 0o600);
@@ -76,19 +85,64 @@ test("a file that is already current is not written, so cc-sync sees nothing", (
     assert.equal(statSync(settingsPath(app)).mtimeMs, before);
     // The install went on past the settings: the keys step after it ran.
     assert.ok(existsSync(join(app, "keys.json")));
+    assert.deepEqual(temps(app), []);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
-test("a file that isn't settings is left as it is, tokens included", () => {
-  const files = ['{\n  "jira": { "apiToken": "secret", }\n}\n', "null", "[]", '"x"'];
+test("a file that isn't settings is left as it is, tokens included and never echoed", () => {
+  const token = "sk-live-TOKEN";
+  const files = [`{\n  "linear": { "apiKey": "${token}", "enabled": true, }\n}\n`, "null", "[]", '"x"'];
   for (const text of files) {
     const app = appHome(text);
     try {
       const said = install(app);
       assert.match(said, /settings: .*(doesn't parse|isn't a settings object).*; left it as it is/);
+      // The warning names the file and says it was left alone, and no quote of its text, tokens included.
+      assert.ok(said.includes(settingsPath(app)), said);
+      assert.doesNotMatch(said, /sk-live-TOKEN/);
       assert.equal(read(app, "command-center.json"), text);
       // Nothing was taken out, so nothing was put beside it either.
       assert.equal(existsSync(join(app, BACKUP)), false);
+      assert.deepEqual(temps(app), []);
     } finally { rmSync(app, { recursive: true, force: true }); }
   }
+});
+
+// The installer copies the layout's SVG (2,295 bytes) and the theme (305 bytes) into the app home before it settles the
+// settings, so a limit of 8 blocks (4 KB) fails the settings write and nothing before it.
+const SMALL_DISK = 8;
+
+// POSIX only: Windows has no ulimit, so it can't fail a write on demand.
+test("a write that fails leaves the file, and the setting it was going to add, untouched", { skip: !POSIX }, () => {
+  const file = structuredClone(DEFAULTS);
+  delete file.demo; // Additions only: no backup is made, so the file on disk is the only copy.
+  file.repoRoots = "x".repeat(20_000); // Over the limit; the SVG and theme copied before it are under it.
+  const text = JSON.stringify(file, null, 2) + "\n";
+  const app = appHome(text);
+  try {
+    const said = install(app, SMALL_DISK);
+    assert.match(said, /settings: couldn't write .*\(EFBIG\); left it as it is/);
+    assert.equal(read(app, "command-center.json"), text);
+    assert.equal(existsSync(join(app, BACKUP)), false);
+    assert.deepEqual(temps(app), []);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("a write that fails leaves an old backup as it was, so tokens never land in it at its old mode", { skip: !POSIX }, () => {
+  const file = structuredClone(DEFAULTS);
+  file.oldOption = 1; // Removals: the install wants a backup first.
+  file.jira.apiToken = "sk-live-TOKEN";
+  file.repoRoots = "x".repeat(20_000);
+  const text = JSON.stringify(file, null, 2) + "\n";
+  const app = appHome(text);
+  try {
+    writeFileSync(join(app, BACKUP), "{}\n");
+    chmodSync(join(app, BACKUP), 0o644);
+    const said = install(app, SMALL_DISK);
+    assert.match(said, /settings: couldn't write .*\(EFBIG\); left it as it is/);
+    assert.equal(read(app, "command-center.json"), text);
+    assert.equal(read(app, BACKUP), "{}\n");
+    assert.equal(mode(app, BACKUP), 0o644);
+    assert.deepEqual(temps(app), []);
+  } finally { rmSync(app, { recursive: true, force: true }); }
 });
