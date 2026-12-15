@@ -270,8 +270,9 @@ computer's own settings and state. The files never shrink: a choice for a task t
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
   starts as `opencode mini --model …`;
-- for Claude Code, plan mode, auto mode or ask first, with auto mode the default: a mode you chose last is
-  remembered and picked again;
+- for Claude Code, no mode to choose: it always starts in Auto mode (`--permission-mode auto`), as the agents with
+  no mode control at all do. A job queued while the dialog still had its mode control starts in Auto mode too, whatever
+  its `mode` says;
 - an effort level, for an agent that has one: Default, Low, Medium, High, XHigh or Max. It is optional and never
   remembered — every Start opens at Default, and only a level picked in this dialog reaches the job. Default is no flag
   at all, so the agent keeps its own level; a level is passed in that agent's own spelling, which
