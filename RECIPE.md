@@ -87,8 +87,9 @@ a summary of its agent's work.
   WHERE (New worktree | New tab in the repo), HOST (this computer | each machine Herdr reaches, when there is one), a
   repo filter and a 150 px repo list of that host's repos ("open", "suggested"), and a line saying the branch, the
   host and the setup command. The second is who does it: AGENT (the agents installed on that host, then Shell), for
-  Claude Code Plan mode | Auto mode | Ask first (Auto mode by default, or the mode you last chose) and an Effort seg of
-  Default | Low | Medium | High | XHigh | Max (Default, no `--effort` flag, or the level you last chose); a Model field
+  Claude Code Plan mode | Auto mode | Ask first (Auto mode by default, or the mode you last chose) and, for any agent
+  with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh | Max (Default is no flag
+  at all, and every Start opens there: only a level picked in this dialog is passed, never one remembered); a Model field
   and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`, `sonnet`, `haiku` for Claude Code
   by default); the FIRST MESSAGE heading with two pills beside it,
   drawn as the task list's filters are, both on when the step opens and shown while the box is empty or once the answer
@@ -172,7 +173,8 @@ a summary of its agent's work.
   free of them all shows every task, and several within one widen the list (Linear or Jira; this computer or d7l).
 - Start posts a job and closes. `cc-sync` makes the worktree on the host the job names (or reuses the branch's
   checkout), marks it set up, and opens a space with `focus: false`, whose terminal runs the setup command and then the
-  agent with the job's mode, model and effort and its `message` as its argument (a box you emptied has the issue read
+  agent with the job's mode, model and effort (only the level picked in the dialog, and only for an agent that names
+  one) and its `message` as its argument (a box you emptied has the issue read
   when it starts); a space on
   another machine is `space.new`'s `machine`. While the dialog is open, its second step asks shared `cc.start.ask`
   (`{id, item, at, until}`) for that message: `cc-sync` reads the whole issue, or has the agent settings'
@@ -275,7 +277,8 @@ a summary of its agent's work.
   issue's description go through
   `TextView.markdown`; the stored description is the 600-character list copy, so a capped one gets a trailing `…`.
 - `cc-start`: `knownAgents()` for the agents; repos from `cc.repos`; the job goes to `cc.start.jobs`, with the chosen
-  mode, model and effort and the box's text as `message`, and the ask's id as `askId` only while it is still being read
+  mode and model, the level picked here as `effortPick` when one was (never from the `last` record, which keeps the
+  agent, mode and host alone) and the box's text as `message`, and the ask's id as `askId` only while it is still being read
   and the box is as it left it; step 2
   asks `cc.start.ask` once and polls `cc.start.message` for its id, filling the box with it if it is as it left it.
 - Herdr commands used: `layout.toggle`, `space.select`, `tab.select`, `pane.focus`, `space.new`, `tab.new`,
@@ -317,15 +320,24 @@ a summary of its agent's work.
 - `gh api graphql` exits 1 when one aliased repo can't be seen, with the rest of the answer intact: read the
   answer, not the exit code. Fetch a PR's head without `+`, or a local branch of the same name loses its commits.
 - Compare queued jobs by id: two reads of shared state are not the same objects.
-- Agents differ in how they take a model and a first message: most `--model <model> <message>`, OpenCode 2.4
-  `--prompt <message>` with a model only under `opencode mini`, and Claude Code's message after `--` (it is yours to
-  edit, and one that starts with a dash mustn't turn into a flag). Claude Code also takes `--effort <level>` (`low`,
-  `medium`, `high`, `xhigh`, `max`), before that `--`. Check `--help` before adding one.
+- Agents differ in how they take a model, an effort level and a first message: most `--model <model> <message>`,
+  OpenCode 2.4 `--prompt <message>` with a model only under `opencode mini`, and Claude Code's message after `--` (it is
+  yours to edit, and one that starts with a dash mustn't turn into a flag). An effort level is optional and never
+  remembered: Default passes no flag, and `cc-sync/effort.js` is the one table saying which agent has the control, which
+  flag carries it and how each level is named there — Claude Code `--effort low|medium|high|xhigh|max`, pi `--thinking`
+  with the same five, OpenCode none (its minimal interface has no effort or variant flag), and an agent with no row none
+  either, rather than a guessed flag. Never clamp a level: one an agent doesn't name is not passed. Check `--help`
+  before adding a row. A job's level comes from `jobEffort` (`agent-argv.js`), not from a field read straight off the
+  job: `effortPick` is the dialog's own pick, while the older `effort` was written for every agent when only Claude
+  Code's command used it, so a level left on a queued pi or OpenCode job stays out of its command rather than becoming
+  a flag it never had (`test/agent-argv.test.mjs`).
 - `exec` has no env option: pass variables with `env NAME=value sh -c …`. The setup's `sh` doesn't know shell
   functions or aliases, so the agent's command must be a program on the PATH.
 - Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu,
   Open notes and the settings file run `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A mod may not
-  import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike). A remote host's
+  import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike), and so does
+  `effort.js`: cc-sync's is the table the argv reads, and cc-start's copy drives the dialog's control
+  (`test/effort.test.mjs` keeps them alike). A remote host's
   OS is asked once with `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped
   the same way. Files here (the settings file, Open notes) get their tab in a space here, not the shown space when
   that is another machine's: each mod's own `open.js` (`test/open-here.test.mjs` keeps them alike) picks the shown
