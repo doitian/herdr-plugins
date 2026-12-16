@@ -223,9 +223,11 @@ a summary of its agent's work.
   - **The rows:** it builds spans (gap, pad, cut to the window, overlaps merged per ticket), drops the tasks
     `standup.include` / `standup.exclude` leave out, and runs `ai.standup` once per ticket, four at a time, for done /
     next / blockers. It writes `data/cc-standup/last.json` and `<date>.json`.
-  - **The Jira side:** the dialog asks cc-sync in `cc.worklog.request` → `cc.worklog.meta`. That is one `key in (…)`
-    search for `summary` and `timetracking` (tracking is the field being there, `{}` included), then your worklogs on
-    each ticket since the window opened (`/myself`, `worklog?startedAfter=`).
+  - **The Jira side:** `timeRows` merges a non-Jira ticket's Active and You spans into each Jira ticket named in its
+    title, leaving the original rows for the summaries. The dialog asks cc-sync in `cc.worklog.request` →
+    `cc.worklog.meta` for `summary` and `timetracking` (tracking is the field being there, `{}` included), then your
+    worklogs since the window opened (`/myself`, `worklog?startedAfter=`). It asks again for any new Jira keys found
+    in titles that came back from Linear.
   - **Logging:** Log appends `{ id, key, seconds, started, comment }` jobs to `cc.worklog.jobs`. cc-sync takes each
     off the queue before it is sent, skips one matching a worklog you have (same seconds, `started` within 60 s), and
     posts `worklog?adjustEstimate=auto` with `started` as local time with its offset and the comment as ADF. It answers

@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spans, union, totalMs, clip, roundUp, parseDuration, formatDuration, ticketOf, keyIn, included, ruleMatches, rows, standupMarkdown, MINUTE } from "../mods/cc-tasks/standup.js";
+import { spans, union, totalMs, clip, roundUp, parseDuration, formatDuration, ticketOf, keyIn, included, ruleMatches, rows, timeRows, standupMarkdown, MINUTE } from "../mods/cc-tasks/standup.js";
 
 const at = (h, m = 0) => Date.UTC(2026, 11, 15, h, m);
 const jira = (identifier, extra = {}) => ({ provider: "jira", identifier, title: identifier, url: `https://x/browse/${identifier}`, labels: [], ...extra });
@@ -93,6 +93,47 @@ test("rows add up each task's spans across agents and machines, and the rest is 
   assert.equal(made.rows[0].lastEnd, at(9, 45));
   assert.equal(made.other.activeMs, 5 * MINUTE);
   assert.equal(made.wallMs, 25 * MINUTE);
+});
+
+test("a Linear review counts toward Jira without duplicating overlaps, summaries or wall time", () => {
+  const activity = [host(null, [{ pieces: [
+    piece("sc-12-fix", [at(9), at(9, 10)], [at(9)]),
+    piece("sol-8-review", [at(9, 2), at(9, 15)], [at(9, 2)]),
+  ] }])];
+  const made = rows(activity, { tasks: [tasks[0], { ...tasks[1], title: "Review sc-12 (SC-12)" }], since: at(0), until: at(23) });
+  made.rows.find((r) => r.key === "SOL-8").done = ["Reviewed it"];
+  const [issue, review] = timeRows(made.rows);
+  assert.deepEqual([issue.key, issue.activeMs / MINUTE, issue.youMs / MINUTE, issue.lastEnd], ["SC-12", 20, 7, at(9, 20)]);
+  assert.deepEqual(issue.spans, [[at(9), at(9, 20)]]);
+  assert.deepEqual(issue.pieces.map((p) => p.via), [undefined, "SOL-8"]);
+  assert.deepEqual([review.key, review.activeMs / MINUTE, review.youMs / MINUTE], ["SOL-8", 18, 5]);
+  assert.equal(made.wallMs, 20 * MINUTE);
+  assert.equal(made.rows.find((r) => r.key === "SC-12").activeMs, 15 * MINUTE);
+  assert.equal(standupMarkdown([issue, review], null), standupMarkdown(made.rows, null));
+});
+
+test("Jira can have only review time, from several tickets, and only whole Jira keys count", () => {
+  const activity = [host(null, [{ pieces: [piece("sol-8-review", [at(9)]), piece("main", [at(10)], [at(10)], "/pr")] }])];
+  const made = rows(activity, { tasks: [{ ...tasks[1], title: "Review SC-12345" },
+    { key: "app#1", title: "[SC-12345] and SC-2; not XSC-12, SC-12x or SOL-3", item: { provider: "review", identifier: "org/app#1", repo: "org/app" } }],
+    links: { ":/pr": "app#1" }, since: at(0), until: at(23) });
+  const shown = timeRows(made.rows, { jira: [jira("SC-12"), jira("SC-12345", { title: "Build it" })] });
+  assert.deepEqual(shown.filter((r) => r.provider === "jira").map((r) => [r.key, r.title, r.activeMs / MINUTE, r.youMs / MINUTE, r.lastEnd]),
+    [["SC-12345", "Build it", 10, 5, at(10, 5)], ["SC-2", "", 5, 5, at(10, 5)]]);
+  assert.equal(made.other, null);
+  assert.equal(made.wallMs, 10 * MINUTE);
+});
+
+test("a title learned from Linear counts after filtering both tickets, even in an old report", () => {
+  const activity = [host(null, [{ pieces: [piece("sol-24-review", [at(9)])] }])];
+  const made = rows(activity, { prefixes: { SOL: "linear" }, since: at(0), until: at(23) });
+  delete made.rows[0].youSpans;
+  const options = { jiraProjects: ["SC"], meta: { linear: { "SOL-24": { title: "Review SC-99", labels: ["work"] } } } };
+  assert.deepEqual(timeRows(made.rows, options).map((r) => r.key), ["SC-99", "SOL-24"]);
+  assert.deepEqual(timeRows(made.rows, { ...options, filter: { exclude: [{ labels: ["work"] }] } }), []);
+  assert.deepEqual(timeRows(made.rows, { ...options, ignore: ["sc-99"] }).map((r) => r.key), ["SOL-24"]);
+  options.meta.issues = { "SC-99": { title: "Fix", labels: ["private"] } };
+  assert.deepEqual(timeRows(made.rows, { ...options, filter: { exclude: [{ source: "jira", labels: ["private"] }] } }).map((r) => r.key), ["SOL-24"]);
 });
 
 test("a task the rules leave out is dropped, not counted as other", () => {

@@ -13,7 +13,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
 import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
-import { MINUTE, parseDuration, formatDuration, roundUp, included, standupMarkdown } from "./standup.js";
+import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { noteArgv } from "./launch.js";
@@ -668,22 +668,23 @@ export default class Tasks extends View {
 
   // cc-sync reads the Jira side; the fields are made when it answers, with what is left to log: the time active less
   // what you logged in the window, rounded up.
-  askWorklogs(cx) {
-    const rows = this.report?.rows ?? [];
-    const keys = rows.filter((r) => r.provider === "jira").map((r) => r.key);
-    const linear = rows.filter((r) => r.provider === "linear" && (r.unlisted || !r.title)).map((r) => r.key);
-    this.meta = null;
-    if (!keys.length && !linear.length) return;
-    const id = `${Date.now()}`;
+  askWorklogs(cx, extra = null) {
+    if (!extra) this.meta = null;
+    const rows = this.shownRows();
+    const keys = extra ?? rows.filter((r) => r.provider === "jira").map((r) => r.key);
+    const linear = extra ? [] : rows.filter((r) => r.provider === "linear" && (r.unlisted || !r.title)).map((r) => r.key);
+    if (!keys.length && !linear.length) { this.metaId = null; return; }
+    const id = extra ? `${this.meta.id}-jira` : `${Date.now()}`;
     this.metaId = id;
     setShared("cc.worklog.request", { id, keys, linear, since: this.report.since });
     cx.spawn(async (cx) => {
       for (let i = 0; i < 240 && this.metaId === id; i++) {
         const meta = shared("cc.worklog.meta");
         if (meta?.id === id) {
-          this.meta = meta;
+          this.meta = extra ? { ...meta, linear: this.meta.linear, issues: { ...this.meta.issues, ...meta.issues } } : meta;
+          const rows = this.shownRows();
           const round = (Number(shared("cc.settings")?.standup?.roundMinutes) || 0) * MINUTE;
-          for (const r of this.report.rows) {
+          for (const r of rows) {
             const info = meta.issues?.[r.key];
             if (!info?.tracking) continue;
             const left = roundUp(Math.max(0, r.activeMs - info.mineSeconds * 1000), round), kept = this.carried?.[r.key];
@@ -691,11 +692,15 @@ export default class Tasks extends View {
             input.on("change", (_e, cx) => cx.notify());
             this.logs[r.key] = { input, ticked: kept ? kept.ticked : left >= MINUTE };
           }
-          this.carried = null;
+          // A title just fetched from Linear can name another Jira ticket. Keep the first fields usable while it loads.
+          const more = linear.length && meta.ready && !meta.error ? rows.filter((r) => r.provider === "jira" && !keys.includes(r.key)).map((r) => r.key) : [];
+          if (more.length) this.askWorklogs(cx, more);
+          else this.carried = null;
           return cx.notify();
         }
         await cx.sleep(250);
       }
+      if (this.metaId === id) this.carried = null;
     });
   }
 
@@ -755,16 +760,14 @@ export default class Tasks extends View {
   // The report's rows as the dialog shows them: with the title, link and state the trackers gave for a ticket the
   // sidebar doesn't list, and without one settings' include and exclude rules leave out once its labels are known.
   shownRows() {
-    const meta = this.meta, s = shared("cc.settings")?.standup ?? {}, filter = { include: s.include ?? [], exclude: s.exclude ?? [] };
-    return (this.report?.rows ?? []).map((r) => {
-      const known = meta?.issues?.[r.key] ?? meta?.linear?.[r.key];
-      return known ? { ...r, title: r.title || known.title, url: r.url || known.url, state: r.state || known.state, labels: known.labels } : r;
-    }).filter((r) => !r.unlisted || included({ provider: r.provider, identifier: r.key, labels: r.labels }, filter));
+    const settings = shared("cc.settings") ?? {};
+    return timeRows(this.report?.rows ?? [], { jira: shared("cc.jira")?.issues, jiraProjects: this.report?.jiraProjects,
+      meta: this.meta, filter: settings.standup, ignore: settings.ignore });
   }
 
   // The rows ticked, with their time as typed: { row, seconds } (seconds null when it doesn't read).
-  ticked() {
-    return this.shownRows().filter((r) => this.logs[r.key]?.ticked).map((r) => ({ row: r, seconds: parseDuration(this.logs[r.key].input.value()) }));
+  ticked(rows = this.shownRows()) {
+    return rows.filter((r) => this.logs[r.key]?.ticked).map((r) => ({ row: r, seconds: parseDuration(this.logs[r.key].input.value()) }));
   }
 
   // Logging is cc-sync's: it has the token. Each ticket is one worklog, ending when its last span of work did, with its
@@ -793,7 +796,7 @@ export default class Tasks extends View {
     const cap = Math.max(160, Math.round(room * (this.zoomed ? 0.92 : 0.84)) - 150);
     const reportHeight = !this.tableOpen ? cap - 60 : this.zoomed ? Math.round(cap * 0.55) : Math.min(320, Math.round(cap * 0.45));
     const pending = Object.keys(this.sent).filter((id) => !results[id]);
-    const ticked = this.ticked(), bad = ticked.find((x) => !(x.seconds > 0));
+    const ticked = this.ticked(rows), bad = ticked.find((x) => !(x.seconds > 0));
     const total = ticked.reduce((sum, x) => sum + (x.seconds > 0 ? x.seconds : 0), 0);
     const fmt = (ms) => (ms > 0 ? formatDuration(ms / 1000) : "—");
     const heading = (text, extra) => h_flex().pt(4).gap(8).items_center()
@@ -847,7 +850,7 @@ export default class Tasks extends View {
           .child(state(r) ?? div().w(14).flex_none()))
         .when(open, (el) => el.child(v_flex().pl(52).pr(6).pb(6).gap(2).text_size(11.5).text_color(t.dim)
           .children(r.pieces.map((p) => div().truncate().child([`${clockOf(p.spans[0][0])}–${clockOf(p.spans[p.spans.length - 1][1])}`, p.agent,
-            p.machine ? `on ${p.machine}` : "", p.branch || p.cwd.split("/").pop()].filter(Boolean).join(" · "))))
+            p.machine ? `on ${p.machine}` : "", p.branch || p.cwd.split("/").pop(), p.via].filter(Boolean).join(" · "))))
           .children(r.commits.map((c) => div().truncate().child(`${clockOf(c.at)} · commit ${c.hash} · ${c.repo} · ${c.subject}`)))));
     };
 

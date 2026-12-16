@@ -158,7 +158,7 @@ export function rows(activity, { tasks = [], links = {}, homes = {}, slugs = {},
   let other = null;
   for (const g of groups.values()) {
     const active = union(g.active), you = union(g.you);
-    const row = { key: g.key, activeMs: totalMs(active), youMs: totalMs(you), spans: active, lastEnd: active.length ? active[active.length - 1][1] : 0,
+    const row = { key: g.key, activeMs: totalMs(active), youMs: totalMs(you), spans: active, youSpans: you, lastEnd: active.length ? active[active.length - 1][1] : 0,
       pieces: g.pieces.sort((a, b) => a.spans[0][0] - b.spans[0][0]), commits: g.commits.sort((a, b) => a.at - b.at) };
     if (!g.key) { other = { ...row, ...reposOf(g, slugs, null) }; continue; }
     const t = byKey.get(g.key), item = itemOf(g.key);
@@ -166,6 +166,48 @@ export function rows(activity, { tasks = [], links = {}, homes = {}, slugs = {},
   }
   out.sort((a, b) => b.activeMs - a.activeMs || a.key.localeCompare(b.key));
   return { rows: out, other, wallMs: totalMs(union(groups.size ? [...groups.values()].flatMap((g) => g.active) : [])) };
+}
+
+// A finished Linear ticket may only get its title and labels in the dialog. Count mentions there, after filtering,
+// without giving the same transcripts to two standup writers or changing the report's wall time.
+export function timeRows(rows, { jira = [], jiraProjects = [], meta, filter = {}, ignore = [] } = {}) {
+  const issues = new Map(jira.map((item) => [item.identifier, item]));
+  const projects = new Set(jiraProjects);
+  for (const key of issues.keys()) projects.add(key.split("-")[0]);
+  for (const r of rows) if (r.provider === "jira") projects.add(r.key.split("-")[0]);
+  const shown = rows.map((r) => {
+    const known = meta?.issues?.[r.key] ?? meta?.linear?.[r.key];
+    return known ? { ...r, title: r.title || known.title, url: r.url || known.url, state: r.state || known.state, labels: known.labels } : r;
+  }).filter((r) => !r.unlisted || included({ provider: r.provider, identifier: r.key, labels: r.labels }, filter));
+  const mentions = new Map();
+  for (const r of shown) {
+    if (r.provider === "jira" || !r.activeMs) continue;
+    for (const key of new Set(r.title?.toUpperCase().match(/\b[A-Z][A-Z0-9]*-\d+\b/g))) {
+      if (!projects.has(key.split("-")[0])) continue;
+      if (!mentions.has(key)) mentions.set(key, []);
+      mentions.get(key).push(r);
+    }
+  }
+  if (!mentions.size) return shown;
+  const byKey = new Map(shown.map((r) => [r.key, r]));
+  for (const [key, sources] of mentions) {
+    let target = byKey.get(key);
+    if (!target) {
+      if (ignore.some((id) => String(id).trim().toUpperCase() === key) || rows.some((r) => r.key === key)) continue;
+      const issue = meta?.issues?.[key] ?? issues.get(key);
+      if (!included({ provider: "jira", identifier: key, labels: issue?.labels }, filter)) continue;
+      target = { key, provider: "jira", title: issue?.title ?? "", url: issue?.url ?? "", state: issue?.state ?? "",
+        unlisted: !issues.has(key), pieces: [], commits: [], spans: [], youSpans: [], youMs: 0 };
+    }
+    if (target.provider !== "jira") continue;
+    const all = [target, ...sources], spans = union(all.map((r) => r.spans));
+    // Older saved reports have only the You total, not the intervals needed to merge it.
+    const youSpans = all.every((r) => r.youSpans) ? union(all.map((r) => r.youSpans)) : null;
+    const pieces = [...target.pieces, ...sources.flatMap((r) => r.pieces.map((p) => ({ ...p, via: r.key })))];
+    byKey.set(key, { ...target, spans, activeMs: totalMs(spans), lastEnd: spans[spans.length - 1][1],
+      youSpans, youMs: youSpans ? totalMs(youSpans) : target.youMs, pieces: pieces.sort((a, b) => a.spans[0][0] - b.spans[0][0]) });
+  }
+  return [...byKey.values()].sort((a, b) => b.activeMs - a.activeMs || a.key.localeCompare(b.key));
 }
 
 // The repos a row's work was in, for linking the PRs its lines name: `slugs` (owner/name, as GitHub has them) from its

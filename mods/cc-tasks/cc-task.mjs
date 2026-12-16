@@ -595,6 +595,7 @@ async function standup(t) {
     await Promise.all([work(), work(), work(), work()]);
     const slim = (row) => row && { ...row, pieces: row.pieces.map(({ text, edits, ...p }) => p) };
     const result = { since: t.since, until: t.until, madeAt: Date.now(), rows: made.rows.map(slim), other: slim(made.other), wallMs: made.wallMs,
+      jiraProjects: Object.keys(t.prefixes ?? {}).filter((key) => t.prefixes[key] === "jira"),
       markdown: standupMarkdown(made.rows, made.other, t.prs ?? []), prs: t.prs ?? [], missed };
     const text = JSON.stringify(result, null, 2);
     writeAtomic(join(dir, "last.json"), text);

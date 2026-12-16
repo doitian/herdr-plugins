@@ -478,8 +478,13 @@ an include rule's `labels` is checked then.
 - **You** is the same, counting your own prompts and answers only.
 - **Logged** is the time you logged on the ticket in the window.
 
-Two agents on one ticket at once count that time once. Agents on different tickets in parallel each count it, so the
-heading also gives all of the window's activity without overlaps.
+For a Linear issue, GitHub issue or PR review, **Active** and **You** also count toward each Jira ticket named in
+its title. For example, `Review SC-12345` adds time to `SC-12345` even if you didn't work on it directly. The title
+must contain the full ticket key, in any case, from a known Jira project. The original row stays; unfold the Jira
+row to see which spans came from it.
+
+Overlapping time on one ticket counts once, including time from other tickets that name it. Agents on different
+tickets in parallel each count it, so the heading also gives all of the window's activity without overlaps.
 
 A Jira ticket that tracks time (it has Jira's `timetracking` field, even an empty one) has a tick and a **To log**
 field:
