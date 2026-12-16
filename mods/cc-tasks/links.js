@@ -169,8 +169,9 @@ function segments(lines) {
       if (whole.startsWith("`")) { part({ kind: "code", text: whole.replace(/^`+|`+$/g, "") }); continue; }
       // An image is dropped whole, as `linksIn` drops it.
       if (whole.startsWith("!")) { part({ kind: "image" }); continue; }
-      // A badge link is one link, with no label of its own; what it opens is its reading.
-      if (whole.startsWith("[!")) {
+      // A badge link is one link, with no label of its own; what it opens is its reading. Its two destinations are
+      // what tells it from a link whose label merely starts with a `!`.
+      if (badgeAngled !== undefined || badgeDest !== undefined) {
         const url = (badgeAngled ?? badgeDest).trim();
         if (web(url)) part({ kind: "link", text: "", url });
         continue;
@@ -178,7 +179,9 @@ function segments(lines) {
       if (label !== undefined) {
         const url = (angled ?? dest).trim();
         if (web(url)) part({ kind: "link", text: label, url });
-        else text(label);
+        // A link no browser can open is its label alone, read here and kept out of the run's emphasis, since what its
+        // own Markdown holds — inline code, a literal `**` — is already read.
+        else part({ kind: "literal", text: labelOf(label) });
         continue;
       }
       // A URL in angle brackets is whole as it stands; a bare one ends at the sentence's punctuation, which stays in
@@ -204,7 +207,7 @@ function segments(lines) {
   for (const piece of pieces) {
     if (piece.kind === "text") { append(runs[taken++].replace(/\s+/g, " ")); continue; }
     if (piece.kind === "image") continue;
-    if (piece.kind === "code") { append(piece.text.replace(/\s+/g, " ")); continue; }
+    if (piece.kind === "code" || piece.kind === "literal") { append(piece.text.replace(/\s+/g, " ")); continue; }
     if (plain) out.push({ text: plain });
     plain = "";
     out.push({ text: labelOf(piece.text) || piece.url, url: piece.url });
@@ -334,20 +337,24 @@ function markedList(notes) {
 
   const items = [];
   let current = null;
+  // The text column of the innermost list item the lines under consideration belong to: a line four columns past it is
+  // a code block, whatever it starts with, and anything less indented into it is its text.
+  let active = open.column;
   for (let n = first; n <= last; n++) {
     const item = itemAt(n);
     if (item && item.indent === open.indent) {
       current = { column: item.column, source: [item.text] };
       items.push(current);
+      active = item.column;
       continue;
     }
     if (!current) continue;
-    // The item's own deeper lines keep their indentation relative to it, so a code block there stays code — a list
-    // line indented that far is code of the item's too; any other line of a list under the item gives its text without
-    // the marker, as the item's own line does.
-    const line = dedent(rows[n], current.column);
-    if (code[n] || /^( {4,}|\t)/.test(line)) current.source.push(line);
-    else current.source.push(item ? item.text : line);
+    // A code line keeps its indentation relative to the item, so it stays code here as it was in the notes; a list
+    // under the item gives its text without the marker, as the item's own line does, and sets the column the lines
+    // under it are held by.
+    if (code[n] || indentAt(n) >= active + 4) { current.source.push(dedent(rows[n], current.column)); continue; }
+    if (item) active = item.column;
+    current.source.push(item ? item.text : dedent(rows[n], current.column));
   }
   // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
   // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown

@@ -209,14 +209,37 @@ test("a URL in angle brackets is whole as it stands, its trailing underscore inc
   assert.deepEqual(opens(item), [["PRD", "https://example.org/prd"], ["https://example.org/a_", "https://example.org/a_"]]);
 });
 
-test("a link's label reads as it does: its inline code without backticks, an image-only label as the URL", () => {
+test("a link's label reads as it does: its inline code without backticks", () => {
   const item = resourcesIn("", marked("- [**Bold** `code`](https://example.org/1)")).items[0];
   assert.equal(says(item), "Bold code");
   assert.deepEqual(opens(item), [["Bold code", "https://example.org/1"]]);
-  // The enclosing link is read as one, the image it is named by taking no part.
+});
+
+test("a label starting with a ! is a link's own, while a badge is the link it wraps", () => {
+  const bang = resourcesIn("", marked("- [!Important](https://example.org)")).items[0];
+  assert.equal(says(bang), "!Important");
+  assert.deepEqual(opens(bang), [["!Important", "https://example.org"]]);
+  assert.equal(says(resourcesIn("", marked("- [!](https://example.org)")).items[0]), "!");
+  // A link named by an image alone is read as one, the image taking no part.
   const badge = resourcesIn("", marked("- [![badge](https://img.example/b.png)](https://example.com/x)")).items[0];
   assert.equal(says(badge), "https://example.com/x");
   assert.deepEqual(opens(badge), [["https://example.com/x", "https://example.com/x"]]);
+});
+
+test("a link no browser can open reads as its label, inline code and literal marks as they are", () => {
+  const item = resourcesIn("", marked("- See [`api.md`](./api.md) and [PRD](https://example.org)")).items[0];
+  assert.equal(says(item), "See api.md and PRD");
+  assert.deepEqual(opens(item), [["PRD", "https://example.org"]]);
+  // What a label's own code holds is no Markdown of the item's.
+  assert.equal(says(resourcesIn("", marked("- see [`a**b`](./x.md)")).items[0]), "see a**b");
+});
+
+test("a list nested under an item reads and opens however deep it goes", () => {
+  const res = resourcesIn("", marked("- Parent", "    - Child", "        - [Docs](https://example.org/docs)"));
+  assert.equal(says(res.items[0]), "Parent Child Docs");
+  assert.deepEqual(opens(res.items[0]), [["Docs", "https://example.org/docs"]]);
+  assert.deepEqual(res.items[0].link, { url: "https://example.org/docs", site: null });
+  assert.equal(res.text, "");
 });
 
 test("emphasis is read over the item whole, so it may wrap a link, and a mark with no pair stays", () => {
