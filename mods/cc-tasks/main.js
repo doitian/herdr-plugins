@@ -1509,6 +1509,8 @@ export default class Tasks extends View {
     // its own — the row itself opens nothing, so nothing opens that was not pointed at. The marked block leaves the notes
     // for this section, so it is read once, here. A row wraps rather than cut — a long item or URL takes the lines it needs
     // and the row grows with it — so the icon and the check keep to the first line, two pixels down into that line's box.
+    // A check box is a slot as wide as the icon it can stand beside: a box and a tick measure differently, and the slot
+    // holds the text of every row at one place.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
     const linkRows = res.links.map((l, n) => {
       const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
@@ -1524,7 +1526,8 @@ export default class Tasks extends View {
     // that stops there. A segment shrinks rather than overflows when it is longer than the row, and the row wraps it.
     const itemRows = res.items.map((it, n) => h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7)
       .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted)))
-      .when(it.checked, (el) => el.child(div().flex_none().mt(1).text_color(t.muted).child("✓")))
+      .when(it.checked !== null, (el) => el.child(div().w(12).flex_none().flex().justify_center().mt(1).text_color(t.muted)
+        .child(it.checked ? "✓" : "☐")))
       .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
         .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
           .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))
