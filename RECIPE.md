@@ -73,18 +73,24 @@ a summary of its agent's work.
     number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
     checkout's git says), Notes
     (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
-    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Links, Properties (name left, value right; Jira's
+    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Resources, Properties (name left, value right; Jira's
     custom fields too, a URL value in `accent` and clickable, and the notes' path, which a click copies: the one value
     that acts here rather than opening a page, so it keeps the value's colour and takes the hover of the agent row's
     address). Notes and Description are `TextView.markdown` (one id
-    per task, selectable, `.scrollable(false)` so the page scrolls). Links lists each link those two name, once, in
-    the order it first appears; a link named once and shown as its URL another time keeps the name. A row has the
+    per task, selectable, `.scrollable(false)` so the page scrolls), and the notes are the file's Markdown without its
+    last list: that list is Resources, shown once. Resources lists each link the Description names, once, in the order
+    it first appears; a link named once and shown as its URL another time keeps the name. A link row has the
     site's icon (`links.js` reads the host; GitHub, Slack, Linear, Jira, Notion, Figma and Claude have one, `link.svg`
     is for the rest), the link's text (its Markdown taken off) or its URL — a bare link fetches the page's own
     `<title>` in the background, four at a time with an 8 s limit, once per URL for the life of the copy, and shows the
-    URL until then and when the page has none — a tooltip of the URL and a click opening it. Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
+    URL until then and when the page has none — a tooltip of the URL and a click opening it. The last list's items
+    follow those rows, one row each (`lastList` takes the run of list lines at one indentation with their deeper
+    lines, whatever their markers, and the blank line above it; a `- ` inside a code fence is not a list): the item's
+    text without its marker or `[ ]`/`[x]`, a muted `✓` before a checked one, the icon of the first link it names and
+    a click opening that link — an item naming no link is a plain row, neither icon nor click. An item whose link is
+    already a row is no second row, and its line still leaves the notes. Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
     fences, indented code blocks and images are not read, nor is a bare URL that runs to the end of a description
-    cc-sync cut at 600 characters — that URL was cut too. Shown only while there is one.
+    cc-sync cut at 600 characters — that URL was cut too. Shown only while there is a row.
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
   (28 px tall, 14 px icon, `selected` while the column shows). Where Herdr draws the window's buttons (Windows,
   Linux), install.mjs makes the block wider, gives it props `{ captions: true }` and swaps the tab bar for
