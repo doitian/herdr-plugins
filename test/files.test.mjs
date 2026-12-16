@@ -68,7 +68,8 @@ test("a sibling folder that only starts the same is not inside, and a trailing s
 });
 
 // A Windows terminal's folder comes with backslashes and a drive, and its drive and folders compare without case; the
-// text copied keeps the spelling the notes' root has.
+// text copied keeps the spelling the notes' root has. A UNC path has a server where the drive would be, and compares
+// without case the same way.
 test("a Windows folder is read through its backslashes and without case", () => {
   const win = { ...NOTE, root: "C:\\Users\\me\\codebase\\herdr-plugins" };
   assert.equal(promptPath(win, "C:\\Users\\me\\codebase\\herdr-plugins"), ".agents/tasks/SC-15153.md");
@@ -78,6 +79,15 @@ test("a Windows folder is read through its backslashes and without case", () => 
   assert.equal(promptPath(win, "C:\\Users\\me\\codebase\\herdr-plugins-old"),
     "C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md");
   assert.equal(promptPath({ ...win, root: "C:\\" }, "C:\\"), ".agents/tasks/SC-15153.md");
+});
+
+// A UNC root is a share on another machine: its server and its share compare without case like a drive, and the part
+// left of the path keeps the spelling the root has.
+test("a UNC root's server and folders are read without case too", () => {
+  const unc = { ...NOTE, root: "\\\\Server\\Share\\Repo" };
+  assert.equal(promptOf(unc, "\\\\server\\share"), "@Repo/.agents/tasks/SC-15153.md");
+  assert.equal(promptPath(unc, "//SERVER/SHARE/Repo/"), ".agents/tasks/SC-15153.md");
+  assert.equal(promptPath(unc, "//server/share/Repo-old"), "//Server/Share/Repo/.agents/tasks/SC-15153.md");
 });
 
 // A relative path is a path like any other: a space in it takes the quotes, and the `@` stays outside them.

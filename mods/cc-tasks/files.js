@@ -6,13 +6,13 @@ export const clearArgs = (n) => ({ root: n.root, key: n.key, on: n.machine ?? nu
 // `/` on every OS, and not the separator this computer joins a path with: a Windows root comes with backslashes, and a
 // trailing one would double the separator after it.
 const slashed = (path) => path.replace(/\\/g, "/").replace(/\/+$/, "");
-// The drive of a Windows path, whose folders compare without case as the drive does.
-const WINDOWS = /^[A-Za-z]:\//;
+// A Windows path: a drive, or a share's server when it has no drive of its own. Its folders compare without case as
+// Windows compares them, while the text copied keeps the spelling the root has.
+const WINDOWS = /^(?:[A-Za-z]:|\/\/)/;
 
 // The notes file as the prompt names it: from the folder of the terminal it is pasted into (`cwd`) when the file is
 // inside it, absolute when it isn't or there is no folder to measure from. A sibling of that folder is not inside it,
-// so the test is a path prefix and not a string one: `/repo/tasks-x` is not under `/repo/tasks`. The drive and folders
-// of a Windows path compare without case, but the text keeps the spelling the root has.
+// so the test is a path prefix and not a string one: `/repo/tasks-x` is not under `/repo/tasks`.
 export const promptPath = (n, cwd) => {
   const path = `${slashed(n.root)}/.agents/tasks/${n.file}`;
   if (typeof cwd !== "string" || !cwd) return path;

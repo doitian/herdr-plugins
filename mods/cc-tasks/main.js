@@ -1430,14 +1430,16 @@ export default class Tasks extends View {
     const markdown = (id, text, color = t.foreground) => TextView.markdown(id, text)
       .text_size(12).text_color(color).w_full().selectable(true).scrollable(false);
     const sub = (text) => div().pt(4).text_size(10.5).font_medium().text_color(t.dim).child(text);
-    const property = (name, value, href, click) => h_flex().gap(10).text_size(12).child(div().flex_none().text_color(t.dim).child(name))
+    // Name left, value right. A row whose value opens a page says so in `accent`; one that acts here keeps the value's
+    // own colour and takes the hover of the rows that act without browsing, and its whole row takes the click — its
+    // name and the gap beside it are part of what you point at.
+    const property = (name, value, href, click) => h_flex().gap(10).text_size(12)
+      .when(Boolean(click), (el) => el.cursor_pointer().tooltip("Copy the prompt").hover((s) => s.opacity(0.75))
+        .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
+      .child(div().flex_none().text_color(t.dim).child(name))
       .child(div().flex_1().min_w(0).truncate().text_right()
         .when(Boolean(href), (el) => el.text_color(t.accent).cursor_pointer().tooltip(href).hover((s) => s.opacity(0.75))
           .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
-        // A row that acts here rather than opening a page keeps the value's own colour, and takes the hover the rows
-        // that act without browsing have; it stays flush with the values above and below it.
-        .when(Boolean(click), (el) => el.cursor_pointer().tooltip("Copy the prompt").hover((s) => s.opacity(0.75))
-          .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
         .child(value));
 
     // With one agent, linking it to a task is offered in the heading; with several, by a right click on one.
