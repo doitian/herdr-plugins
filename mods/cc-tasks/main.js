@@ -198,8 +198,8 @@ const browse = (url) => {
 // This computer's launcher shell is PowerShell on Windows outside WSL, so a tab there starts an editor without `exec`.
 const windowsHost = () => appWindow()?.platform === "windows" && !appSettings().wsl;
 // The $EDITOR Open notes falls back on when settings' notes.editor names nothing; nothing is asked when it does.
-// Asked once, as hosts.js asks a machine's: Node is there wherever Command Center is installed, and `exec` runs with
-// the user's real environment. An ask that fails is an editor there isn't, which leaves nvim.
+// Asked once: node is there wherever Command Center is installed (cc-task.mjs runs it), and `exec` runs with the
+// user's real environment. An ask that fails is an editor there isn't, which leaves nvim.
 let editorFromEnv = null;
 async function envEditor(setting) {
   if (String(setting).trim()) return "";
