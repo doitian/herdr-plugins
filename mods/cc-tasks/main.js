@@ -1526,7 +1526,9 @@ export default class Tasks extends View {
     // that stops there. A segment shrinks rather than overflows when it is longer than the row, and the row wraps it.
     const itemRows = res.items.map((it, n) => h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7)
       .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted)))
-      .when(it.checked !== null, (el) => el.child(div().w(12).flex_none().flex().justify_center().mt(1).text_color(t.muted)
+      // A glyph is the check box's own, so only an item whose state is a real one takes it: a row read from anywhere else
+      // shows nothing rather than a box it never had.
+      .when(typeof it.checked === "boolean", (el) => el.child(div().w(12).flex_none().flex().justify_center().mt(1).text_color(t.muted)
         .child(it.checked ? "✓" : "☐")))
       .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
         .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
