@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linksIn, siteOf } from "../mods/cc-tasks/links.js";
+import { lastList, linksIn, resourcesIn, siteOf } from "../mods/cc-tasks/links.js";
 
 const url = (text) => `https://${text}`;
 
@@ -97,4 +97,91 @@ test("text without links has none", () => {
   assert.deepEqual(linksIn(), []);
   assert.deepEqual(linksIn(""), []);
   assert.deepEqual(linksIn(null, "plain notes"), []);
+});
+
+test("the notes' last list is the one taken whole, whatever kinds of item it holds", () => {
+  const notes = [
+    "## t42",
+    "",
+    "First:",
+    "",
+    "- one https://example.com/1",
+    "- two",
+    "",
+    "Last:",
+    "",
+    "- [x] three https://example.com/3",
+    "* [ ] four",
+    "1) five",
+  ].join("\n");
+  const { items, text } = lastList(notes);
+  assert.deepEqual(items.map((i) => i.text), ["three https://example.com/3", "four", "five"]);
+  assert.deepEqual(items.map((i) => i.checked), [true, false, false]);
+  assert.equal(text, ["## t42", "", "First:", "", "- one https://example.com/1", "- two", "", "Last:"].join("\n"));
+});
+
+test("a row's text is its item without the marker or the check box, and a checked one keeps saying so", () => {
+  const one = (line) => lastList(line).items[0];
+  assert.equal(one("- plain").text, "plain");
+  assert.equal(one("* plain").text, "plain");
+  assert.equal(one("+ plain").text, "plain");
+  assert.equal(one("1. first").text, "first");
+  assert.equal(one("1) first").text, "first");
+  assert.deepEqual([one("- [ ] open").text, one("- [ ] open").checked], ["open", false]);
+  assert.deepEqual([one("- [x] done").text, one("- [x] done").checked], ["done", true]);
+  assert.deepEqual([one("- [X] done").text, one("- [X] done").checked], ["done", true]);
+  assert.deepEqual([one("* [x] done").text, one("* [x] done").checked], ["done", true]);
+  assert.deepEqual([one("1. [x] done").text, one("1. [x] done").checked], ["done", true]);
+});
+
+test("an item's first link is the one it opens, and an item without one has none", () => {
+  const { items } = lastList("- just text\n- see [two](https://example.com/2) and https://example.com/3\n");
+  assert.equal(items[0].link, null);
+  assert.deepEqual(items[1].link, { url: "https://example.com/2", site: null });
+  assert.equal(items[1].text, "see [two](https://example.com/2) and https://example.com/3");
+});
+
+test("an indented continuation is its item's, and the list's", () => {
+  const { items, text } = lastList("- a https://example.com/a\n  still a\n\n  and more\n- b\n");
+  assert.deepEqual(items.map((i) => i.text), ["a https://example.com/a still a and more", "b"]);
+  assert.equal(text, "");
+});
+
+test("a list line inside a code fence is code: neither taken nor cut", () => {
+  const notes = "```\n- fenced https://example.com/f\n```\n\n- real https://example.com/r\n- also real";
+  const { items, text } = lastList(notes);
+  assert.deepEqual(items.map((i) => i.text), ["real https://example.com/r", "also real"]);
+  assert.equal(text, "```\n- fenced https://example.com/f\n```");
+});
+
+test("the cut takes the list and the one blank line above it, and nothing else", () => {
+  const notes = "## t42\n\nWork so far.\n\n- [x] shipped https://github.com/o/r/pull/1\n   with a note\n- open https://example.com/open\n";
+  assert.equal(lastList(notes).text, "## t42\n\nWork so far.\n");
+  // No blank line above: the list alone goes.
+  assert.equal(lastList("text\n- one\n- two").text, "text");
+  // Notes that are nothing but their list are left with nothing.
+  assert.equal(lastList("- one\n- two\n").text, "");
+});
+
+test("notes without a list are left as they are", () => {
+  const notes = "## t42\n\nSome text.\n\n> a quote\n";
+  assert.deepEqual(lastList(notes), { items: [], text: notes });
+  assert.deepEqual(lastList(""), { items: [], text: "" });
+  assert.deepEqual(lastList(), { items: [], text: "" });
+});
+
+test("an item whose link the description already has is no second row, and still leaves the notes", () => {
+  const res = resourcesIn("Work on [#1](https://github.com/o/r/pull/1) and https://example.com/2.",
+    "- [#1](https://github.com/o/r/pull/1)\n- [two](https://example.com/2)\n- [three](https://example.com/3)\n");
+  assert.deepEqual(res.links.map((l) => l.url), ["https://github.com/o/r/pull/1", "https://example.com/2"]);
+  assert.deepEqual(res.items.map((i) => i.link.url), ["https://example.com/3"]);
+  assert.equal(res.text, "");
+});
+
+test("a description cut at 600 characters drops its last bare URL, while the notes' list still counts", () => {
+  const desc = `Work ${"a".repeat(575)} https://github.com/o/r/pu`.slice(0, 600);
+  assert.equal(desc.length, 600);
+  const res = resourcesIn(desc, "- https://github.com/o/r/pull/9\n");
+  assert.deepEqual(res.links, []);
+  assert.deepEqual(res.items.map((i) => i.link.url), ["https://github.com/o/r/pull/9"]);
 });

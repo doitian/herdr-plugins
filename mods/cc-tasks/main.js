@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, promptPath } from "./files.js";
-import { linksIn } from "./links.js";
+import { resourcesIn } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;
@@ -1504,11 +1504,11 @@ export default class Tasks extends View {
         .child(div().flex_1())
         .child(div().flex_none().child("closed")));
     const rows = [...agentRows, ...gone.map(closedRow)];
-    // What the notes and the issue's description link to, each once: their rows carry the site's icon. A description
-    // cc-sync keeps is cut at 600 characters, so its last bare URL may be half of one.
-    const desc = item?.description ?? "";
-    const links = linksIn(files?.notes ?? "", { text: desc, capped: desc.length >= 600 });
-    const linkRows = links.map((l, n) => {
+    // What the description links to, each once, and the items of the notes' last list that point somewhere new: their
+    // rows carry the site's icon. An item is its own row, named by its text and opening the first link it makes; one with
+    // no link stays plain. The list leaves the notes for this section, so it is read once, here.
+    const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
+    const linkRows = res.links.map((l, n) => {
       const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
       if (bare) this.title(cx, l.url);
       return h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer()
@@ -1517,6 +1517,13 @@ export default class Tasks extends View {
         .child(svg(`mods/cc-tasks/${l.site ?? "link"}.svg`).size(12).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().text_size(12).child(title || l.text));
     });
+    const itemRows = res.items.map((it, n) => h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7)
+      .when(Boolean(it.link), (el) => el.cursor_pointer().tooltip(it.link.url).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(it.link.url); }))
+      .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().text_color(t.muted)))
+      .when(it.checked, (el) => el.child(div().flex_none().text_color(t.muted).child("✓")))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).child(it.text)));
+    const resourceRows = [...linkRows, ...itemRows];
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
@@ -1585,12 +1592,14 @@ export default class Tasks extends View {
       .child(section("notes", "Notes", null,
         n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n)))] : [],
         [
+          // The notes without the list Resources took from them. A file holding nothing but that list renders no body —
+          // the hint is for a file with no notes at all, so it is decided before the list is cut.
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
-            : files?.notes ? markdown(`cc-notes-${task.key}`, files.notes)
-            : hint("Nothing yet. Open notes to write yours."),
+            : !files?.notes ? hint("Nothing yet. Open notes to write yours.")
+            : res.text.trim() ? markdown(`cc-notes-${task.key}`, res.text) : null,
           ...(promptSaid ? [div().text_size(11.5).text_color(t.dim).child(promptSaid.text)] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
-        ]))
+        ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length ? null
           : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, section: n.section, on: n.machine },
@@ -1630,7 +1639,7 @@ export default class Tasks extends View {
       .when(Boolean(item?.description), (el) => el.child(section("description", "Description", null, [],
         [markdown(`cc-description-${task.key}`, item.description.trim(), t.muted),
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
-      .when(links.length > 0, (el) => el.child(section("links", "Links", links.length, [], linkRows, true)))
+      .when(resourceRows.length > 0, (el) => el.child(section("resources", "Resources", resourceRows.length, [], resourceRows, true)))
       .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click]) => property(name, value, href, click)))));
   }
 }
