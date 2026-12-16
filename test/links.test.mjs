@@ -191,13 +191,49 @@ test("every link in a row is its own, in the order it reads, bare URLs and autol
   assert.deepEqual(local.link, { url: "https://github.com/o/r", site: "github" });
 });
 
-test("a bare URL keeps the sentence's punctuation after it, and links with nothing between them stay apart", () => {
+test("a bare URL keeps the sentence's punctuation outside it, and links with nothing between them stay apart", () => {
   const item = resourcesIn("", marked("- see https://x.com. and more")).items[0];
   assert.equal(says(item), "see https://x.com. and more");
   assert.deepEqual(opens(item), [["https://x.com", "https://x.com"]]);
+  const bracketed = resourcesIn("", marked("- See (https://example.org/a), then https://example.org/b.")).items[0];
+  assert.equal(says(bracketed), "See (https://example.org/a), then https://example.org/b.");
+  assert.deepEqual(opens(bracketed), [["https://example.org/a", "https://example.org/a"], ["https://example.org/b", "https://example.org/b"]]);
   const pair = resourcesIn("", marked("- [a](https://example.com/a)[b](https://example.com/b)")).items[0];
   assert.equal(says(pair), "ab");
   assert.deepEqual(opens(pair), [["a", "https://example.com/a"], ["b", "https://example.com/b"]]);
+});
+
+test("a URL in angle brackets is whole as it stands, its trailing underscore included", () => {
+  const item = resourcesIn("", marked("- [PRD](https://example.org/prd) and <https://example.org/a_>")).items[0];
+  assert.equal(says(item), "PRD and https://example.org/a_");
+  assert.deepEqual(opens(item), [["PRD", "https://example.org/prd"], ["https://example.org/a_", "https://example.org/a_"]]);
+});
+
+test("a link's label reads as it does: its inline code without backticks, an image-only label as the URL", () => {
+  const item = resourcesIn("", marked("- [**Bold** `code`](https://example.org/1)")).items[0];
+  assert.equal(says(item), "Bold code");
+  assert.deepEqual(opens(item), [["Bold code", "https://example.org/1"]]);
+  // The enclosing link is read as one, the image it is named by taking no part.
+  const badge = resourcesIn("", marked("- [![badge](https://img.example/b.png)](https://example.com/x)")).items[0];
+  assert.equal(says(badge), "https://example.com/x");
+  assert.deepEqual(opens(badge), [["https://example.com/x", "https://example.com/x"]]);
+});
+
+test("emphasis is read over the item whole, so it may wrap a link, and a mark with no pair stays", () => {
+  const across = resourcesIn("", marked("- See **the [PRD](https://example.org) now** please")).items[0];
+  assert.equal(says(across), "See the PRD now please");
+  assert.deepEqual(opens(across), [["PRD", "https://example.org"]]);
+  assert.equal(says(resourcesIn("", marked("- _config.yml")).items[0]), "_config.yml");
+});
+
+test("a list line indented to a code block of its item is code, though a child list's line is its text", () => {
+  const code = resourcesIn("", marked("- item", "", "      - [example](https://example.org/code)")).items[0];
+  assert.deepEqual(code.segments, [{ text: "item" }]);
+  assert.equal(code.link, null);
+  const child = resourcesIn("", marked("- item", "  - [example](https://example.org/code)")).items[0];
+  assert.equal(says(child), "item example");
+  assert.deepEqual(opens(child), [["example", "https://example.org/code"]]);
+  assert.deepEqual(child.link, { url: "https://example.org/code", site: null });
 });
 
 test("a multi-line item joins into one reading, a run of whitespace being one space", () => {

@@ -127,6 +127,18 @@ const undressed = (s) => s
 // may wrap a link, its marks ending up either side of it.
 const PART = "\u0000";
 
+// A link whose whole label is an image (`[![badge](pic)](page)`): read as the link it is, the image being no part of
+// the reading. It is read behind `INLINE`, so its two destinations are groups 6 and 7.
+const BADGE = /\[!\[[^\]\n]*\]\([^)\n]*\)\]\(\s*(?:<([^>\n]*)>|((?:[^\s()]|\([^()\s]*\))+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)/;
+
+// A link's label as it reads: its emphasis marks off, its inline code as what it holds. A label is one string, so its
+// code stands aside while the marks are read and goes back in after.
+const labelOf = (label) => {
+  const held = [];
+  const masked = String(label).replace(/`+([^`\n]*)`+/g, (_, code) => { held.push(code); return PART; });
+  return undressed(masked).split(PART).map((run, n) => (n ? held[n - 1] ?? "" : "") + run).join("").replace(/\s+/g, " ").trim();
+};
+
 // An item's text as it reads: the runs of plain text with the Markdown that dresses them off, and each link where it
 // sits, with the URL it opens. Inline code keeps what it holds, an image is no part of the reading, a link that no
 // browser can open reads as its label, and a code block takes no part at all. A line joins the one above with a space,
@@ -147,26 +159,33 @@ function segments(lines) {
     if (code[n] || /^( {4,}|\t)/.test(line)) return;
     // A line joins the one above with a space, and the first opens with none.
     if (pieces.length || run) text(" ");
-    const inline = new RegExp(INLINE.source, "g");
+    const inline = new RegExp(`${INLINE.source}|${BADGE.source}`, "g");
     let at = 0;
     for (let hit; (hit = inline.exec(line)); ) {
-      const [whole, label, angled, dest, autolink, bare] = hit;
+      const [whole, label, angled, dest, autolink, bare, badgeAngled, badgeDest] = hit;
       text(line.slice(at, hit.index));
       at = inline.lastIndex;
       // Inline code holds what it holds: its backticks go, the Markdown in it stays as it was written.
       if (whole.startsWith("`")) { part({ kind: "code", text: whole.replace(/^`+|`+$/g, "") }); continue; }
       // An image is dropped whole, as `linksIn` drops it.
       if (whole.startsWith("!")) { part({ kind: "image" }); continue; }
+      // A badge link is one link, with no label of its own; what it opens is its reading.
+      if (whole.startsWith("[!")) {
+        const url = (badgeAngled ?? badgeDest).trim();
+        if (web(url)) part({ kind: "link", text: "", url });
+        continue;
+      }
       if (label !== undefined) {
         const url = (angled ?? dest).trim();
         if (web(url)) part({ kind: "link", text: label, url });
         else text(label);
         continue;
       }
-      const url = unpunct(autolink ?? bare ?? "");
+      // A URL in angle brackets is whole as it stands; a bare one ends at the sentence's punctuation, which stays in
+      // the reading.
+      const url = autolink ?? unpunct(bare ?? "");
       if (!web(url)) continue;
-      part({ kind: "link", text: url, url });
-      // A sentence's punctuation is no part of the URL, but it is still a part of the reading.
+      part({ kind: "link", text: "", url });
       if (bare !== undefined) text(bare.slice(url.length));
     }
     text(line.slice(at));
@@ -188,7 +207,7 @@ function segments(lines) {
     if (piece.kind === "code") { append(piece.text.replace(/\s+/g, " ")); continue; }
     if (plain) out.push({ text: plain });
     plain = "";
-    out.push({ text: undressed(piece.text).replace(/\s+/g, " ").trim() || piece.url, url: piece.url });
+    out.push({ text: labelOf(piece.text) || piece.url, url: piece.url });
   }
   if (plain) out.push({ text: plain });
   // The ends lose the space no neighbour takes; between two links, the one that separates them stays.
@@ -323,10 +342,12 @@ function markedList(notes) {
       continue;
     }
     if (!current) continue;
-    // The item's own deeper lines keep their indentation relative to that item, so a code block there stays code; a
-    // list under the item gives its text without the marker, as the item's own line does.
-    if (code[n]) current.source.push(dedent(rows[n], current.column));
-    else current.source.push(item ? item.text : dedent(rows[n], current.column));
+    // The item's own deeper lines keep their indentation relative to it, so a code block there stays code — a list
+    // line indented that far is code of the item's too; any other line of a list under the item gives its text without
+    // the marker, as the item's own line does.
+    const line = dedent(rows[n], current.column);
+    if (code[n] || /^( {4,}|\t)/.test(line)) current.source.push(line);
+    else current.source.push(item ? item.text : line);
   }
   // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
   // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown
