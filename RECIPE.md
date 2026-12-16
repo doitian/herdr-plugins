@@ -73,9 +73,16 @@ a summary of its agent's work.
     number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
     checkout's git says), Notes
     (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
-    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Properties (name left, value right; Jira's
+    DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Links, Properties (name left, value right; Jira's
     custom fields too, a URL value in `accent` and clickable). Notes and Description are `TextView.markdown` (one id
-    per task, selectable, `.scrollable(false)` so the page scrolls).
+    per task, selectable, `.scrollable(false)` so the page scrolls). Links lists each link those two name, once, in
+    the order it first appears; a link named once and shown as its URL another time keeps the name. A row has the
+    site's icon (`links.js` reads the host; GitHub, Slack, Linear, Jira, Notion, Figma and Claude have one, `link.svg`
+    is for the rest), the link's text (its Markdown taken off) or its URL — a bare link fetches the page's own
+    `<title>` in the background, four at a time with an 8 s limit, once per URL for the life of the copy, and shows the
+    URL until then and when the page has none — a tooltip of the URL and a click opening it. Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
+    fences, indented code blocks and images are not read, nor is a bare URL that runs to the end of a description
+    cc-sync cut at 600 characters — that URL was cut too. Shown only while there is one.
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
   (28 px tall, 14 px icon, `selected` while the column shows). Where Herdr draws the window's buttons (Windows,
   Linux), install.mjs makes the block wider, gives it props `{ captions: true }` and swaps the tab bar for

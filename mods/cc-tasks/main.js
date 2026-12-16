@@ -11,7 +11,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
-import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, settings as appSettings, window as appWindow } from "herdr";
+import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
 import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
 import { MINUTE, parseDuration, formatDuration, roundUp, included, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
@@ -19,10 +19,12 @@ import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs } from "./files.js";
+import { linksIn } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;
 const SCRIPT = () => `${appHome()}/mods/cc-tasks/cc-task.mjs`;
+const TITLE = () => `${appHome()}/mods/cc-tasks/title.mjs`;
 // Runs here; what it does on another machine (`on`) it does there through hc itself.
 const taskScript = (command, arg, opts) => exec("node", [SCRIPT(), command, JSON.stringify(arg)], opts);
 // HC_TERMINAL_ID as the agent's own computer sets it: d9l/t42 from here is t42 there.
@@ -294,6 +296,11 @@ export default class Tasks extends View {
     this.scroll = ScrollHandle.new();
     this.files = {};
     this.watching = new Set();
+    // A bare link's page title, by URL: "" for a page that has none. Fetched once, four at a time.
+    this.titles = {};
+    this.titling = new Set();
+    this.titleQueue = [];
+    this.titleRunning = 0;
     this.running = {};
     this.message = {};
     cx.timer.every(60_000, (cx) => {
@@ -415,6 +422,35 @@ export default class Tasks extends View {
   forget(a) {
     delete this.known[a.address];
     this.saveSeen();
+  }
+
+  // A bare link's page title: the row shows the URL until the page names itself, once, and no more than four pages are
+  // asked at a time. title.mjs fetches it (the mod runtime's own fetch is capability-gated, a program's is not), and a
+  // page that doesn't answer, answers with something else or takes over 8 s has no title to show.
+  title(cx, url) {
+    if (checking() || this.titles[url] !== undefined || this.titling.has(url)) return;
+    this.titling.add(url);
+    this.titleQueue.push(url);
+    this.nextTitle(cx);
+  }
+
+  nextTitle(cx) {
+    while (this.titleRunning < 4 && this.titleQueue.length) {
+      const url = this.titleQueue.shift();
+      this.titleRunning += 1;
+      cx.spawn(async (cx) => {
+        let title = "";
+        try {
+          const answer = await exec("node", [TITLE(), url], { timeout: 15_000 });
+          if (answer.code === 0) title = answer.stdout.trim();
+        } catch { /* a page that doesn't answer has no title to show */ }
+        this.titles[url] = title;
+        this.titling.delete(url);
+        this.titleRunning -= 1;
+        this.nextTitle(cx);
+        cx.notify();
+      });
+    }
   }
 
   // Notes and summary of a task, read once and again whenever its folder changes. Another computer's folder can't be
@@ -1432,6 +1468,19 @@ export default class Tasks extends View {
         .child(div().flex_1())
         .child(div().flex_none().child("closed")));
     const rows = [...agentRows, ...gone.map(closedRow)];
+    // What the notes and the issue's description link to, each once: their rows carry the site's icon. A description
+    // cc-sync keeps is cut at 600 characters, so its last bare URL may be half of one.
+    const desc = item?.description ?? "";
+    const links = linksIn(files?.notes ?? "", { text: desc, capped: desc.length >= 600 });
+    const linkRows = links.map((l, n) => {
+      const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
+      if (bare) this.title(cx, l.url);
+      return h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer()
+        .tooltip(l.url).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); })
+        .child(svg(`mods/cc-tasks/${l.site ?? "link"}.svg`).size(12).flex_none().text_color(t.muted))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).child(title || l.text));
+    });
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
@@ -1543,6 +1592,7 @@ export default class Tasks extends View {
       .when(Boolean(item?.description), (el) => el.child(section("description", "Description", null, [],
         [markdown(`cc-description-${task.key}`, item.description.trim(), t.muted),
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
+      .when(links.length > 0, (el) => el.child(section("links", "Links", links.length, [], linkRows, true)))
       .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href]) => property(name, value, href)))));
   }
 }
