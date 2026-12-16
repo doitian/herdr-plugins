@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs } from "./files.js";
+import { notesArgs, clearArgs, promptOf } from "./files.js";
 import { linksIn } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -486,6 +486,14 @@ export default class Tasks extends View {
       cx.notify();
     });
     return this.files[id];
+  }
+
+  // The notes as a line to paste into an agent's terminal, which is where the task's work is done. The clipboard is
+  // this app's own: pasting happens there, not through a shell here or on another computer.
+  copyPrompt(n, cx) {
+    cx.write_to_clipboard(promptOf(n));
+    this.message[n.key] = { text: "Copied the prompt.", command: "prompt" };
+    cx.notify();
   }
 
   // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file (and the tab's
@@ -1379,7 +1387,8 @@ export default class Tasks extends View {
     const { item, prs, notes: n } = task;
     const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[n.key], said = n && this.message[n.key];
     // A message names the command that left it, and is shown under the section that command belongs to.
-    const noteSaid = said?.command === "notes" ? said : null, sumSaid = said && !noteSaid ? said : null;
+    const noteSaid = said?.command === "notes" ? said : null, promptSaid = said?.command === "prompt" ? said : null;
+    const sumSaid = said && !noteSaid && !promptSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
     const out = this.leftOut[task.key] ?? [];
     const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
@@ -1560,11 +1569,13 @@ export default class Tasks extends View {
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
       .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
-        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n)))] : [],
+        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n))),
+          action("prompt", "Copy prompt", (cx) => this.copyPrompt(n, cx))] : [],
         [
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
             : files?.notes ? markdown(`cc-notes-${task.key}`, files.notes)
             : hint("Nothing yet. Open notes to write yours."),
+          ...(promptSaid ? [div().text_size(11.5).text_color(t.dim).child(promptSaid.text)] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
         ]))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
