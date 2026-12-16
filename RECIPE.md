@@ -72,9 +72,11 @@ a summary of its agent's work.
     Agents (**Start work** / **Start another**; a row per agent in two lines: its app icon, its name and its PR's
     number, with its mark at the end of the line and no word beside it, then its space, its branch and what that
     checkout's git says), Notes
-    (**Open notes**, **Copy prompt**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
+    (**Open notes**), Summary (**Summarize**, **Clear**; GOAL, PLAN ✓ ◐ ○, DECISIONS AND ASSUMPTIONS tagged
     DECISION, ASSUMPTION, YOU SAID, NOT DONE OR RISKY), Description, Links, Properties (name left, value right; Jira's
-    custom fields too, a URL value in `accent` and clickable). Notes and Description are `TextView.markdown` (one id
+    custom fields too, a URL value in `accent` and clickable, and the notes' path, which a click copies: the one value
+    that acts here rather than opening a page, so it keeps the value's colour and takes the hover of the agent row's
+    address). Notes and Description are `TextView.markdown` (one id
     per task, selectable, `.scrollable(false)` so the page scrolls). Links lists each link those two name, once, in
     the order it first appears; a link named once and shown as its URL another time keeps the name. A row has the
     site's icon (`links.js` reads the host; GitHub, Slack, Linear, Jira, Notion, Figma and Claude have one, `link.svg`
@@ -366,10 +368,14 @@ a summary of its agent's work.
   cached (`shells.js`); an answer it doesn't give within 10 s leaves the argv bare — deliberately unlike `hosts.js`,
   which reads no answer as Unix, a tab left as a shell costing less than a note that doesn't open. The machine's spaces
   are read only after that answer, so one closed meanwhile gets a new space instead of a tab asked for by an id that is
-  gone. Both send settings' `notes.editor`, so the editor has to be on the machine that opens it. Copy prompt is
-  `files.js`'s `promptOf` (tested by `node --test`) in this app's own clipboard, `cx.write_to_clipboard`, so nothing
-  runs on that machine and the line is pasted where the work is: a path with `/` on every OS, with the heading when
-  the notes are a section of their space's file. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  gone. Both send settings' `notes.editor`, so the editor has to be on the machine that opens it. The Properties row of
+  the notes' path copies the prompt, `files.js`'s `promptOf` (tested by `node --test`) in this app's own clipboard,
+  `cx.write_to_clipboard`, so nothing runs on that machine and the line is pasted where the work is: a path with `/` on
+  every OS, with the heading when the notes are a section of their space's file. The path is relative to the focused
+  terminal's folder — the `cwd` of `panes()`' pane for the `pane` `focused()` names — while the notes are inside it, the
+  test being a path prefix after both sides are spelled with `/` (`/repo/tasks-x` is not inside `/repo/tasks`) and
+  without case on a Windows path; the text keeps the spelling the root has. No focused terminal, no `cwd` or notes
+  outside it: the whole path, as before. Each AI job — a task's summary, a ticket draft, an agent's first message, a
   branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
   (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
   or `opencode run --archived`), Claude Code with Haiku when nothing is set.
