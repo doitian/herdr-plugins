@@ -125,23 +125,34 @@ test("the list under the notes' marker is the one taken whole, whatever kinds of
   ].join("\n");
   const { items, text } = resourcesIn("", notes);
   assert.deepEqual(items.map(says), ["three https://example.com/3", "four", "five"]);
-  assert.deepEqual(items.map((i) => i.checked), [true, false, false]);
+  assert.deepEqual(items.map((i) => i.checked), [true, false, null]);
   assert.equal(text, ["## t42", "", "First:", "", "- one https://example.com/1", "- two", "", "Last:", "", "- six"].join("\n"));
 });
 
-test("a row's reading is its item without the marker or the check box, and a checked one keeps saying so", () => {
+test("a row's reading is its item without the marker or the check box, and its check box keeps its state", () => {
   const one = (line) => resourcesIn("", marked(line)).items[0];
   const at = (line) => says(one(line));
+  const state = (line) => one(line).checked;
   assert.equal(at("- plain"), "plain");
   assert.equal(at("* plain"), "plain");
   assert.equal(at("+ plain"), "plain");
   assert.equal(at("1. first"), "first");
   assert.equal(at("1) first"), "first");
-  assert.deepEqual([at("- [ ] open"), one("- [ ] open").checked], ["open", false]);
-  assert.deepEqual([at("- [x] done"), one("- [x] done").checked], ["done", true]);
-  assert.deepEqual([at("- [X] done"), one("- [X] done").checked], ["done", true]);
-  assert.deepEqual([at("* [x] done"), one("* [x] done").checked], ["done", true]);
-  assert.deepEqual([at("1. [x] done"), one("1. [x] done").checked], ["done", true]);
+  // An item that is no check box carries no state at all, which is not the same as one still to get.
+  assert.deepEqual([at("- plain"), state("- plain")], ["plain", null]);
+  assert.deepEqual([at("1. first"), state("1. first")], ["first", null]);
+  assert.deepEqual([at("- [ ] open"), state("- [ ] open")], ["open", false]);
+  assert.deepEqual([at("* [ ] open"), state("* [ ] open")], ["open", false]);
+  assert.deepEqual([at("- [x] done"), state("- [x] done")], ["done", true]);
+  assert.deepEqual([at("- [X] done"), state("- [X] done")], ["done", true]);
+  assert.deepEqual([at("* [x] done"), state("* [x] done")], ["done", true]);
+  assert.deepEqual([at("1. [x] done"), state("1. [x] done")], ["done", true]);
+});
+
+test("plain, unticked and ticked items in one list each keep their own state", () => {
+  const { items } = resourcesIn("", marked("- spec", "- [ ] stub the API", "- [x] read the PRD", "* [X] sign off"));
+  assert.deepEqual(items.map(says), ["spec", "stub the API", "read the PRD", "sign off"]);
+  assert.deepEqual(items.map((i) => i.checked), [null, false, true, true]);
 });
 
 test("a row reads as its item reads: emphasis off, inline code without backticks, an image and a code block gone", () => {
@@ -281,6 +292,13 @@ test("a multi-line item joins into one reading, a run of whitespace being one sp
   assert.deepEqual(opens(item), [["two", "https://example.com/2"]]);
 });
 
+test("an unticked item keeps its box beside the text it reads from behind the check box", () => {
+  const item = resourcesIn("", marked("- [ ] not yet [PR](https://example.com/1)")).items[0];
+  assert.equal(item.checked, false);
+  assert.equal(says(item), "not yet PR");
+  assert.deepEqual(opens(item), [["PR", "https://example.com/1"]]);
+});
+
 test("a checked item keeps its ✓ beside the text it reads from behind the check box", () => {
   const item = resourcesIn("", marked("- [x] shipped [PR](https://example.com/1)")).items[0];
   assert.equal(item.checked, true);
@@ -368,7 +386,7 @@ test("notes with CRLF endings are read, and the endings outside the cut keep the
 
 test("a link's label that looks like a check box is no check box", () => {
   const one = resourcesIn("", marked("- [X](https://example.org/a_)")).items[0];
-  assert.equal(one.checked, false);
+  assert.equal(one.checked, null);
   assert.equal(says(one), "X");
   assert.deepEqual(one.link, { url: "https://example.org/a_", site: null });
 });
