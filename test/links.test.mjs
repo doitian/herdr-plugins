@@ -150,9 +150,12 @@ test("a row reads as its item reads: emphasis off, inline code without backticks
   assert.equal(says(one("- `api.md` under notes")), "api.md under notes");
   // What inline code holds is not Markdown: its markers stay as they are.
   assert.equal(says(one("- `**raw**`")), "**raw**");
-  // An underscore inside a word is no emphasis, as Markdown reads none there, and neither is a star with room around it.
+  // An underscore inside a word is no emphasis, as Markdown reads none there, and neither is a mark with room around
+  // it: a path, a name and a count keep what they are written with.
   assert.equal(says(one("- my_notes.md and snake_case_name")), "my_notes.md and snake_case_name");
-  assert.equal(says(one("- 2 * 3")), "2 * 3");
+  assert.equal(says(one("- ~/notes/todo.md and _private and 2 * 3")), "~/notes/todo.md and _private and 2 * 3");
+  // Emphasis may wrap a link, its marks landing either side of it.
+  assert.equal(says(one("- **see [PRD](https://example.com/prd) spec**")), "see PRD spec");
   // An image is dropped where it stands, and a line of nothing but an image leaves nothing to read.
   assert.equal(says(one("- ![shot](https://example.com/a.png) only")), "only");
   assert.deepEqual(opens(one("- ![shot](https://example.com/a.png) only")), []);
@@ -186,6 +189,15 @@ test("every link in a row is its own, in the order it reads, bare URLs and autol
   assert.equal(says(local), "see notes and ok");
   assert.deepEqual(opens(local), [["ok", "https://github.com/o/r"]]);
   assert.deepEqual(local.link, { url: "https://github.com/o/r", site: "github" });
+});
+
+test("a bare URL keeps the sentence's punctuation after it, and links with nothing between them stay apart", () => {
+  const item = resourcesIn("", marked("- see https://x.com. and more")).items[0];
+  assert.equal(says(item), "see https://x.com. and more");
+  assert.deepEqual(opens(item), [["https://x.com", "https://x.com"]]);
+  const pair = resourcesIn("", marked("- [a](https://example.com/a)[b](https://example.com/b)")).items[0];
+  assert.equal(says(pair), "ab");
+  assert.deepEqual(opens(pair), [["a", "https://example.com/a"], ["b", "https://example.com/b"]]);
 });
 
 test("a multi-line item joins into one reading, a run of whitespace being one space", () => {

@@ -114,15 +114,18 @@ function read(markdown, capped) {
   return found;
 }
 
-// The Markdown that dresses a run of text off: emphasis around a run, and the marks a run is left with at its edge.
-// An underscore inside a word is no emphasis, as Markdown reads none there, so a file's own name keeps it.
+// The Markdown that dresses a run of text off: emphasis around a run. An underscore inside a word is no emphasis, as
+// Markdown reads none there, so a file's own name keeps it; neither is a star or a tilde with room around it.
 const undressed = (s) => s
   .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
   .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
   .replace(/(?<![\w])__(?=\S)([^_]*?\S)__(?![\w])/g, "$1")
   .replace(/\*(?=\S)([^*]*?\S)\*/g, "$1")
-  .replace(/(?<![\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1")
-  .replace(/^[*_~`]+|[*_~`]+$/g, "");
+  .replace(/(?<![\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1");
+
+// Stands in for a part of an item that is no plain text, so the Markdown of a run is read over the item whole: emphasis
+// may wrap a link, its marks ending up either side of it.
+const PART = "\u0000";
 
 // An item's text as it reads: the runs of plain text with the Markdown that dresses them off, and each link where it
 // sits, with the URL it opens. Inline code keeps what it holds, an image is no part of the reading, a link that no
@@ -130,23 +133,20 @@ const undressed = (s) => s
 // and a run of whitespace is one space, as a paragraph's are.
 function segments(lines) {
   const { code } = fences(lines);
-  const out = [];
+  const pieces = [];
   let run = "";
-  // A space already at the edge of a run is the one a chunk's own edge would add: the two are one.
-  const append = (s) => {
-    run += /^\s/.test(s) && run.endsWith(" ") ? s.replace(/^\s+/, "") : s;
-  };
-  const text = (s) => { append(undressed(s).replace(/\s+/g, " ")); };
-  const verbatim = (s) => { append(s.replace(/\s+/g, " ")); };
-  const link = (url, label) => {
-    if (run) out.push({ text: run });
+  const text = (s) => { run += s; };
+  const part = (piece) => {
+    // A run stands either side of every part, empty where the text has nothing there, so a part is always the odd one
+    // in the list and the runs are read in order beside them.
+    pieces.push({ kind: "text", text: run });
     run = "";
-    out.push({ text: label, url });
+    pieces.push(piece);
   };
   lines.forEach((line, n) => {
     if (code[n] || /^( {4,}|\t)/.test(line)) return;
     // A line joins the one above with a space, and the first opens with none.
-    if (out.length || run) text(" ");
+    if (pieces.length || run) text(" ");
     const inline = new RegExp(INLINE.source, "g");
     let at = 0;
     for (let hit; (hit = inline.exec(line)); ) {
@@ -154,21 +154,43 @@ function segments(lines) {
       text(line.slice(at, hit.index));
       at = inline.lastIndex;
       // Inline code holds what it holds: its backticks go, the Markdown in it stays as it was written.
-      if (whole.startsWith("`")) { verbatim(whole.replace(/^`+|`+$/g, "")); continue; }
+      if (whole.startsWith("`")) { part({ kind: "code", text: whole.replace(/^`+|`+$/g, "") }); continue; }
       // An image is dropped whole, as `linksIn` drops it.
-      if (whole.startsWith("!")) continue;
+      if (whole.startsWith("!")) { part({ kind: "image" }); continue; }
       if (label !== undefined) {
         const url = (angled ?? dest).trim();
-        if (web(url)) link(url, undressed(label).replace(/\s+/g, " ").trim() || url);
+        if (web(url)) part({ kind: "link", text: label, url });
         else text(label);
         continue;
       }
       const url = unpunct(autolink ?? bare ?? "");
-      if (web(url)) link(url, url);
+      if (!web(url)) continue;
+      part({ kind: "link", text: url, url });
+      // A sentence's punctuation is no part of the URL, but it is still a part of the reading.
+      if (bare !== undefined) text(bare.slice(url.length));
     }
     text(line.slice(at));
   });
-  if (run) out.push({ text: run });
+  pieces.push({ kind: "text", text: run });
+
+  const whole = pieces.map((p) => (p.kind === "text" ? p.text : PART)).join("");
+  const runs = undressed(whole).split(PART);
+  const out = [];
+  let plain = "";
+  let taken = 0;
+  // A space already at the edge of a run is the one a chunk's own edge would add: the two are one.
+  const append = (s) => {
+    plain += /^\s/.test(s) && plain.endsWith(" ") ? s.replace(/^\s+/, "") : s;
+  };
+  for (const piece of pieces) {
+    if (piece.kind === "text") { append(runs[taken++].replace(/\s+/g, " ")); continue; }
+    if (piece.kind === "image") continue;
+    if (piece.kind === "code") { append(piece.text.replace(/\s+/g, " ")); continue; }
+    if (plain) out.push({ text: plain });
+    plain = "";
+    out.push({ text: undressed(piece.text).replace(/\s+/g, " ").trim() || piece.url, url: piece.url });
+  }
+  if (plain) out.push({ text: plain });
   // The ends lose the space no neighbour takes; between two links, the one that separates them stays.
   if (out.length) {
     out[0].text = out[0].text.replace(/^ /, "");
