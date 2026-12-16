@@ -125,13 +125,15 @@ The sidebar shows one view at a time, picked in its header:
   (click one to go to its terminal; **Start work** is here; each in two lines, its app's icon, its name and PR, with
   the dot of how it is doing at the end of the line, then the
   other computer it runs on, if any, its space, branch and git state, and its terminal's id as `hc` takes it from
-  here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description, Links and Properties (including
+  here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description, Resources and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click, and the notes' path, which a click
-  copies as a prompt). The Links section lists each link
-  the notes and Description name, once, with the icon of the site it goes to (GitHub, Slack, Linear, Jira, Notion,
-  Figma, Claude, else a link); a click opens it. A link the notes or Description gives no text for shows its page's
-  own title once that page has been fetched in the background, the URL until then (or for good, when the page has
-  none). It shows
+  copies as a prompt). The Resources section lists each link
+  the Description names and then each item of the notes' last list, each once: a link row with the icon of the site
+  it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link), which a click opens. An item is a row
+  of its text, opening the first link it names, which its tooltip gives; one that names no link is a plain line, and a
+  checked item keeps its `✓`. The list is shown here instead of in the notes. A link the Description gives no text
+  for shows its page's own title once that page has been fetched in the background, the URL until then (or for good,
+  when the page has none). It shows
   the task you clicked, and when you move to another pane, that pane's task. Opening a task's details brings its
   first agent's pane forward, unless you are already in a pane of one of its agents; when a task has several
   agents, the one of the pane you are in is marked.
@@ -383,10 +385,10 @@ listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHu
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
 another agent's, and the same file read from another computer names the terminal the same. A resumed agent is a new
 terminal, so its notes start in a section of their own; the old section stays in the file. The Notes section shows
-the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The
-links either of them names are also gathered in the task's Links section, each with the icon of its site (GitHub,
-Slack, Linear, Jira, Notion, Figma, Claude, else a link). A link given no text of its own shows the page's title,
-fetched in the background once.
+the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The last
+list in the notes is not shown there: it is the task's Resources, each item a row, beside the links the Description
+names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link). A link given no
+text of its own shows the page's title, fetched in the background once.
 
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
