@@ -4,7 +4,9 @@
 //   <space>.md               the same without an issue: one file per space, a section per terminal ("## t42")
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
 //
-//   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading, on}
+//   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading, on},
+//                                 and print where they are: {file, line}, the line of the section's heading from 1,
+//                                 null when the task has no section
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
 //                                 {notes: {root, key, file, section, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
@@ -87,16 +89,24 @@ function ensureIgnored(root) {
   }
 }
 
-// The notes file, with "## <section>" in it when the task has one. Returns its path.
+// The notes file, with "## <section>" in it when the task has one, and the line that heading is on: where the editor
+// opens it, found here because the file may be on another machine. Repeated headings keep the first.
 function ensureNotes({ root, file, section, heading }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
   mkdirSync(dir, { recursive: true });
   ensureIgnored(root);
-  const text = existsSync(notes) ? readFileSync(notes, "utf8") : "";
-  if (!text) writeFileSync(notes, `# ${heading}\n\n${section ? `## ${section}\n\n` : ""}`);
-  else if (section && !text.split("\n").includes(`## ${section}`)) appendFileSync(notes, `${text.endsWith("\n") ? "" : "\n"}\n## ${section}\n\n`);
-  return notes;
+  let text = existsSync(notes) ? readFileSync(notes, "utf8") : "";
+  if (!text) {
+    text = `# ${heading}\n\n${section ? `## ${section}\n\n` : ""}`;
+    writeFileSync(notes, text);
+  } else if (section && !text.split("\n").includes(`## ${section}`)) {
+    const added = `${text.endsWith("\n") ? "" : "\n"}\n## ${section}\n\n`;
+    appendFileSync(notes, added);
+    text += added;
+  }
+  const at = section ? text.split("\n").indexOf(`## ${section}`) : -1;
+  return { file: notes, line: at < 0 ? null : at + 1 };
 }
 
 // Whether a process was started in that Herdr terminal, to tell apart two agents in one folder.
@@ -599,7 +609,7 @@ function clear(t) {
   console.log("Summary cleared.");
 }
 
-const COMMANDS = { notes: (t) => console.log(ensureNotes(t)), summarize, clear, draft, prompt: firstPrompt, branch, standup };
+const COMMANDS = { notes: (t) => console.log(JSON.stringify(ensureNotes(t))), summarize, clear, draft, prompt: firstPrompt, branch, standup };
 // notes and clear are file work only: with `on` the whole command runs there.
 const FORWARD = new Set(["notes", "clear"]);
 
