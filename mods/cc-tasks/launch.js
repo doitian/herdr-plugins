@@ -8,10 +8,14 @@ export function launchArgv(argv, windows) {
   return ["Invoke-Expression", `& ${argv.map(quote).join(" ")}; exit $LASTEXITCODE`];
 }
 
-// `uname -s`'s answer as the `windows` the two above take: the Unix names are Unix shells, and a machine that answered
-// anything else is PowerShell's.
+// `uname -s`'s answer as the `windows` the two above take: its Unix names are Unix shells, and an answer that names
+// anything else is PowerShell's. An answer that names nothing is no answer at all (`null`) — a machine whose `uname`
+// prints nothing, or a shell that says something else, must not have PowerShell's wrapper sent to it.
 const UNIX = /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/;
-export const windowsFrom = (uname) => !UNIX.test(uname.trim());
+export function windowsFrom(uname) {
+  const name = uname.trim();
+  return name ? !UNIX.test(name) : null;
+}
 
 // The same for a tab on another machine, whose shell is `windowsFrom`'s answer — or nothing at all when that machine
 // didn't answer: the argv then goes without a wrapper, exactly as it did before there was one, so a probe that fails

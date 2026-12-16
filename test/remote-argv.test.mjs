@@ -35,3 +35,12 @@ test("`uname -s` says which shell: its Unix names are Unix, and any other answer
   assert.equal(windowsFrom("MINGW64_NT-10.0-19045\n"), true);
   assert.equal(windowsFrom("CYGWIN_NT-10.0\n"), true);
 });
+
+// A successful `uname` that names nothing says no more than one that failed: it is no answer, so the note opens with the
+// argv it always had rather than with PowerShell's wrapper on a shell that has no Invoke-Expression.
+test("an answer that names no shell is no answer at all", () => {
+  for (const uname of ["", " \n", "\t"]) {
+    assert.equal(windowsFrom(uname), null, JSON.stringify(uname));
+    assert.deepEqual(remoteArgv(ARGV, windowsFrom(uname)), ARGV);
+  }
+});
