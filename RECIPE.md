@@ -360,9 +360,12 @@ a summary of its agent's work.
   The terminal id there is the address after its last `/`. `notesOf` takes a remote agent only when no agent here
   is in a repo, and only while its machine is reachable; its files are read with `readTextFile(path, {on})` each
   minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space, or `space.new` on its machine
-  once that space is gone; here it is `tab.new` in a space here (`open.js`), with `launch.js`'s argv: `exec` on a Unix
-  shell, the editor in a shell that exits after it on Windows. Both send settings' `notes.editor`, so the editor has
-  to be on the machine that opens it. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  once that space is gone; here it is `tab.new` in a space here (`open.js`). Both hand the editor `launch.js`'s argv,
+  which closes the tab when it quits: `exec` on a Unix shell, the editor in a shell that exits after it on Windows.
+  A remote machine's shell is `uname -s`, asked once and cached (`shells.js`); an answer it doesn't give within
+  10 s leaves the argv bare — deliberately unlike `hosts.js`, which reads no answer as Unix, a tab left as a shell
+  costing less than a note that doesn't open. Both send settings' `notes.editor`, so the editor has to be on the
+  machine that opens it. Each AI job — a task's summary, a ticket draft, an agent's first message, a
   branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
   (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
   or `opencode run --archived`), Claude Code with Haiku when nothing is set.
@@ -443,7 +446,8 @@ a summary of its agent's work.
   import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike), and so does
   `effort.js`: cc-sync's is the table the argv reads, and cc-start's copy drives the dialog's control
   (`test/effort.test.mjs` keeps them alike). A remote host's
-  OS is asked once with `uname -s` (no answer: Unix). Worktree setup on a Windows host is PowerShell text, wrapped
+  OS is asked once with `uname -s` (no answer: Unix; cc-tasks' Open notes leaves the argv bare there instead, see
+  above). Worktree setup on a Windows host is PowerShell text, wrapped
   the same way. Files here (the settings file, Open notes) get their tab in a space here, not the shown space when
   that is another machine's: each mod's own `open.js` (`test/open-here.test.mjs` keeps them alike) picks the shown
   space when it is here, else the first here, else a new space here (`space.new`'s `machine` empty, or a click would
