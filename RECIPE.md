@@ -84,8 +84,10 @@ a summary of its agent's work.
     is for the rest), the link's text (its Markdown taken off) or its URL — a bare link fetches the page's own
     `<title>` in the background, four at a time with an 8 s limit, once per URL for the life of the copy, and shows the
     URL until then and when the page has none — a tooltip of the URL and a click opening it. The last list's items
-    follow those rows, one row each (`lastList` takes the run of list lines at one indentation with their deeper
-    lines, whatever their markers, and the blank line above it; a `- ` inside a code fence is not a list): the item's
+    follow those rows, one row each (`lastList` takes the run of list lines at one indentation with the lines indented
+    into them, whatever their markers: a peer item behind a blank line is another list, a `- ` inside a code fence is
+    code, a code block or a break that opens before the item's text column stands apart, and the cut takes the list
+    and the one blank line above it): the item's
     text without its marker or `[ ]`/`[x]`, a muted `✓` before a checked one, the icon of the first link it names and
     a click opening that link — an item naming no link is a plain row, neither icon nor click. An item whose link is
     already a row is no second row, and its line still leaves the notes. Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code

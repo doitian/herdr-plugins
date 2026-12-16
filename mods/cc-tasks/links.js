@@ -59,20 +59,44 @@ function unpunct(url) {
 // Only a web page can be opened; a relative path, an anchor, mailto: and the like are not links to show.
 const web = (url) => /^https?:\/\//i.test(url);
 
+// A line without the \r of a CRLF ending: Markdown takes the pair for one line end, so the \r is no part of the text.
+const noCR = (line) => line.replace(/\r$/, "");
+// A code fence: up to three spaces in, three or more backticks or tildes, and the info string an opening one carries.
+const FENCE_MARK = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+// The lines each text's fences hold, and the line each block opens on. A fence closes only on a run of its own mark, at
+// least as long, with nothing but spaces behind it: `~~~js` inside a tilde block is that block's content.
+function fences(lines) {
+  const code = [];
+  const opens = [];
+  let fence = null;
+  let at = -1;
+  for (let n = 0; n < lines.length; n++) {
+    const marks = lines[n].match(FENCE_MARK);
+    if (!fence) {
+      code.push(Boolean(marks));
+      opens.push(marks ? n : -1);
+      if (marks) {
+        fence = marks[1];
+        at = n;
+      }
+      continue;
+    }
+    code.push(true);
+    opens.push(at);
+    if (marks && marks[1][0] === fence[0] && marks[1].length >= fence.length && !marks[2].trim()) fence = null;
+  }
+  return { code, opens };
+}
+
 // `capped`: the text may be a description cut at a fixed length, so a bare URL that runs to its very end was cut too
 // and is not a link at all. An inline link, whose closing parenthesis had to be there, is whole.
 function read(markdown, capped) {
   const found = [];
-  const lines = markdown.split("\n");
-  let fence = null;
+  const lines = markdown.split("\n").map(noCR);
+  const { code } = fences(lines);
   lines.forEach((line, n) => {
-    const marks = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (fence) {
-      if (marks && marks[1][0] === fence[0] && marks[1].length >= fence.length) fence = null;
-      return;
-    }
-    if (marks) { fence = marks[1]; return; }
-    if (/^( {4,}|\t)/.test(line)) return;
+    if (code[n] || /^( {4,}|\t)/.test(line)) return;
     const inline = new RegExp(INLINE.source, "g");
     for (let hit; (hit = inline.exec(line)); ) {
       const [, text, angled, dest, autolink, bare] = hit;
@@ -103,14 +127,12 @@ export function linksIn(...texts) {
   return [...links.values()];
 }
 
-// A list line: its indentation, its marker and the text behind it. A bullet's three marks and a numbered item's `.`
-// or `)` alike, whichever kind sits beside which in one run.
-const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$/;
-// The check box a task item opens with, `[ ]`, `[x]` or `[X]`, and the space after it.
-const CHECK = /^\[([ xX])\][ \t]?/;
-// A code fence, as `read` takes it: up to three spaces in, three or more backticks or tildes.
-const FENCE_MARK = /^ {0,3}(`{3,}|~{3,})/;
-// A thematic break starts with a list's own mark (`- - -`, `* * *`) and is none.
+// A list line: its indentation, its marker, the space behind it and its text. A bullet's three marks and a numbered
+// item's `.` or `)` alike, whichever kind sits beside which in one run.
+const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/;
+// The check box a task item opens with, `[ ]`, `[x]` or `[X]`, and the space behind it: a `[X](url)` is a link's label.
+const CHECK = /^\[([ xX])\](?:[ \t]+|$)/;
+// A thematic break starts with a list's own mark (`- - -`, `* * *`) and is a block of its own.
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
 // Columns of indentation, a tab reaching the next stop of four.
@@ -120,32 +142,48 @@ function indentOf(space) {
   return width;
 }
 
-// The last list of a notes text, and that text without it. A list is a run of list lines at one indentation with their
-// deeper lines — another list under an item, an indented continuation, the blank lines between items here and there. A
-// line inside a code fence is code, never a list.
+// A line with up to this many columns of its indentation off, so an item's own lines read as they would outside the list.
+function dedent(line, columns) {
+  let at = 0;
+  let width = 0;
+  while (at < line.length && width < columns && (line[at] === " " || line[at] === "\t")) {
+    width += line[at] === "\t" ? 4 - (width % 4) : 1;
+    at += 1;
+  }
+  return line.slice(at);
+}
+
+// The last list of a notes text, and that text without it. A list is a run of list lines at one indentation with the
+// lines indented into them — another list under an item, a continuation, a code block that opens inside the item, the
+// blank lines before a deeper line. A line inside a code fence is code, never a list.
 export function lastList(notes) {
   const text = String(notes ?? "");
   const lines = text.split("\n");
-  const code = [];
-  let fence = null;
+  const rows = lines.map(noCR);
+  const { code, opens } = fences(rows);
+  // Where each line starts in the text, so the cut can take lines and their ends and leave the endings of the rest.
+  const starts = [];
+  let at = 0;
   for (const line of lines) {
-    const marks = line.match(FENCE_MARK);
-    if (!fence) {
-      if (marks) fence = marks[1];
-    } else if (marks && marks[1][0] === fence[0] && marks[1].length >= fence.length) fence = null;
-    code.push(Boolean(marks) || Boolean(fence));
+    starts.push(at);
+    at += line.length + 1;
   }
   const itemAt = (n) => {
-    if (code[n] || RULE.test(lines[n])) return null;
-    const hit = lines[n].match(ITEM);
-    return hit ? { indent: indentOf(hit[1]), text: hit[3] ?? "" } : null;
+    if (code[n] || RULE.test(rows[n])) return null;
+    const hit = rows[n].match(ITEM);
+    if (!hit) return null;
+    const [, space, mark, gap, words] = hit;
+    return { indent: indentOf(space), column: indentOf(space) + mark.length + indentOf(gap), text: words };
   };
-  const indentAt = (n) => indentOf(lines[n].match(/^[ \t]*/)[0]);
-  // Whether a line belongs to a run of lists at this indentation: an item here or deeper, or a deeper line of one.
-  const holds = (n, indent) => {
+  const indentAt = (n) => indentOf(rows[n].match(/^[ \t]*/)[0]);
+  // A line a list at this indentation holds: its own next item, a line indented into it, or a code block that opens at
+  // or past the item's text — one opening before that column stands apart, and so does a break.
+  const held = (n, indent, column) => {
+    if (RULE.test(rows[n])) return false;
     const item = itemAt(n);
     if (item) return item.indent >= indent;
-    return Boolean(lines[n].trim()) && indentAt(n) > indent;
+    if (code[n]) return indentAt(opens[n]) >= column;
+    return Boolean(rows[n].trim()) && indentAt(n) > indent;
   };
 
   let run = null;
@@ -154,18 +192,20 @@ export function lastList(notes) {
     if (!item) continue;
     let last = i;
     for (let j = i + 1; j < lines.length; ) {
-      if (!lines[j].trim()) {
-        // Blank lines stay in the run only while it carries on after them.
+      if (!rows[j].trim()) {
+        // A blank holds the run only when a deeper line follows it: an item behind a blank is another list.
         let k = j;
-        while (k < lines.length && !lines[k].trim()) k++;
-        if (k === lines.length || !holds(k, item.indent)) break;
+        while (k < lines.length && !rows[k].trim()) k++;
+        const next = k < lines.length ? itemAt(k) : null;
+        const deeper = next ? next.indent > item.indent : k < lines.length && held(k, item.indent, item.column);
+        if (!deeper) break;
         j = k;
         continue;
       }
-      if (!holds(j, item.indent)) break;
+      if (!held(j, item.indent, item.column)) break;
       last = j++;
     }
-    run = { start: i, end: last + 1, indent: item.indent };
+    run = { start: i, end: last + 1, indent: item.indent, column: item.column };
     i = last;
   }
 
@@ -175,25 +215,30 @@ export function lastList(notes) {
   for (let n = run.start; n < run.end; n++) {
     const item = itemAt(n);
     if (item && item.indent === run.indent) {
-      current = [item.text];
+      current = { parts: [item.text], source: [item.text] };
       items.push(current);
-    } else if (current && !code[n]) {
-      // A deeper line is the item's own: another item's marker comes off, as the item's does.
-      const deeper = item ? item.text : lines[n].trim();
-      if (deeper) current.push(deeper);
+      continue;
     }
+    if (!current) continue;
+    // The item's own deeper lines keep their indentation relative to it for reading links, so a code block there stays
+    // code; the label flattens them, with another item's marker off as this item's is.
+    current.source.push(dedent(rows[n], run.column));
+    if (code[n]) continue;
+    const words = item ? item.text : rows[n].trim();
+    if (words) current.parts.push(words);
   }
   // The cut takes the blank line that set the list off, so what stood above it keeps no hole.
-  const cut = run.start > 0 && !lines[run.start - 1].trim() ? run.start - 1 : run.start;
+  const cut = run.start > 0 && !rows[run.start - 1].trim() ? run.start - 1 : run.start;
+  const end = run.end < lines.length ? starts[run.end] : text.length;
   return {
-    items: items.map((parts) => {
+    items: items.map(({ parts, source }) => {
       let label = parts.join(" ").trim();
       const check = label.match(CHECK);
       if (check) label = label.slice(check[0].length);
-      const link = linksIn(label)[0];
+      const link = linksIn(source.join("\n"))[0];
       return { text: label, checked: Boolean(check) && check[1] !== " ", link: link ? { url: link.url, site: link.site } : null };
     }),
-    text: [...lines.slice(0, cut), ...lines.slice(run.end)].join("\n"),
+    text: text.slice(0, starts[cut]) + text.slice(end),
   };
 }
 

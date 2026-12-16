@@ -117,7 +117,7 @@ test("the notes' last list is the one taken whole, whatever kinds of item it hol
   const { items, text } = lastList(notes);
   assert.deepEqual(items.map((i) => i.text), ["three https://example.com/3", "four", "five"]);
   assert.deepEqual(items.map((i) => i.checked), [true, false, false]);
-  assert.equal(text, ["## t42", "", "First:", "", "- one https://example.com/1", "- two", "", "Last:"].join("\n"));
+  assert.equal(text, ["## t42", "", "First:", "", "- one https://example.com/1", "- two", "", "Last:"].join("\n") + "\n");
 });
 
 test("a row's text is its item without the marker or the check box, and a checked one keeps saying so", () => {
@@ -151,7 +151,21 @@ test("a list line inside a code fence is code: neither taken nor cut", () => {
   const notes = "```\n- fenced https://example.com/f\n```\n\n- real https://example.com/r\n- also real";
   const { items, text } = lastList(notes);
   assert.deepEqual(items.map((i) => i.text), ["real https://example.com/r", "also real"]);
-  assert.equal(text, "```\n- fenced https://example.com/f\n```");
+  assert.equal(text, "```\n- fenced https://example.com/f\n```\n");
+});
+
+test("a code block that opens before the item's text column stands apart and stays in the notes", () => {
+  const notes = "- real\n\n ~~~md\n - code\n ~~~";
+  const { items, text } = lastList(notes);
+  assert.deepEqual(items.map((i) => i.text), ["real"]);
+  assert.equal(text, "\n ~~~md\n - code\n ~~~");
+  // A break that follows the list belongs to no item either, one space in or none.
+  assert.deepEqual(lastList("- item\n * * *"), { items: [{ text: "item", checked: false, link: null }], text: " * * *" });
+});
+
+test("a fence closes only on marks alone, so `~~~js` inside a tilde block is its content", () => {
+  const notes = "~~~md\n~~~js\n- code\n~~~";
+  assert.deepEqual(lastList(notes), { items: [], text: notes });
 });
 
 test("an unclosed code fence keeps the list lines under it as code", () => {
@@ -170,10 +184,42 @@ test("a thematic break is no list, though it starts with a list's mark", () => {
 test("the cut takes the list and the one blank line above it, and nothing else", () => {
   const notes = "## t42\n\nWork so far.\n\n- [x] shipped https://github.com/o/r/pull/1\n   with a note\n- open https://example.com/open\n";
   assert.equal(lastList(notes).text, "## t42\n\nWork so far.\n");
-  // No blank line above: the list alone goes.
-  assert.equal(lastList("text\n- one\n- two").text, "text");
+  // No blank line above: the list alone goes, and the line ends outside it stay as they were.
+  assert.equal(lastList("text\n- one\n- two").text, "text\n");
   // Notes that are nothing but their list are left with nothing.
   assert.equal(lastList("- one\n- two\n").text, "");
+});
+
+test("a blank line sets a peer item apart: only the later list moves", () => {
+  const notes = "- earlier\n\n- later";
+  assert.deepEqual(lastList(notes).items.map((i) => i.text), ["later"]);
+  assert.equal(lastList(notes).text, "- earlier\n");
+});
+
+test("notes with CRLF endings are read, and the endings outside the cut keep their \\r", () => {
+  const notes = "Body\r\n\r\n- a\r\n- b";
+  const { items, text } = lastList(notes);
+  assert.deepEqual(items.map((i) => i.text), ["a", "b"]);
+  assert.equal(text, "Body\r\n");
+  // Mixed endings: what the cut leaves alone is left byte for byte.
+  assert.equal(lastList("Body\n\n- a\r\n- b").text, "Body\n");
+});
+
+test("a link's label that looks like a check box is no check box", () => {
+  const one = lastList("- [X](https://example.org/a_)").items[0];
+  assert.equal(one.checked, false);
+  assert.equal(one.text, "[X](https://example.org/a_)");
+  assert.deepEqual(one.link, { url: "https://example.org/a_", site: null });
+});
+
+test("an indented code block inside an item gives it no link, though the item still takes it along", () => {
+  const notes = "- item\n\n      https://example.com/code\n- b";
+  const { items, text } = lastList(notes);
+  assert.equal(items[0].link, null);
+  assert.deepEqual(items.map((i) => i.text), ["item https://example.com/code", "b"]);
+  assert.equal(text, "");
+  // The same URL indented into the item's text, one column up, is a link.
+  assert.deepEqual(lastList("- item\n  https://example.com/x").items[0].link, { url: "https://example.com/x", site: null });
 });
 
 test("notes without a list are left as they are", () => {

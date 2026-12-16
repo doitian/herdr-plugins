@@ -1639,7 +1639,8 @@ export default class Tasks extends View {
       .when(Boolean(item?.description), (el) => el.child(section("description", "Description", null, [],
         [markdown(`cc-description-${task.key}`, item.description.trim(), t.muted),
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
-      .when(resourceRows.length > 0, (el) => el.child(section("resources", "Resources", resourceRows.length, [], resourceRows, true)))
+      // The id stays `links`: it is the key this section's fold state is stored under.
+      .when(resourceRows.length > 0, (el) => el.child(section("links", "Resources", resourceRows.length, [], resourceRows, true)))
       .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click]) => property(name, value, href, click)))));
   }
 }
