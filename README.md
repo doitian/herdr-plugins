@@ -129,14 +129,17 @@ The sidebar shows one view at a time, picked in its header:
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click, and the notes' path, which a click
   copies as a prompt). The Resources section lists each link
   the Description names and then each item of the list the notes mark for it, each once: a link row with the icon of
-  the site it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link), which a click opens. An item
-  is a row that reads as the item does: its Markdown taken off, its inline code without the backticks, an image gone,
-  its lines joined into one. Every link in it opens its own URL on a click, each on its own, and the row itself opens
-  nothing; the link's label is in `accent` with a tooltip of where it goes. An item that is a check box keeps its box
-  — a muted `☐` before one still to get, a `✓` before a ticked one — drawn in the strip before its icon rather than in a
-  slot of its own, so the box or the tick moves neither the icon nor the text: every row's text starts in one place,
-  check box or not. The icon is the
-  first link's, and a row wraps, so a long item or URL takes the lines it needs. The list is the one under an
+  the site it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, and none for a site without one of its own),
+  which a click opens. An item is a row that reads as the item does: its Markdown taken off, its inline code without the
+  backticks, an image gone, its lines joined into one. Every link in it opens its own URL on a click, each on its own, and
+  the row itself opens nothing; the link's label is in `accent` with a tooltip of where it goes. An item that is a check
+  box keeps its box
+  — a muted `☐` before one still to get, a `✓` before a ticked one — drawn in the row's icon column, where a link row's
+  site icon stands and at the same height as it: one thing fills that column, the check box's mark or the site's icon, so
+  a check item, a link row and a plain item all begin at one column, and a check item that also links shows its box or
+  tick rather than the icon. The icon is the first link's, a site without one of its own leaving the column empty, and a
+  row wraps, so a long item or URL takes the lines it needs, the mark or the icon keeping to the first line. The list is
+  the one under an
   `<!-- resources -->` marker, on a line of its own, its case and inner spacing aside; the first marker counts, blank
   lines may stand between it and the list, and anything else there takes nothing. That block
   is shown here instead of in the notes: the marker line and the list both leave the notes. Notes with no marker take
@@ -396,7 +399,8 @@ another agent's, and the same file read from another computer names the terminal
 terminal, so its notes start in a section of their own; the old section stays in the file. The Notes section shows
 the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The list
 under an `<!-- resources -->` marker is not shown there: it is the task's Resources, each item a row, beside the links
-the Description names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link).
+the Description names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, and none for a
+site without one of its own).
 An item's row reads as the item does, so a link in it reads as the link's label rather than its Markdown, and each
 link opens its own URL on a click of its own; the row is no target itself, so nothing opens that was not pointed at.
 The marker line and the list both leave the notes, so what is left reads as if the block was never written. Notes that

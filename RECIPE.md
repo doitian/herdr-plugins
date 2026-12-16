@@ -85,17 +85,20 @@ a summary of its agent's work.
     block was never written; notes without a marker keep every list they have and take nothing from them. Resources
     lists each link the Description names, once, in the order
     it first appears; a link named once and shown as its URL another time keeps the name. A link row has the
-    site's icon (`links.js` reads the host; GitHub, Slack, Linear, Jira, Notion, Figma and Claude have one, `link.svg`
-    is for the rest), the link's text (its Markdown taken off) or its URL — a bare link fetches the page's own
+    site's icon (`links.js` reads the host; GitHub, Slack, Linear, Jira, Notion, Figma and Claude have one, and a site
+    without one of its own has none), the link's text (its Markdown taken off) or its URL — a bare link fetches the
+    page's own
     `<title>` in the background, four at a time with an 8 s limit, once per URL for the life of the copy, and shows the
     URL until then and when the page has none — a tooltip of the URL and a click opening it. The marked list's items
     follow those rows, one row each (`markedList` takes the run of list lines at one indentation with the lines indented
     into them, whatever their markers: a peer item behind a blank line is another list, a `- ` inside a code fence is
     code, a code block or a break that opens before the item's text column stands apart): the item's own reading,
     without its marker or `[ ]`/`[x]`, a muted `☐` before one still to get and a muted `✓` before a ticked one, in the
-    strip before the icon rather than a slot of its own, so the box or the tick moves neither the icon nor the text and
-    every row's text starts in one place, and then the icon of the first link it names, whose column is held by a spacer
-    where the item names no link.
+    row's one icon column where a link row's site icon stands: one thing fills that column, the mark or the icon of the
+    first link the item names, so a check item that links shows its box or tick and no icon, and a row showing nothing
+    there — an item naming no link, or one whose site has no icon — holds the column with a spacer, so text stands at one
+    x. The mark and the icon fill one box of the column's size, dropped the same two pixels into the row's first line, so
+    a box, a tick and a site icon share a centre line.
     A row's links open on a click of their own, which a body of Markdown (`TextView.markdown`, as Notes and Description
     are) is not told to do, so a row is made of the item's segments instead (`links.js` reads its runs of text and its
     links in the order they come: emphasis off, inline code as it stands, an image gone, its lines joined, a code block
