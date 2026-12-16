@@ -34,16 +34,18 @@ const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : 
 const filesId = (n) => `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.key}`;
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
-// The one column a Resources row's text stands after, and the row's own padding. The site's icon fills the column; a
-// spacer holds it where an item names no link, so icon presence moves no text. A check box's glyph takes no column of its
-// own: it hangs the column's width to the left of it, in the row's margin and its padding, so a box or a tick moves
-// neither the icon nor the text. That leaves the glyph a little outside the row's hover background.
+// The one column a Resources row's text stands after, the row's own padding, and the gap between what a row leads with.
+// The site's icon fills the column, and a check box's mark fills it in its place; a row that has both draws the icon one
+// gap after the column, and a row with neither holds the column empty, so every row's text stands at one x whatever it
+// leads with.
 const RESOURCE_COLUMN = 12;
 const RESOURCE_PAD = 4;
-// The pixel the glyph drops into its line, as the icon drops two.
-const RESOURCE_GLYPH_DROP = 1;
-// The height a row holds for a first line when it has none to read — a check box whose item is an image alone — since the
-// glyph is out of the flow and gives the row no height of its own.
+const RESOURCE_GAP = 8;
+// The pixels a leading mark or icon drops into the row's first line, and the box both fill: a box, a tick and a site icon
+// are one size and one centre, so a glyph is no text on a baseline beside them.
+const RESOURCE_DROP = 2;
+// The height a row holds for a first line when it has none to read — a check box whose item is an image alone — so two
+// such rows' marks do not run into each other.
 const RESOURCE_LINE = 18;
 // A Jira epic is a ticket that groups others: Jira's levels put it above a Story (1) and a Sub-task (-1).
 const isEpic = (item) => item?.provider === "jira" && item.level === 1;
@@ -1519,29 +1521,29 @@ export default class Tasks extends View {
     // rows carry the site's icon. An item is its own row, read as it reads in the notes, with each link in it clickable on
     // its own — the row itself opens nothing, so nothing opens that was not pointed at. The marked block leaves the notes
     // for this section, so it is read once, here. A row wraps rather than cut — a long item or URL takes the lines it needs
-    // and the row grows with it — so the icon and the check keep to the first line, a pixel or two down into that line's box.
-    // Every row leads with the icon's column and its text after it, the column held by a spacer where an item names no
-    // link, so a check box row, a plain one and a description link all start their text at one x. A check box's glyph
-    // takes no column of its own: it hangs the column's width left of it, so a box or a tick moves neither the icon nor
-    // the text, and a wrapped line falls back to the text's column rather than running under the glyph.
+    // and the row grows with it — so the mark and the icon keep to the first line, the same two pixels down into that line's
+    // box.
+    // Every row leads with the icon's column and its text after it, the column held empty where a row shows nothing in it,
+    // so a description link, a plain item and a check box item all start their text at one x. A check box's mark fills that
+    // column in place of the icon, and an item that both ticks and links draws its icon after the column: the mark comes
+    // first, the text follows the icon.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
-    // The column a row leads with, held even where it shows no icon, and the glyph hanging the column's width to the left
-    // of it. The column is the glyph's own containing block and has no padding, so the glyph lands in the row's strip
-    // whatever the row pads itself by, and takes nothing out of the flow the text and its wrapped lines keep to.
+    // What `rowLead` names, drawn in that order: the first part in the row's column and each part after it one gap on, all
+    // in a box of the column's own size so a box, a tick and a site icon share a centre line.
     const lead = (el, row) => {
-      const { column, glyph } = rowLead(row);
-      // A row with nothing to read holds a line's height in its column, where the row's own padding stands in no way of it:
-      // the glyph hangs there out of the flow, and two glyphs a padding apart would otherwise run into each other.
+      const [first, ...after] = rowLead(row);
+      const cell = (part) => div().w(RESOURCE_COLUMN).h(RESOURCE_COLUMN).flex_none().flex().items_center().justify_center()
+        .mt(RESOURCE_DROP).text_color(t.muted)
+        .when(Boolean(part), (e) => e.child(part.mark ?? svg(`mods/cc-tasks/${part.icon}.svg`).size(RESOURCE_COLUMN)));
+      // A row with nothing to read holds a line's height, so two marks a padding apart do not run into each other.
       const blank = Array.isArray(row.segments) && !row.segments.length;
-      return el.child(div().relative().w(RESOURCE_COLUMN).flex_none().when(blank, (e) => e.min_h(RESOURCE_LINE))
-        .when(Boolean(glyph), (e) => e.child(div().absolute().right(RESOURCE_COLUMN).top(RESOURCE_GLYPH_DROP)
-          .w(RESOURCE_COLUMN).flex().justify_center().text_color(t.muted).child(glyph)))
-        .when(Boolean(column), (e) => e.child(svg(`mods/cc-tasks/${column}.svg`).size(RESOURCE_COLUMN).flex_none().mt(2).text_color(t.muted))));
+      return el.child(h_flex().flex_none().gap(RESOURCE_GAP).items_start().when(blank, (e) => e.min_h(RESOURCE_LINE))
+        .child(cell(first)).children(after.map(cell)));
     };
     const linkRows = res.links.map((l, n) => {
       const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
       if (bare) this.title(cx, l.url);
-      return lead(h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(8).items_start().rounded(7).cursor_pointer()
+      return lead(h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(RESOURCE_GAP).items_start().rounded(7).cursor_pointer()
         .tooltip(l.url).hover((st) => st.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); }), l)
         .child(div().flex_1().min_w(0).text_size(12).child(title || l.text));
@@ -1550,7 +1552,7 @@ export default class Tasks extends View {
     // made of its runs and links: its text in the page's own colour, each link in `accent`, browsing its URL on a click
     // that stops there. A segment shrinks rather than overflows when it is longer than the row, and the row wraps it.
     const itemRows = res.items.map((it, n) => lead(
-      h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(8).items_start().rounded(7), it)
+      h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(RESOURCE_GAP).items_start().rounded(7), it)
       .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
         .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
           .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))

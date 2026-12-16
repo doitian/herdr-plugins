@@ -390,19 +390,17 @@ function markedList(notes) {
 // The two marks an item's check box shows, one still to get and one ticked.
 const GLYPH = { open: "☐", ticked: "✓" };
 
-// What opens a Resources row, a link's or an item's alike: `column` is the site whose icon fills the one column the row's
-// text stands after, `null` where a spacer holds that column for an item that names no link, and `glyph` is the check
-// box's mark, outside any column — a row draws it in the strip beside that column instead of a slot of its own — so a
-// box, a tick and no glyph leave the icon and the text where they are.
+// What opens a Resources row, a link's or an item's alike, in the order the row draws it: a check box's mark fills the one
+// column the row's text stands after, and the site of the icon that follows it — the first link the item names, `link` for
+// a site with none of its own — comes next, so a check item that also links draws its box or tick and then the icon. An
+// item that neither ticks nor links leads with nothing, its column held empty, and a link's row always leads with its
+// icon.
 export function rowLead(row) {
   // An item carries the runs it reads from; a link's row has only its own text and the site it goes to.
-  if (Array.isArray(row?.segments)) {
-    return {
-      column: row.link ? row.link.site ?? "link" : null,
-      glyph: typeof row.checked === "boolean" ? (row.checked ? GLYPH.ticked : GLYPH.open) : null,
-    };
-  }
-  return { column: row?.site ?? "link", glyph: null };
+  const item = Array.isArray(row?.segments);
+  const mark = item && typeof row.checked === "boolean" ? (row.checked ? GLYPH.ticked : GLYPH.open) : null;
+  const icon = item ? (row.link ? row.link.site ?? "link" : null) : row?.site ?? "link";
+  return [...(mark ? [{ mark }] : []), ...(icon ? [{ icon }] : [])];
 }
 
 // The Resources rows of a task: every link its description names, then every item of the notes' marked list that points
