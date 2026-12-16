@@ -306,7 +306,7 @@ test("a checked item keeps its ✓ beside the text it reads from behind the chec
   assert.deepEqual(opens(item), [["PR", "https://example.com/1"]]);
 });
 
-test("every Resources row leads with the one column, and a check box's mark fills it in place of the icon", () => {
+test("every Resources row leads with the one column, and a check box's mark fills it instead of the icon", () => {
   const { links, items } = resourcesIn("[PR](https://github.com/o/r/pull/1)", marked(
     "- plain https://example.com/1",
     "- [ ] open",
@@ -315,26 +315,23 @@ test("every Resources row leads with the one column, and a check box's mark fill
   ));
   assert.deepEqual([...links, ...items].map(rowLead), [
     // A description link, its site's icon in the column.
-    [{ icon: "github" }],
+    { icon: "github" },
     // An item's icon is the one of the link it names first, `link` for a site with none of its own.
-    [{ icon: "link" }],
+    { icon: "link" },
     // A mark fills the column where the item names no link, and the row leads with nothing where it ticks none: the
     // column is held empty either way, so it moves no text.
-    [{ mark: "☐" }],
-    // A check item that also links draws its mark in the column and the icon after it, in that order.
-    [{ mark: "✓" }, { icon: "github" }],
-    [],
+    { mark: "☐" },
+    // One thing fills the column, so a check item that also links shows its tick and no icon.
+    { mark: "✓" },
+    null,
   ]);
 });
 
-test("a box or a tick fills the column and leaves the icon after it where the item links", () => {
+test("a box or a tick takes the column in place of the icon, and an item with no link has none", () => {
   const one = (line) => rowLead(resourcesIn("", marked(line)).items[0]);
-  const plain = one("- see [PR](https://github.com/o/r/pull/1)");
-  const open = one("- [ ] see [PR](https://github.com/o/r/pull/1)");
-  const ticked = one("- [x] see [PR](https://github.com/o/r/pull/1)");
-  assert.deepEqual([plain, open, ticked], [[{ icon: "github" }], [{ mark: "☐" }, { icon: "github" }], [{ mark: "✓" }, { icon: "github" }]]);
-  // An item with no link has no icon to follow its mark, so its mark is the row's whole column.
-  assert.deepEqual([one("- [ ] see nothing"), one("- [x] see nothing")], [[{ mark: "☐" }], [{ mark: "✓" }]]);
+  assert.deepEqual([one("- see [PR](https://github.com/o/r/pull/1)"), one("- [ ] see [PR](https://github.com/o/r/pull/1)"),
+    one("- [x] see [PR](https://github.com/o/r/pull/1)")], [{ icon: "github" }, { mark: "☐" }, { mark: "✓" }]);
+  assert.deepEqual([one("- [ ] see nothing"), one("- [x] see nothing")], [{ mark: "☐" }, { mark: "✓" }]);
 });
 
 test("an item that reads as nothing keeps its check box, and its row a line to hold it", () => {
@@ -343,9 +340,9 @@ test("an item that reads as nothing keeps its check box, and its row a line to h
   // An image alone is no reading and no link: the row is its check box and nothing else, which is the row whose line it
   // still has to have.
   assert.deepEqual([shot.segments, shot.link], [[], null]);
-  assert.deepEqual(rowLead(shot), [{ mark: "✓" }]);
-  assert.deepEqual(rowLead(one("- [ ]")), [{ mark: "☐" }]);
-  assert.deepEqual(rowLead(one("- ![shot](https://example.com/a.png)")), []);
+  assert.deepEqual(rowLead(shot), { mark: "✓" });
+  assert.deepEqual(rowLead(one("- [ ]")), { mark: "☐" });
+  assert.equal(rowLead(one("- ![shot](https://example.com/a.png)")), null);
 });
 
 test("an item's first link is the one its icon shows, and an item without one has none", () => {
