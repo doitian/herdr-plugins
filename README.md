@@ -389,7 +389,8 @@ fetched in the background once.
 
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. For notes on another computer the tab opens in the agent's space and
-  stays as a shell after you quit, with the editor settings name run on that computer: it has to be installed there.
+  stays as a shell after you quit, with the editor this computer resolves run on that computer: it has to be installed
+  there. The editor is settings' `notes.editor`, and when that names nothing, `$EDITOR`, and then `nvim`.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.
@@ -502,7 +503,7 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
-| `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
+| `notes.editor` | `"nvim"` | the command and arguments; empty or missing: this computer's `$EDITOR`, then `nvim`; the file goes last |
 | `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
