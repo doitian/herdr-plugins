@@ -3,12 +3,29 @@
 export const notesArgs = (n) => ({ root: n.root, file: n.file, section: n.section, heading: n.heading, on: n.machine ?? null });
 export const clearArgs = (n) => ({ root: n.root, key: n.key, on: n.machine ?? null });
 
+// `/` on every OS, and not the separator this computer joins a path with: a Windows root comes with backslashes, and a
+// trailing one would double the separator after it.
+const slashed = (path) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+// A Windows path: a drive, or a share's server when it has no drive of its own. Its folders compare without case as
+// Windows compares them, while the text copied keeps the spelling the root has.
+const WINDOWS = /^(?:[A-Za-z]:|\/\/)/;
+
+// The notes file as the prompt names it: from the folder of the terminal it is pasted into (`cwd`) when the file is
+// inside it, absolute when it isn't or there is no folder to measure from. A sibling of that folder is not inside it,
+// so the test is a path prefix and not a string one: `/repo/tasks-x` is not under `/repo/tasks`.
+export const promptPath = (n, cwd) => {
+  const path = `${slashed(n.root)}/.agents/tasks/${n.file}`;
+  if (typeof cwd !== "string" || !cwd) return path;
+  const base = slashed(cwd);
+  const fold = (p) => (WINDOWS.test(path) || WINDOWS.test(base) ? p.toLowerCase() : p);
+  return fold(path).startsWith(`${fold(base)}/`) ? path.slice(base.length + 1) : path;
+};
+
 // A task's notes as one line to paste into an agent's terminal: the file as an `@` reference, and the heading when a
-// section of a file is what tells them apart. `/` on every OS, and not the separator this computer joins a path with:
-// a Windows root comes with backslashes. A path with a space takes quotes, the `@` outside them as a prompt reads it.
-export const promptOf = (n) => {
-  const root = n.root.replace(/\\/g, "/").replace(/\/+$/, "");
-  const path = `${root}/.agents/tasks/${n.file}`;
+// section of a file is what tells them apart. A path with a space takes quotes, the `@` outside them as a prompt reads
+// it, and the relative form takes them too.
+export const promptOf = (n, cwd) => {
+  const path = promptPath(n, cwd);
   const ref = path.includes(" ") ? `@"${path}"` : `@${path}`;
   return n.section ? `${ref} under heading "## ${n.section}"` : ref;
 };

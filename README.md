@@ -126,7 +126,8 @@ The sidebar shows one view at a time, picked in its header:
   the dot of how it is doing at the end of the line, then the
   other computer it runs on, if any, its space, branch and git state, and its terminal's id as `hc` takes it from
   here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description, Links and Properties (including
-  Jira's custom fields: PRD and Tech Design by default, a URL opening on click). The Links section lists each link
+  Jira's custom fields: PRD and Tech Design by default, a URL opening on click, and the notes' path, which a click
+  copies as a prompt). The Links section lists each link
   the notes and Description name, once, with the icon of the site it goes to (GitHub, Slack, Linear, Jira, Notion,
   Figma, Claude, else a link); a click opens it. A link the notes or Description gives no text for shows its page's
   own title once that page has been fetched in the background, the URL until then (or for good, when the page has
@@ -397,11 +398,14 @@ fetched in the background once.
   for the editors that take a line: `vim`, `nvim` and `vi` (`+<line>`), `code`, `code-insiders` and `codium`
   (`--goto <file>:<line>`), and `hx`, `zed` and `subl` (`<file>:<line>`). Any other editor opens at the top, as a
   task's notes always do.
-- **Copy prompt** puts one line on the clipboard, to paste into an agent's terminal: `@<path>`, the notes file's
-  absolute path, with `/` as the separator on every OS (`C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md`),
-  and `@"<path>"` when the path has a space. An agent without a task keeps its notes under a heading in its space's
-  file, and the line names the heading: `@<path> under heading "## t42"`. The button is there exactly when **Open
-  notes** is.
+- **The Notes row in Properties** copies one line, to paste into an agent's terminal: `@<path>`, with `/` as the
+  separator on every OS. The path is the one from the folder of the terminal you are in, while the notes are inside it:
+  `@.agents/tasks/SC-15153.md` in `C:/Users/me/codebase/herdr-plugins`; from anywhere else, and with no terminal of a
+  folder to measure from, the whole path
+  (`@C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md`), and `@"<path>"` when the path it carries has a
+  space. The row shows that path, and the click says "Copied the prompt." in the Notes section. An agent without a task
+  keeps its notes under a heading in its space's file, and the line names the heading: `@<path> under heading "##
+  t42"`. The row is there exactly when **Open notes** is.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.

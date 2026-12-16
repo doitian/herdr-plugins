@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf } from "./files.js";
+import { notesArgs, clearArgs, promptOf, promptPath } from "./files.js";
 import { linksIn } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -66,6 +66,12 @@ const STAGE_TONE = { progress: "working", offline: "unknown", todo: "dim" };
 const stageColor = (stages, id) => stages.find((s) => s.id === id)?.color ?? STAGE_TONE[id] ?? "dim";
 // The stages a task can be moved to, in their order: settings' own, or cc-tasks' defaults until they load.
 const manual = () => manualStages(shared("cc.settings")?.stages);
+// The folder of the focused terminal, which a notes prompt's path is relative to while the notes are inside it; its
+// pane is the one Herdr reports it in, as an agent's own folder is read from its pane.
+const focusedCwd = () => {
+  const pane = focused()?.pane;
+  return (pane && panes().find((p) => p.pane === pane)?.cwd) || null;
+};
 const URGENT = ["blocked", "done", "working"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -491,7 +497,7 @@ export default class Tasks extends View {
   // The notes as a line to paste into an agent's terminal, which is where the task's work is done. The clipboard is
   // this app's own: pasting happens there, not through a shell here or on another computer.
   copyPrompt(n, cx) {
-    cx.write_to_clipboard(promptOf(n));
+    cx.write_to_clipboard(promptOf(n, focusedCwd()));
     this.message[n.key] = { text: "Copied the prompt.", command: "prompt" };
     cx.notify();
   }
@@ -1385,6 +1391,7 @@ export default class Tasks extends View {
   // agent's work, the issue's description and its properties.
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
+    const cwd = focusedCwd();
     const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[n.key], said = n && this.message[n.key];
     // A message names the command that left it, and is shown under the section that command belongs to.
     const noteSaid = said?.command === "notes" ? said : null, promptSaid = said?.command === "prompt" ? said : null;
@@ -1423,7 +1430,13 @@ export default class Tasks extends View {
     const markdown = (id, text, color = t.foreground) => TextView.markdown(id, text)
       .text_size(12).text_color(color).w_full().selectable(true).scrollable(false);
     const sub = (text) => div().pt(4).text_size(10.5).font_medium().text_color(t.dim).child(text);
-    const property = (name, value, href) => h_flex().gap(10).text_size(12).child(div().flex_none().text_color(t.dim).child(name))
+    // Name left, value right. A row whose value opens a page says so in `accent`; one that acts here keeps the value's
+    // own colour and takes the hover of the rows that act without browsing, and its whole row takes the click — its
+    // name and the gap beside it are part of what you point at.
+    const property = (name, value, href, click) => h_flex().gap(10).text_size(12)
+      .when(Boolean(click), (el) => el.cursor_pointer().tooltip("Copy the prompt").hover((s) => s.opacity(0.75))
+        .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
+      .child(div().flex_none().text_color(t.dim).child(name))
       .child(div().flex_1().min_w(0).truncate().text_right()
         .when(Boolean(href), (el) => el.text_color(t.accent).cursor_pointer().tooltip(href).hover((s) => s.opacity(0.75))
           .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
@@ -1508,7 +1521,8 @@ export default class Tasks extends View {
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
       item?.repo && ["Repo", item.repo], item?.author && ["Author", item.author],
-      n && ["Notes", `.agents/tasks/${n.file}`],
+      // The notes, as the line the row copies spells the file: relative to this terminal's folder while it is inside it.
+      n && ["Notes", promptPath(n, cwd), null, (cx) => this.copyPrompt(n, cx)],
     ].filter(Boolean);
 
     return v_flex().id("cc-task-details").flex_1().min_h(0).overflow_y_scrollbar()
@@ -1569,8 +1583,7 @@ export default class Tasks extends View {
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
       .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
-        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n))),
-          action("prompt", "Copy prompt", (cx) => this.copyPrompt(n, cx))] : [],
+        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n)))] : [],
         [
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
             : files?.notes ? markdown(`cc-notes-${task.key}`, files.notes)
@@ -1618,6 +1631,6 @@ export default class Tasks extends View {
         [markdown(`cc-description-${task.key}`, item.description.trim(), t.muted),
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
       .when(links.length > 0, (el) => el.child(section("links", "Links", links.length, [], linkRows, true)))
-      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href]) => property(name, value, href)))));
+      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click]) => property(name, value, href, click)))));
   }
 }
