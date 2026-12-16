@@ -135,11 +135,11 @@ const CHECK = /^\[([ xX])\](?:[ \t]+|$)/;
 // A thematic break starts with a list's own mark (`- - -`, `* * *`) and is a block of its own.
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
-// Columns of indentation, a tab reaching the next stop of four.
-function indentOf(space) {
-  let width = 0;
-  for (const ch of space) width = ch === "\t" ? width + 4 - (width % 4) : width + 1;
-  return width;
+// Columns a run of spaces and tabs takes, a tab reaching the next stop of four from where it stands.
+function widthOf(space, from = 0) {
+  let at = from;
+  for (const ch of space) at = ch === "\t" ? at + 4 - (at % 4) : at + 1;
+  return at - from;
 }
 
 // A line with up to this many columns of its indentation off, so an item's own lines read as they would outside the list.
@@ -173,16 +173,19 @@ export function lastList(notes) {
     const hit = rows[n].match(ITEM);
     if (!hit) return null;
     const [, space, mark, gap, words] = hit;
-    return { indent: indentOf(space), column: indentOf(space) + mark.length + indentOf(gap), text: words };
+    const indent = widthOf(space);
+    // A tab in the gap reaches the next stop from the marker's own end, not from the line's.
+    return { indent, column: indent + mark.length + widthOf(gap, indent + mark.length), text: words };
   };
-  const indentAt = (n) => indentOf(rows[n].match(/^[ \t]*/)[0]);
+  const indentAt = (n) => widthOf(rows[n].match(/^[ \t]*/)[0]);
   // A line a list at this indentation holds: its own next item, a line indented into it, or a code block that opens at
-  // or past the item's text — one opening before that column stands apart, and so does a break.
+  // or past the item's text — one opening before that column stands apart. A fenced line is code first of all, so a
+  // break inside a block is that block's.
   const held = (n, indent, column) => {
+    if (code[n]) return indentAt(opens[n]) >= column;
     if (RULE.test(rows[n])) return false;
     const item = itemAt(n);
     if (item) return item.indent >= indent;
-    if (code[n]) return indentAt(opens[n]) >= column;
     return Boolean(rows[n].trim()) && indentAt(n) > indent;
   };
 
@@ -190,6 +193,9 @@ export function lastList(notes) {
   for (let i = 0; i < lines.length; i++) {
     const item = itemAt(i);
     if (!item) continue;
+    // Each item sets the text column the lines under it are held by, so items of different marker widths in one run
+    // keep their own.
+    let column = item.column;
     let last = i;
     for (let j = i + 1; j < lines.length; ) {
       if (!rows[j].trim()) {
@@ -197,15 +203,17 @@ export function lastList(notes) {
         let k = j;
         while (k < lines.length && !rows[k].trim()) k++;
         const next = k < lines.length ? itemAt(k) : null;
-        const deeper = next ? next.indent > item.indent : k < lines.length && held(k, item.indent, item.column);
+        const deeper = next ? next.indent > item.indent : k < lines.length && held(k, item.indent, column);
         if (!deeper) break;
         j = k;
         continue;
       }
-      if (!held(j, item.indent, item.column)) break;
+      const here = itemAt(j);
+      if (here && here.indent === item.indent) column = here.column;
+      if (!held(j, item.indent, column)) break;
       last = j++;
     }
-    run = { start: i, end: last + 1, indent: item.indent, column: item.column };
+    run = { start: i, end: last + 1, indent: item.indent };
     i = last;
   }
 
@@ -215,14 +223,14 @@ export function lastList(notes) {
   for (let n = run.start; n < run.end; n++) {
     const item = itemAt(n);
     if (item && item.indent === run.indent) {
-      current = { parts: [item.text], source: [item.text] };
+      current = { column: item.column, parts: [item.text], source: [item.text] };
       items.push(current);
       continue;
     }
     if (!current) continue;
-    // The item's own deeper lines keep their indentation relative to it for reading links, so a code block there stays
-    // code; the label flattens them, with another item's marker off as this item's is.
-    current.source.push(dedent(rows[n], run.column));
+    // The item's own deeper lines keep their indentation relative to that item for reading links, so a code block there
+    // stays code; the label flattens them, with another item's marker off as this item's is.
+    current.source.push(dedent(rows[n], current.column));
     if (code[n]) continue;
     const words = item ? item.text : rows[n].trim();
     if (words) current.parts.push(words);

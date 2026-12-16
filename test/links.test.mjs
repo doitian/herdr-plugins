@@ -163,9 +163,32 @@ test("a code block that opens before the item's text column stands apart and sta
   assert.deepEqual(lastList("- item\n * * *"), { items: [{ text: "item", checked: false, link: null }], text: " * * *" });
 });
 
+test("each item's own marker width decides where a block under it belongs", () => {
+  // `1. ` puts the text column at three, so a two-space block is one of its own; the peer that opens the run is no
+  // measure of it.
+  const mixed = "- first\n1. second\n\n  ~~~md\n  - code\n  ~~~";
+  assert.deepEqual(lastList(mixed).items.map((i) => i.text), ["first", "second"]);
+  assert.equal(lastList(mixed).text, "\n  ~~~md\n  - code\n  ~~~");
+  // After a blank the last peer's column still decides.
+  const late = "1. first\n- second\n\n  ~~~md\n  - code\n  ~~~";
+  assert.deepEqual(lastList(late).items.map((i) => i.text), ["first", "second"]);
+  assert.equal(lastList(late).text, "");
+  // The other way round, a two-column item holds the same block, and the item after it too.
+  const other = "1. first\n- second\n  ~~~md\n  - example\n  ~~~\n- last";
+  assert.deepEqual(lastList(other).items.map((i) => i.text), ["first", "second", "last"]);
+  assert.equal(lastList(other).text, "");
+});
+
 test("a fence closes only on marks alone, so `~~~js` inside a tilde block is its content", () => {
   const notes = "~~~md\n~~~js\n- code\n~~~";
   assert.deepEqual(lastList(notes), { items: [], text: notes });
+});
+
+test("a break inside a fenced block is code: the block is cut whole or not at all", () => {
+  const notes = "- first\n  ~~~md\n  ---\n  ~~~";
+  const { items, text } = lastList(notes);
+  assert.deepEqual(items.map((i) => i.text), ["first"]);
+  assert.equal(text, "");
 });
 
 test("an unclosed code fence keeps the list lines under it as code", () => {
@@ -220,6 +243,11 @@ test("an indented code block inside an item gives it no link, though the item st
   assert.equal(text, "");
   // The same URL indented into the item's text, one column up, is a link.
   assert.deepEqual(lastList("- item\n  https://example.com/x").items[0].link, { url: "https://example.com/x", site: null });
+  // Each item's own text column counts, not the one the run opened with.
+  assert.equal(lastList("1. one\n- two\n\n      https://example.com/code\n- b").items[1].link, null);
+  // A tab reaches the next stop of four from the marker's end, so `-\ttwo` holds its text column at four.
+  assert.equal(lastList("-\ttwo\n\n        https://example.com/code").items[0].link, null);
+  assert.deepEqual(lastList("-\ttwo\n\n    https://example.com/x").items[0].link, { url: "https://example.com/x", site: null });
 });
 
 test("notes without a list are left as they are", () => {
