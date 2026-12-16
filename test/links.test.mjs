@@ -269,6 +269,18 @@ test("the first marker is the one that counts", () => {
   const { items, text } = resourcesIn("", notes);
   assert.deepEqual(items.map((i) => i.text), ["first"]);
   assert.equal(text, "\n<!-- resources -->\n- second");
+  // The block after it ends the first list even when its marker is indented, rather than reading as a line of the item
+  // above it.
+  const indented = ["<!-- resources -->", "- first", "", " <!-- resources -->", "- second"].join("\n");
+  assert.deepEqual(resourcesIn("", indented).items.map((i) => i.text), ["first"]);
+  assert.equal(resourcesIn("", indented).text, "\n <!-- resources -->\n- second");
+});
+
+test("the cut keeps the blank line that is the only break between what follows the list and what came before", () => {
+  // Without it Markdown reads the paragraph and the rule as one block, a heading.
+  assert.equal(resourcesIn("", "Summary\n\n<!-- resources -->\n- one\n---\nNext").text, "Summary\n\n---\nNext");
+  // A blank line behind the list is break enough, so the one above the marker still goes.
+  assert.equal(resourcesIn("", "Summary\n\n<!-- resources -->\n- one\n\n---\nNext").text, "Summary\n\n---\nNext");
 });
 
 test("an item whose link the description already has is no second row, and still leaves the notes", () => {

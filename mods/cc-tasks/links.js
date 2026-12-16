@@ -185,9 +185,11 @@ function markedList(notes) {
   const indentAt = (n) => widthOf(rows[n].match(/^[ \t]*/)[0]);
   // A line a list at this indentation holds: its own next item, a line indented into it, or a code block that opens at
   // or past the item's text — one opening before that column stands apart. A fenced line is code first of all, so a
-  // break inside a block is that block's.
+  // break inside a block is that block's. A marker is no item's line whatever its indentation, since it opens the
+  // notes' next block and would otherwise be read as text of the item above it.
   const held = (n, indent, column) => {
     if (code[n]) return indentAt(opens[n]) >= column;
+    if (MARK.test(rows[n])) return false;
     if (RULE.test(rows[n])) return false;
     const item = itemAt(n);
     if (item) return item.indent >= indent;
@@ -242,9 +244,12 @@ function markedList(notes) {
     const words = item ? item.text : rows[n].trim();
     if (words) current.parts.push(words);
   }
-  // The cut takes the marker line and the blank line above it, so what stood around the block keeps no hole, and the
-  // blank lines between the marker and the list are inside it either way.
-  const cut = markAt > 0 && !rows[markAt - 1].trim() ? markAt - 1 : markAt;
+  // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
+  // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown
+  // would read them as one — a paragraph over a rule becoming a heading, say.
+  const above = markAt > 0 && !rows[markAt - 1].trim() ? markAt - 1 : markAt;
+  const follower = last + 1 < lines.length ? rows[last + 1] : "";
+  const cut = above < markAt && follower.trim() ? markAt : above;
   const end = last + 1 < lines.length ? starts[last + 1] : text.length;
   return {
     items: items.map(({ parts, source }) => {
