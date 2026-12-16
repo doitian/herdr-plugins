@@ -110,6 +110,8 @@ const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$/;
 const CHECK = /^\[([ xX])\][ \t]?/;
 // A code fence, as `read` takes it: up to three spaces in, three or more backticks or tildes.
 const FENCE_MARK = /^ {0,3}(`{3,}|~{3,})/;
+// A thematic break starts with a list's own mark (`- - -`, `* * *`) and is none.
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
 // Columns of indentation, a tab reaching the next stop of four.
 function indentOf(space) {
@@ -134,7 +136,7 @@ export function lastList(notes) {
     code.push(Boolean(marks) || Boolean(fence));
   }
   const itemAt = (n) => {
-    if (code[n]) return null;
+    if (code[n] || RULE.test(lines[n])) return null;
     const hit = lines[n].match(ITEM);
     return hit ? { indent: indentOf(hit[1]), text: hit[3] ?? "" } : null;
   };

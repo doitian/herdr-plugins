@@ -154,6 +154,19 @@ test("a list line inside a code fence is code: neither taken nor cut", () => {
   assert.equal(text, "```\n- fenced https://example.com/f\n```");
 });
 
+test("an unclosed code fence keeps the list lines under it as code", () => {
+  const notes = "```\n- fenced https://example.com/f\n- more";
+  assert.deepEqual(lastList(notes), { items: [], text: notes });
+});
+
+test("a thematic break is no list, though it starts with a list's mark", () => {
+  const notes = "- one\n- two\n* * *";
+  assert.deepEqual(lastList(notes).items.map((i) => i.text), ["one", "two"]);
+  assert.equal(lastList(notes).text, "* * *");
+  assert.deepEqual(lastList("text\n\n- - -"), { items: [], text: "text\n\n- - -" });
+  assert.deepEqual(lastList("text\n\n* * *"), { items: [], text: "text\n\n* * *" });
+});
+
 test("the cut takes the list and the one blank line above it, and nothing else", () => {
   const notes = "## t42\n\nWork so far.\n\n- [x] shipped https://github.com/o/r/pull/1\n   with a note\n- open https://example.com/open\n";
   assert.equal(lastList(notes).text, "## t42\n\nWork so far.\n");
