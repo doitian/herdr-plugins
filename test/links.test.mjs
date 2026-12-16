@@ -100,6 +100,9 @@ test("text without links has none", () => {
 });
 // The notes as they are, with the marker the Resources reads put in front of the list it marks.
 const marked = (...lines) => ["<!-- resources -->", ...lines].join("\n");
+// What a row shows: its runs of text with each link's label in place, and each link with where it goes.
+const says = (item) => item.segments.map((s) => s.text).join("");
+const opens = (item) => item.segments.filter((s) => s.url).map((s) => [s.text, s.url]);
 
 test("the list under the notes' marker is the one taken whole, whatever kinds of item it holds", () => {
   const notes = [
@@ -121,42 +124,101 @@ test("the list under the notes' marker is the one taken whole, whatever kinds of
     "- six",
   ].join("\n");
   const { items, text } = resourcesIn("", notes);
-  assert.deepEqual(items.map((i) => i.text), ["three https://example.com/3", "four", "five"]);
+  assert.deepEqual(items.map(says), ["three https://example.com/3", "four", "five"]);
   assert.deepEqual(items.map((i) => i.checked), [true, false, false]);
   assert.equal(text, ["## t42", "", "First:", "", "- one https://example.com/1", "- two", "", "Last:", "", "- six"].join("\n"));
 });
 
-test("a row's text is its item without the marker or the check box, and a checked one keeps saying so", () => {
+test("a row's reading is its item without the marker or the check box, and a checked one keeps saying so", () => {
   const one = (line) => resourcesIn("", marked(line)).items[0];
-  assert.equal(one("- plain").text, "plain");
-  assert.equal(one("* plain").text, "plain");
-  assert.equal(one("+ plain").text, "plain");
-  assert.equal(one("1. first").text, "first");
-  assert.equal(one("1) first").text, "first");
-  assert.deepEqual([one("- [ ] open").text, one("- [ ] open").checked], ["open", false]);
-  assert.deepEqual([one("- [x] done").text, one("- [x] done").checked], ["done", true]);
-  assert.deepEqual([one("- [X] done").text, one("- [X] done").checked], ["done", true]);
-  assert.deepEqual([one("* [x] done").text, one("* [x] done").checked], ["done", true]);
-  assert.deepEqual([one("1. [x] done").text, one("1. [x] done").checked], ["done", true]);
+  const at = (line) => says(one(line));
+  assert.equal(at("- plain"), "plain");
+  assert.equal(at("* plain"), "plain");
+  assert.equal(at("+ plain"), "plain");
+  assert.equal(at("1. first"), "first");
+  assert.equal(at("1) first"), "first");
+  assert.deepEqual([at("- [ ] open"), one("- [ ] open").checked], ["open", false]);
+  assert.deepEqual([at("- [x] done"), one("- [x] done").checked], ["done", true]);
+  assert.deepEqual([at("- [X] done"), one("- [X] done").checked], ["done", true]);
+  assert.deepEqual([at("* [x] done"), one("* [x] done").checked], ["done", true]);
+  assert.deepEqual([at("1. [x] done"), one("1. [x] done").checked], ["done", true]);
 });
 
-test("an item's first link is the one it opens, and an item without one has none", () => {
+test("a row reads as its item reads: emphasis off, inline code without backticks, an image and a code block gone", () => {
+  const one = (line) => resourcesIn("", marked(line)).items[0];
+  assert.equal(says(one("- **Design doc** and _x_ and ~~y~~ here")), "Design doc and x and y here");
+  assert.equal(says(one("- `api.md` under notes")), "api.md under notes");
+  // What inline code holds is not Markdown: its markers stay as they are.
+  assert.equal(says(one("- `**raw**`")), "**raw**");
+  // An underscore inside a word is no emphasis, as Markdown reads none there, and neither is a star with room around it.
+  assert.equal(says(one("- my_notes.md and snake_case_name")), "my_notes.md and snake_case_name");
+  assert.equal(says(one("- 2 * 3")), "2 * 3");
+  // An image is dropped where it stands, and a line of nothing but an image leaves nothing to read.
+  assert.equal(says(one("- ![shot](https://example.com/a.png) only")), "only");
+  assert.deepEqual(opens(one("- ![shot](https://example.com/a.png) only")), []);
+  assert.deepEqual(one("- ![shot](https://example.com/a.png)").segments, []);
+  assert.equal(one("- ![shot](https://example.com/a.png)").link, null);
+});
+
+test("a list under an item reads as its lines do, with no marker of its own", () => {
+  const item = resourcesIn("", marked("- parent [p](https://example.com/p)", "  - child [c](https://example.com/c)")).items[0];
+  assert.equal(says(item), "parent p child c");
+  assert.deepEqual(opens(item), [["p", "https://example.com/p"], ["c", "https://example.com/c"]]);
+});
+
+test("an item's links are the ones its source names, in the same order", () => {
+  const line = "- [PRD](https://example.com/prd \"the prd\"), <https://example.com/a> then https://example.com/b.";
+  const item = resourcesIn("", marked(line)).items[0];
+  assert.deepEqual(opens(item).map(([, url]) => url), linksIn(line).map((l) => l.url));
+});
+
+test("every link in a row is its own, in the order it reads, bare URLs and autolinks alike", () => {
+  const item = resourcesIn("", marked("- [PRD](https://example.com/prd), <https://example.com/a> then https://example.com/b end")).items[0];
+  assert.equal(says(item), "PRD, https://example.com/a then https://example.com/b end");
+  assert.deepEqual(opens(item), [
+    ["PRD", "https://example.com/prd"],
+    ["https://example.com/a", "https://example.com/a"],
+    ["https://example.com/b", "https://example.com/b"],
+  ]);
+  assert.deepEqual(item.link, { url: "https://example.com/prd", site: null });
+  // A link no browser can open reads as its label, with nothing to click.
+  const local = resourcesIn("", marked("- see [notes](./x.md) and [ok](https://github.com/o/r)")).items[0];
+  assert.equal(says(local), "see notes and ok");
+  assert.deepEqual(opens(local), [["ok", "https://github.com/o/r"]]);
+  assert.deepEqual(local.link, { url: "https://github.com/o/r", site: "github" });
+});
+
+test("a multi-line item joins into one reading, a run of whitespace being one space", () => {
+  const item = resourcesIn("", marked("- first   line", "  still the same", "", "  and [two](https://example.com/2)  here")).items[0];
+  assert.equal(says(item), "first line still the same and two here");
+  assert.deepEqual(opens(item), [["two", "https://example.com/2"]]);
+});
+
+test("a checked item keeps its ✓ beside the text it reads from behind the check box", () => {
+  const item = resourcesIn("", marked("- [x] shipped [PR](https://example.com/1)")).items[0];
+  assert.equal(item.checked, true);
+  assert.equal(says(item), "shipped PR");
+  assert.deepEqual(opens(item), [["PR", "https://example.com/1"]]);
+});
+
+test("an item's first link is the one its icon shows, and an item without one has none", () => {
   const { items } = resourcesIn("", marked("- just text", "- see [two](https://example.com/2) and https://example.com/3"));
   assert.equal(items[0].link, null);
   assert.deepEqual(items[1].link, { url: "https://example.com/2", site: null });
-  assert.equal(items[1].text, "see [two](https://example.com/2) and https://example.com/3");
+  assert.equal(says(items[1]), "see two and https://example.com/3");
+  assert.deepEqual(opens(items[1]), [["two", "https://example.com/2"], ["https://example.com/3", "https://example.com/3"]]);
 });
 
 test("an indented continuation is its item's, and the list's", () => {
   const { items, text } = resourcesIn("", marked("- a https://example.com/a", "  still a", "", "  and more", "- b", ""));
-  assert.deepEqual(items.map((i) => i.text), ["a https://example.com/a still a and more", "b"]);
+  assert.deepEqual(items.map(says), ["a https://example.com/a still a and more", "b"]);
   assert.equal(text, "");
 });
 
 test("a list line inside a code fence is code: neither taken nor cut", () => {
   const notes = marked("- real https://example.com/r", "- also real", "", "```", "- fenced https://example.com/f", "```");
   const { items, text } = resourcesIn("", notes);
-  assert.deepEqual(items.map((i) => i.text), ["real https://example.com/r", "also real"]);
+  assert.deepEqual(items.map(says), ["real https://example.com/r", "also real"]);
   assert.equal(text, "\n```\n- fenced https://example.com/f\n```");
 });
 
@@ -168,27 +230,27 @@ test("a marker inside a code fence is code too, so it marks nothing", () => {
 test("a code block that opens before the item's text column stands apart and stays in the notes", () => {
   const notes = marked("- real", "", " ~~~md", " - code", " ~~~");
   const { items, text } = resourcesIn("", notes);
-  assert.deepEqual(items.map((i) => i.text), ["real"]);
+  assert.deepEqual(items.map(says), ["real"]);
   assert.equal(text, "\n ~~~md\n - code\n ~~~");
   // A break that follows the list belongs to no item either, one space in or none.
-  assert.deepEqual(resourcesIn("", marked("- item", " * * *")).items.map((i) => i.text), ["item"]);
+  assert.deepEqual(resourcesIn("", marked("- item", " * * *")).items.map(says), ["item"]);
 });
 
 test("each item's own marker width decides where a block under it belongs", () => {
   // `1. ` puts the text column at three, so a two-space block is one of its own; the peer that opens the list is no
   // measure of it.
   const mixed = marked("- first", "1. second", "", "  ~~~md", "  - code", "  ~~~");
-  assert.deepEqual(resourcesIn("", mixed).items.map((i) => i.text), ["first", "second"]);
+  assert.deepEqual(resourcesIn("", mixed).items.map(says), ["first", "second"]);
   assert.equal(resourcesIn("", mixed).text, "\n  ~~~md\n  - code\n  ~~~");
   // The other way round, a two-column item holds the same block, and the item after it too.
   const other = marked("1. first", "- second", "  ~~~md", "  - example", "  ~~~", "- last");
-  assert.deepEqual(resourcesIn("", other).items.map((i) => i.text), ["first", "second", "last"]);
+  assert.deepEqual(resourcesIn("", other).items.map(says), ["first", "second", "last"]);
   assert.equal(resourcesIn("", other).text, "");
 });
 
 test("a break inside a fenced block is code: the block is cut whole or not at all", () => {
   const { items, text } = resourcesIn("", marked("- first", "  ~~~md", "  ---", "  ~~~"));
-  assert.deepEqual(items.map((i) => i.text), ["first"]);
+  assert.deepEqual(items.map(says), ["first"]);
   assert.equal(text, "");
 });
 
@@ -211,7 +273,7 @@ test("the cut takes the marker line, the list, and the blank line above the mark
 test("notes with CRLF endings are read, and the endings outside the cut keep their \\r", () => {
   const notes = "Body\r\n\r\n<!-- resources -->\r\n- a\r\n- b";
   const { items, text } = resourcesIn("", notes);
-  assert.deepEqual(items.map((i) => i.text), ["a", "b"]);
+  assert.deepEqual(items.map(says), ["a", "b"]);
   assert.equal(text, "Body\r\n");
   // Mixed endings: what the cut leaves alone is left byte for byte.
   assert.equal(resourcesIn("", "Body\n\n<!-- resources -->\n- a\r\n- b").text, "Body\n");
@@ -220,15 +282,16 @@ test("notes with CRLF endings are read, and the endings outside the cut keep the
 test("a link's label that looks like a check box is no check box", () => {
   const one = resourcesIn("", marked("- [X](https://example.org/a_)")).items[0];
   assert.equal(one.checked, false);
-  assert.equal(one.text, "[X](https://example.org/a_)");
+  assert.equal(says(one), "X");
   assert.deepEqual(one.link, { url: "https://example.org/a_", site: null });
 });
 
-test("an indented code block inside an item gives it no link, though the item still takes it along", () => {
+test("an indented code block inside an item gives it neither text nor a link", () => {
   const notes = marked("- item", "", "      https://example.com/code", "- b");
   const { items, text } = resourcesIn("", notes);
   assert.equal(items[0].link, null);
-  assert.deepEqual(items.map((i) => i.text), ["item https://example.com/code", "b"]);
+  assert.deepEqual(items.map(says), ["item", "b"]);
+  assert.deepEqual(items[0].segments, [{ text: "item" }]);
   assert.equal(text, "");
   // The same URL indented into the item's text, one column up, is a link.
   assert.deepEqual(resourcesIn("", marked("- item", "  https://example.com/x")).items[0].link, { url: "https://example.com/x", site: null });
@@ -250,7 +313,7 @@ test("notes without a marker keep every list they have, and Resources takes none
 test("the marker is an HTML comment: its casing and its inner spacing do not matter", () => {
   for (const mark of ["<!--resources-->", "<!--   RESOURCES   -->", "<!-- Resources -->", "  <!-- resources -->  ", "\t<!--\tresources\t-->"]) {
     const res = resourcesIn("", `${mark}\n\n- one https://example.com/1\n- two\n`);
-    assert.deepEqual(res.items.map((i) => i.text), ["one https://example.com/1", "two"], mark);
+    assert.deepEqual(res.items.map(says), ["one https://example.com/1", "two"], mark);
     assert.equal(res.text, "", mark);
   }
 });
@@ -267,12 +330,12 @@ test("a marker with no list under it takes nothing, and no later list either", (
 test("the first marker is the one that counts", () => {
   const notes = ["<!-- resources -->", "- first", "", "<!-- resources -->", "- second"].join("\n");
   const { items, text } = resourcesIn("", notes);
-  assert.deepEqual(items.map((i) => i.text), ["first"]);
+  assert.deepEqual(items.map(says), ["first"]);
   assert.equal(text, "\n<!-- resources -->\n- second");
   // The block after it ends the first list even when its marker is indented, rather than reading as a line of the item
   // above it.
   const indented = ["<!-- resources -->", "- first", "", " <!-- resources -->", "- second"].join("\n");
-  assert.deepEqual(resourcesIn("", indented).items.map((i) => i.text), ["first"]);
+  assert.deepEqual(resourcesIn("", indented).items.map(says), ["first"]);
   assert.equal(resourcesIn("", indented).text, "\n <!-- resources -->\n- second");
 });
 

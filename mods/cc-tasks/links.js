@@ -1,7 +1,8 @@
 // What the details page's Resources section shows: the links a Markdown text points at, each one's URL, the text it is
-// shown with and the site it belongs to, and the items of the notes' marked list, each with the first link it names.
-// Inline links, autolinks and bare URLs count; inline code, code fences and images do not. The site picks the row's icon,
-// and one a row has no icon for is null.
+// shown with and the site it belongs to, and the items of the notes' marked list, each with the first link it names and
+// read as it reads — its runs of text and its links in the order they come, so a row can open each link on its own.
+// Inline links, autolinks and bare URLs count; inline code, code fences and images do not. The site picks the row's
+// icon, and one a row has no icon for is null.
 
 // The sites a link can name by its host, the bare domain and its subdomains alike.
 const SITES = [
@@ -111,6 +112,69 @@ function read(markdown, capped) {
     }
   });
   return found;
+}
+
+// The Markdown that dresses a run of text off: emphasis around a run, and the marks a run is left with at its edge.
+// An underscore inside a word is no emphasis, as Markdown reads none there, so a file's own name keeps it.
+const undressed = (s) => s
+  .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
+  .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
+  .replace(/(?<![\w])__(?=\S)([^_]*?\S)__(?![\w])/g, "$1")
+  .replace(/\*(?=\S)([^*]*?\S)\*/g, "$1")
+  .replace(/(?<![\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1")
+  .replace(/^[*_~`]+|[*_~`]+$/g, "");
+
+// An item's text as it reads: the runs of plain text with the Markdown that dresses them off, and each link where it
+// sits, with the URL it opens. Inline code keeps what it holds, an image is no part of the reading, a link that no
+// browser can open reads as its label, and a code block takes no part at all. A line joins the one above with a space,
+// and a run of whitespace is one space, as a paragraph's are.
+function segments(lines) {
+  const { code } = fences(lines);
+  const out = [];
+  let run = "";
+  // A space already at the edge of a run is the one a chunk's own edge would add: the two are one.
+  const append = (s) => {
+    run += /^\s/.test(s) && run.endsWith(" ") ? s.replace(/^\s+/, "") : s;
+  };
+  const text = (s) => { append(undressed(s).replace(/\s+/g, " ")); };
+  const verbatim = (s) => { append(s.replace(/\s+/g, " ")); };
+  const link = (url, label) => {
+    if (run) out.push({ text: run });
+    run = "";
+    out.push({ text: label, url });
+  };
+  lines.forEach((line, n) => {
+    if (code[n] || /^( {4,}|\t)/.test(line)) return;
+    // A line joins the one above with a space, and the first opens with none.
+    if (out.length || run) text(" ");
+    const inline = new RegExp(INLINE.source, "g");
+    let at = 0;
+    for (let hit; (hit = inline.exec(line)); ) {
+      const [whole, label, angled, dest, autolink, bare] = hit;
+      text(line.slice(at, hit.index));
+      at = inline.lastIndex;
+      // Inline code holds what it holds: its backticks go, the Markdown in it stays as it was written.
+      if (whole.startsWith("`")) { verbatim(whole.replace(/^`+|`+$/g, "")); continue; }
+      // An image is dropped whole, as `linksIn` drops it.
+      if (whole.startsWith("!")) continue;
+      if (label !== undefined) {
+        const url = (angled ?? dest).trim();
+        if (web(url)) link(url, undressed(label).replace(/\s+/g, " ").trim() || url);
+        else text(label);
+        continue;
+      }
+      const url = unpunct(autolink ?? bare ?? "");
+      if (web(url)) link(url, url);
+    }
+    text(line.slice(at));
+  });
+  if (run) out.push({ text: run });
+  // The ends lose the space no neighbour takes; between two links, the one that separates them stays.
+  if (out.length) {
+    out[0].text = out[0].text.replace(/^ /, "");
+    out[out.length - 1].text = out[out.length - 1].text.replace(/ $/, "");
+  }
+  return out.filter((s) => s.text);
 }
 
 // The links of the given Markdown texts, each once, in the order they first appear. A link named once and shown as its
@@ -232,17 +296,15 @@ function markedList(notes) {
   for (let n = first; n <= last; n++) {
     const item = itemAt(n);
     if (item && item.indent === open.indent) {
-      current = { column: item.column, parts: [item.text], source: [item.text] };
+      current = { column: item.column, source: [item.text] };
       items.push(current);
       continue;
     }
     if (!current) continue;
-    // The item's own deeper lines keep their indentation relative to that item for reading links, so a code block there
-    // stays code; the label flattens them, with another item's marker off as this item's is.
-    current.source.push(dedent(rows[n], current.column));
-    if (code[n]) continue;
-    const words = item ? item.text : rows[n].trim();
-    if (words) current.parts.push(words);
+    // The item's own deeper lines keep their indentation relative to that item, so a code block there stays code; a
+    // list under the item gives its text without the marker, as the item's own line does.
+    if (code[n]) current.source.push(dedent(rows[n], current.column));
+    else current.source.push(item ? item.text : dedent(rows[n], current.column));
   }
   // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
   // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown
@@ -252,12 +314,16 @@ function markedList(notes) {
   const cut = above < markAt && follower.trim() ? markAt : above;
   const end = last + 1 < lines.length ? starts[last + 1] : text.length;
   return {
-    items: items.map(({ parts, source }) => {
-      let label = parts.join(" ").trim();
-      const check = label.match(CHECK);
-      if (check) label = label.slice(check[0].length);
-      const link = linksIn(source.join("\n"))[0];
-      return { text: label, checked: Boolean(check) && check[1] !== " ", link: link ? { url: link.url, site: link.site } : null };
+    items: items.map(({ source }) => {
+      const check = source[0].match(CHECK);
+      const lines = check ? [source[0].slice(check[0].length), ...source.slice(1)] : source;
+      const runs = segments(lines);
+      const first = runs.find((s) => s.url);
+      return {
+        segments: runs,
+        checked: Boolean(check) && check[1] !== " ",
+        link: first ? { url: first.url, site: siteOf(first.url) } : null,
+      };
     }),
     text: text.slice(0, starts[cut]) + text.slice(end),
   };
