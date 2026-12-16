@@ -337,24 +337,30 @@ function markedList(notes) {
 
   const items = [];
   let current = null;
-  // The text column of the innermost list item the lines under consideration belong to: a line four columns past it is
-  // a code block, whatever it starts with, and anything less indented into it is its text.
-  let active = open.column;
+  // The text columns of the list items a line stands in, the innermost last: a line belongs to the deepest item it is
+  // indented to, and one indented less than an item of them leaves it, so a paragraph back at the item's own column ends
+  // the list under it. What a line is, and how far it is dedented, is read from the column it stands in.
+  const columns = [];
   for (let n = first; n <= last; n++) {
     const item = itemAt(n);
     if (item && item.indent === open.indent) {
       current = { column: item.column, source: [item.text] };
       items.push(current);
-      active = item.column;
+      columns.length = 0;
+      columns.push(item.column);
       continue;
     }
     if (!current) continue;
-    // A code line keeps its indentation relative to the item, so it stays code here as it was in the notes; a list
-    // under the item gives its text without the marker, as the item's own line does, and sets the column the lines
-    // under it are held by.
-    if (code[n] || indentAt(n) >= active + 4) { current.source.push(dedent(rows[n], current.column)); continue; }
-    if (item) active = item.column;
-    current.source.push(item ? item.text : dedent(rows[n], current.column));
+    if (!rows[n].trim()) { current.source.push(""); continue; }
+    const indent = indentAt(n);
+    while (columns.length > 1 && columns[columns.length - 1] > indent) columns.pop();
+    const column = columns[columns.length - 1];
+    // A line four columns past the item it stands in is code, whatever it starts with: its marker, if it has one, is no
+    // list line. Any other line indented into the item is its text, and a list line under it opens a list of its own,
+    // whose text comes without the marker as the item's own line does.
+    if (code[n] || indent >= column + 4) { current.source.push(dedent(rows[n], column)); continue; }
+    if (item) { columns.push(item.column); current.source.push(item.text); continue; }
+    current.source.push(dedent(rows[n], column));
   }
   // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
   // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown

@@ -242,6 +242,22 @@ test("a list nested under an item reads and opens however deep it goes", () => {
   assert.equal(res.text, "");
 });
 
+test("a paragraph back at the item's own column ends the list under it, so a block past it is code", () => {
+  const res = resourcesIn("", marked("- Parent", "  - Child", "", "  Back in parent", "", "      - [example](https://example.org/code)"));
+  assert.equal(says(res.items[0]), "Parent Child Back in parent");
+  assert.equal(res.items[0].link, null);
+  assert.deepEqual(res.items[0].segments, [{ text: "Parent Child Back in parent" }]);
+  assert.equal(res.text, "");
+});
+
+test("a child item's continuation reads at the child's column, not the parent's", () => {
+  const res = resourcesIn("", marked("- Parent", "    - Child", "      [Docs](https://example.org/docs)"));
+  assert.equal(says(res.items[0]), "Parent Child Docs");
+  assert.deepEqual(opens(res.items[0]), [["Docs", "https://example.org/docs"]]);
+  assert.equal(res.items[0].link?.url, "https://example.org/docs");
+  assert.equal(res.text, "");
+});
+
 test("emphasis is read over the item whole, so it may wrap a link, and a mark with no pair stays", () => {
   const across = resourcesIn("", marked("- See **the [PRD](https://example.org) now** please")).items[0];
   assert.equal(says(across), "See the PRD now please");
