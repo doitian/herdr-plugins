@@ -24,3 +24,10 @@ export function windowsFrom(uname) {
 export function remoteArgv(argv, windows) {
   return windows === null || windows === undefined ? argv : launchArgv(argv, windows);
 }
+
+// The argv a note's tab gets: this computer's shell answers at once, and another machine's is asked, which may come back
+// with nothing. Both answers are the caller's (`windowsHost` here, `shells.js`'s probe there), so the local path is
+// decided without asking any machine and can be tested as `edit()` takes it.
+export async function noteArgv(argv, machine, windowsHost, windowsOn) {
+  return machine ? remoteArgv(argv, await windowsOn(machine)) : launchArgv(argv, windowsHost());
+}

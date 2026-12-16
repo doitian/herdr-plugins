@@ -362,10 +362,11 @@ a summary of its agent's work.
   minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space, or `space.new` on its machine
   once that space is gone; here it is `tab.new` in a space here (`open.js`). Both hand the editor `launch.js`'s argv,
   which closes the tab when it quits: `exec` on a Unix shell, the editor in a shell that exits after it on Windows.
-  A remote machine's shell is `uname -s`, asked once and cached (`shells.js`); an answer it doesn't give within
-  10 s leaves the argv bare — deliberately unlike `hosts.js`, which reads no answer as Unix, a tab left as a shell
-  costing less than a note that doesn't open. Both send settings' `notes.editor`, so the editor has to be on the
-  machine that opens it. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  `noteArgv` takes that answer from `windowsHost()` here, and there from a remote machine's `uname -s`, asked once and
+  cached (`shells.js`); an answer it doesn't give within 10 s leaves the argv bare — deliberately unlike `hosts.js`,
+  which reads no answer as Unix, a tab left as a shell costing less than a note that doesn't open. The machine's spaces
+  are read only after that answer, so one closed meanwhile gets a new space instead of a tab asked for by an id that is
+  gone. Both send settings' `notes.editor`, so the editor has to be on the machine that opens it. Each AI job — a task's summary, a ticket draft, an agent's first message, a
   branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
   (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
   or `opencode run --archived`), Claude Code with Haiku when nothing is set.
