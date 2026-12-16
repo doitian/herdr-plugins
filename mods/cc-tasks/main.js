@@ -42,6 +42,9 @@ const RESOURCE_COLUMN = 12;
 const RESOURCE_PAD = 4;
 // The pixel the glyph drops into its line, as the icon drops two.
 const RESOURCE_GLYPH_DROP = 1;
+// The height a row holds for a first line when it has none to read — a check box whose item is an image alone — since the
+// glyph is out of the flow and gives the row no height of its own.
+const RESOURCE_LINE = 18;
 // A Jira epic is a ticket that groups others: Jira's levels put it above a Story (1) and a Sub-task (-1).
 const isEpic = (item) => item?.provider === "jira" && item.level === 1;
 // An epic's row says what it is with Jira's own mark, so it stands apart from the tickets it holds even with none of
@@ -1527,7 +1530,10 @@ export default class Tasks extends View {
     // whatever the row pads itself by, and takes nothing out of the flow the text and its wrapped lines keep to.
     const lead = (el, row) => {
       const { column, glyph } = rowLead(row);
-      return el.child(div().relative().w(RESOURCE_COLUMN).flex_none()
+      // A row with nothing to read holds a line's height in its column, where the row's own padding stands in no way of it:
+      // the glyph hangs there out of the flow, and two glyphs a padding apart would otherwise run into each other.
+      const blank = Array.isArray(row.segments) && !row.segments.length;
+      return el.child(div().relative().w(RESOURCE_COLUMN).flex_none().when(blank, (e) => e.min_h(RESOURCE_LINE))
         .when(Boolean(glyph), (e) => e.child(div().absolute().right(RESOURCE_COLUMN).top(RESOURCE_GLYPH_DROP)
           .w(RESOURCE_COLUMN).flex().justify_center().text_color(t.muted).child(glyph)))
         .when(Boolean(column), (e) => e.child(svg(`mods/cc-tasks/${column}.svg`).size(RESOURCE_COLUMN).flex_none().mt(2).text_color(t.muted))));

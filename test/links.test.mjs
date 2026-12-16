@@ -334,6 +334,17 @@ test("a box or a tick leaves a row's column where a plain item keeps it", () => 
   assert.deepEqual([plain.glyph, open.glyph, ticked.glyph], [null, "☐", "✓"]);
 });
 
+test("an item that reads as nothing keeps its check box, and its row a line to hold it", () => {
+  const one = (line) => resourcesIn("", marked(line)).items[0];
+  const shot = one("- [x] ![shot](https://example.com/a.png)");
+  // An image alone is no reading and no link: the row is its check box and nothing else, which is the row whose line it
+  // still has to have, the glyph being out of the flow.
+  assert.deepEqual([shot.segments, shot.link], [[], null]);
+  assert.deepEqual(rowLead(shot), { column: null, glyph: "✓" });
+  assert.deepEqual(rowLead(one("- [ ]")), { column: null, glyph: "☐" });
+  assert.deepEqual(rowLead(one("- ![shot](https://example.com/a.png)")), { column: null, glyph: null });
+});
+
 test("an item's first link is the one its icon shows, and an item without one has none", () => {
   const { items } = resourcesIn("", marked("- just text", "- see [two](https://example.com/2) and https://example.com/3"));
   assert.equal(items[0].link, null);
