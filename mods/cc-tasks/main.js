@@ -1509,8 +1509,9 @@ export default class Tasks extends View {
     // its own — the row itself opens nothing, so nothing opens that was not pointed at. The marked block leaves the notes
     // for this section, so it is read once, here. A row wraps rather than cut — a long item or URL takes the lines it needs
     // and the row grows with it — so the icon and the check keep to the first line, two pixels down into that line's box.
-    // A check box is a slot as wide as the icon it can stand beside: a box and a tick measure differently, and the slot
-    // holds the text of every row at one place.
+    // A check box row holds the icon's column whether or not its item names a link, and the glyph a slot of the same width:
+    // a box and a tick measure differently, so their slot keeps the text still, and the held column keeps it in one place
+    // with an icon in front of the glyph or none. A plain row carries neither and starts where it did.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
     const linkRows = res.links.map((l, n) => {
       const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
@@ -1524,16 +1525,20 @@ export default class Tasks extends View {
     // A link in a row opens on a click of its own, which a body of Markdown gives no way to tell it to do, so the row is
     // made of its runs and links: its text in the page's own colour, each link in `accent`, browsing its URL on a click
     // that stops there. A segment shrinks rather than overflows when it is longer than the row, and the row wraps it.
-    const itemRows = res.items.map((it, n) => h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7)
-      .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted)))
-      // A glyph is the check box's own, so only an item whose state is a real one takes it: a row read from anywhere else
-      // shows nothing rather than a box it never had.
-      .when(typeof it.checked === "boolean", (el) => el.child(div().w(12).flex_none().flex().justify_center().mt(1).text_color(t.muted)
-        .child(it.checked ? "✓" : "☐")))
-      .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
-        .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
-          .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))
-        .child(seg.text)))));
+    // A glyph is the check box's own, so only an item whose state is a real one takes it: a row read from anywhere else
+    // shows nothing rather than a box it never had.
+    const itemRows = res.items.map((it, n) => {
+      const box = typeof it.checked === "boolean";
+      return h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7)
+        .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted)))
+        .when(box && !it.link, (el) => el.child(div().w(12).flex_none()))
+        .when(box, (el) => el.child(div().w(12).flex_none().flex().justify_center().mt(1).text_color(t.muted)
+          .child(it.checked ? "✓" : "☐")))
+        .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
+          .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
+            .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))
+          .child(seg.text))));
+    });
     const resourceRows = [...linkRows, ...itemRows];
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
