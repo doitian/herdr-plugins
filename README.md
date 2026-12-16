@@ -132,10 +132,12 @@ The sidebar shows one view at a time, picked in its header:
   the site it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link), which a click opens. An item
   is a row that reads as the item does: its Markdown taken off, its inline code without the backticks, an image gone,
   its lines joined into one. Every link in it opens its own URL on a click, each on its own, and the row itself opens
-  nothing; the link's label is in `accent` with a tooltip of where it goes. A checked item keeps its `✓`, the icon is
-  the first link's, and a row wraps, so a long item or URL takes the lines it needs. The list is the
-  one under an `<!-- resources -->` marker, on a line of its own, its case and inner spacing aside; the first marker
-  counts, blank lines may stand between it and the list, and anything else there takes nothing. That block
+  nothing; the link's label is in `accent` with a tooltip of where it goes. An item that is a check box keeps its box
+  — a muted `☐` before one still to get, a `✓` before a ticked one — in a slot of the icon's own width, so its text
+  starts in the same place either way. The icon is the first link's, and a row wraps, so a long item or URL takes the
+  lines it needs. The list is the one under an `<!-- resources -->` marker, on a line of its own, its case and inner
+  spacing aside; the first marker counts, blank lines may stand between it and the list, and anything else there
+  takes nothing. That block
   is shown here instead of in the notes: the marker line and the list both leave the notes. Notes with no marker take
   nothing, and Resources is then only what the Description links to. A link the Description gives no text
   for shows its page's own title once that page has been fetched in the background, the URL until then (or for good,

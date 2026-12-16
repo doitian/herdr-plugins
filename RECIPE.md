@@ -92,7 +92,8 @@ a summary of its agent's work.
     follow those rows, one row each (`markedList` takes the run of list lines at one indentation with the lines indented
     into them, whatever their markers: a peer item behind a blank line is another list, a `- ` inside a code fence is
     code, a code block or a break that opens before the item's text column stands apart): the item's own reading,
-    without its marker or `[ ]`/`[x]`, a muted `✓` before a checked one, and the icon of the first link it names.
+    without its marker or `[ ]`/`[x]`, a muted `☐` before one still to get and a muted `✓` before a ticked one, each in
+    a slot of the icon's width so the text starts in the same place, and the icon of the first link it names.
     A row's links open on a click of their own, which a body of Markdown (`TextView.markdown`, as Notes and Description
     are) is not told to do, so a row is made of the item's segments instead (`links.js` reads its runs of text and its
     links in the order they come: emphasis off, inline code as it stands, an image gone, its lines joined, a code block
@@ -100,8 +101,8 @@ a summary of its agent's work.
     URL, and a click that opens it and stops there. The row itself is no target, so nothing opens that was not pointed
     at; an item naming no link has none. An item whose link is already a row is no second row, and its line still
     leaves the notes. A row wraps rather than cuts: a long item or URL takes the lines it needs and the row grows with
-    it, the icon or the `✓` staying on the first line, while the row's padding and gap are as they were. Only an
-    http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
+    it, the icon or the check box's glyph staying on the first line, while the row's padding and gap are as they were.
+    Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
     fences, indented code blocks and images are not read, nor is a bare URL that runs to the end of a description
     cc-sync cut at 600 characters — that URL was cut too. Shown only while there is a row.
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
