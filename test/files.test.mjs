@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", section: null, heading: "A-1: Fix the thing", machine: "d9l" };
 
@@ -41,4 +41,52 @@ test("a Windows root is spelled with slashes, with no doubled separator", () => 
     "@C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md");
   assert.equal(promptOf({ ...NOTE, root: "/Users/me/repo/" }), "@/Users/me/repo/.agents/tasks/SC-15153.md");
   assert.equal(promptOf({ ...NOTE, root: "C:\\" }), "@C:/.agents/tasks/SC-15153.md");
+});
+
+// The line is pasted into a terminal whose folder its path can be measured from: from there when the notes are inside
+// it, and the whole path when they are not, as before; with no folder to measure from it stays whole.
+test("notes inside the terminal's folder are named from it, and anything else by its whole path", () => {
+  assert.equal(promptOf(NOTE, "/Users/me/repo"), "@.agents/tasks/SC-15153.md");
+  assert.equal(promptOf({ ...NOTE, file: "api.md", section: "t42" }, "/Users/me/repo"),
+    "@.agents/tasks/api.md under heading \"## t42\"");
+  assert.equal(promptOf(NOTE, "/Users/me/repo/fiber"), "@/Users/me/repo/.agents/tasks/SC-15153.md");
+  assert.equal(promptOf(NOTE, "/Users/me/other"), "@/Users/me/repo/.agents/tasks/SC-15153.md");
+  assert.equal(promptOf(NOTE, "/Users/me/repo/.agents"), "@tasks/SC-15153.md");
+  assert.equal(promptOf(NOTE, null), "@/Users/me/repo/.agents/tasks/SC-15153.md");
+  assert.equal(promptOf(NOTE, ""), "@/Users/me/repo/.agents/tasks/SC-15153.md");
+});
+
+// The folder is matched as a path, not as a string that happens to start the same: `/repo/tasks-x` is not inside
+// `/repo/tasks`, and a folder named with a trailing separator is the same folder.
+test("a sibling folder that only starts the same is not inside, and a trailing separator changes nothing", () => {
+  assert.equal(promptPath(NOTE, "/Users/me/repo/.agents/tasks-x"), "/Users/me/repo/.agents/tasks/SC-15153.md");
+  assert.equal(promptPath(NOTE, "/Users/me/repo/.agents/tas"), "/Users/me/repo/.agents/tasks/SC-15153.md");
+  assert.equal(promptPath(NOTE, "/Users/me/repo/"), ".agents/tasks/SC-15153.md");
+  assert.equal(promptPath(NOTE, "/Users/me/repo//"), ".agents/tasks/SC-15153.md");
+  // The root of the disk is a folder too.
+  assert.equal(promptPath(NOTE, "/"), "Users/me/repo/.agents/tasks/SC-15153.md");
+});
+
+// A Windows terminal's folder comes with backslashes and a drive, and its drive and folders compare without case; the
+// text copied keeps the spelling the notes' root has.
+test("a Windows folder is read through its backslashes and without case", () => {
+  const win = { ...NOTE, root: "C:\\Users\\me\\codebase\\herdr-plugins" };
+  assert.equal(promptPath(win, "C:\\Users\\me\\codebase\\herdr-plugins"), ".agents/tasks/SC-15153.md");
+  assert.equal(promptPath(win, "c:\\users\\me\\codebase\\herdr-plugins\\"), ".agents/tasks/SC-15153.md");
+  assert.equal(promptPath(win, "C:/Users/me/codebase/herdr-plugins/src"),
+    "C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md");
+  assert.equal(promptPath(win, "C:\\Users\\me\\codebase\\herdr-plugins-old"),
+    "C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md");
+  assert.equal(promptPath({ ...win, root: "C:\\" }, "C:\\"), ".agents/tasks/SC-15153.md");
+});
+
+// A relative path is a path like any other: a space in it takes the quotes, and the `@` stays outside them.
+test("a relative path with a space is quoted too", () => {
+  // The folder's own space is not in what is left of the path.
+  assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }, "/Users/me/my repo"), "@.agents/tasks/SC-15153.md");
+  assert.equal(promptOf({ ...NOTE, file: "a b.md", section: "t42" }, "/Users/me/repo"),
+    "@\".agents/tasks/a b.md\" under heading \"## t42\"");
+  // The whole path keeps its space when the terminal is elsewhere.
+  assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }, "/Users/me/repo"),
+    "@\"/Users/me/my repo/.agents/tasks/SC-15153.md\"");
 });
