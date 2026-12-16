@@ -16,7 +16,8 @@ import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, hig
 import { MINUTE, parseDuration, formatDuration, roundUp, included, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
-import { launchArgv } from "./launch.js";
+import { noteArgv } from "./launch.js";
+import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs } from "./files.js";
@@ -506,7 +507,7 @@ export default class Tasks extends View {
         // tab's editor should be handed the file it was handed before.
         let made = null;
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no line, as before */ }
-        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
+        if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
         else if (said) this.message[n.key] = { text: said, error: true, command };
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];
@@ -516,20 +517,25 @@ export default class Tasks extends View {
 
   // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab; Windows' PowerShell
   // has none, so the editor runs in the shell and that exits with it. A file on another computer opens in a tab of
-  // `space`, one of that computer's, without `exec`: its shell may be PowerShell, so the tab stays as a shell after.
-  // A space that is gone (its agent closed and its tab taken away) is made again on `machine`. A file here gets a tab
-  // of a space here instead (`open.js`), which may not be the shown space. `line` is where the editor opens the file,
-  // for the editors that take one (`editor.js`).
-  edit(file, folder, name, space, machine = null, line = null) {
+  // `space`, one of that computer's, or in a new space on `machine` once that space is gone (its agent closed and its
+  // tab taken away), and asks that computer's own shell for the argv that closes its tab (`shells.js`); one that
+  // doesn't answer gets the argv as it always has here, unwrapped, so a probe can't keep a note from opening. A file
+  // here gets a tab of a space here instead (`open.js`), which may not be the shown space, and asks nothing. `line` is
+  // where the editor opens the file, for the editors that take one (`editor.js`).
+  async edit(file, folder, name, space, machine = null, line = null) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
     const argv = editorArgv(editor, file, line);
-    const there = space && spaces().some((s) => s.id === space) ? space : null;
-    if (there) run("tab.new", { space: there, folder, argv, name });
-    else if (machine) run("space.new", { machine, folder, argv, tab: name });
-    else {
-      const [command, args] = openHere(spaces(), launchArgv(argv, windowsHost()), folder, name);
+    const wrapped = await noteArgv(argv, machine, windowsHost, windowsOn);
+    if (!machine) {
+      const [command, args] = openHere(spaces(), wrapped, folder, name);
       run(command, args);
+      return;
     }
+    // That machine's spaces are read now, once it has answered, not before the probe: one closed while it was out is
+    // gone, and a tab asked for by its id would never come back, where a new space still opens the note.
+    const there = space && spaces().some((s) => s.id === space && (s.machine ?? null) === machine) ? space : null;
+    if (there) run("tab.new", { space: there, folder, argv: wrapped, name });
+    else run("space.new", { machine, folder, argv: wrapped, tab: name });
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the

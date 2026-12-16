@@ -388,8 +388,11 @@ Slack, Linear, Jira, Notion, Figma, Claude, else a link). A link given no text o
 fetched in the background once.
 
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
-  shown; quitting the editor closes the tab. For notes on another computer the tab opens in the agent's space and
-  stays as a shell after you quit, with the editor settings name run on that computer: it has to be installed there.
+  shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
+  that computer once that space is gone, and close the same way there: that computer's shell is asked once, with
+  `uname -s`, and the argv is wrapped as its answer says (`exec` on a Unix shell, `Invoke-Expression …; exit
+  $LASTEXITCODE` on PowerShell). One that doesn't answer is given the editor's argv unwrapped, so the tab stays as a
+  shell but the note still opens. The editor settings name runs on that computer: it has to be installed there.
   An agent without a task keeps a section per terminal in the file, and the editor opens at that agent's own section
   for the editors that take a line: `vim`, `nvim` and `vi` (`+<line>`), `code`, `code-insiders` and `codium`
   (`--goto <file>:<line>`), and `hx`, `zed` and `subl` (`<file>:<line>`). Any other editor opens at the top, as a
