@@ -397,6 +397,11 @@ fetched in the background once.
   for the editors that take a line: `vim`, `nvim` and `vi` (`+<line>`), `code`, `code-insiders` and `codium`
   (`--goto <file>:<line>`), and `hx`, `zed` and `subl` (`<file>:<line>`). Any other editor opens at the top, as a
   task's notes always do.
+- **Copy prompt** puts one line on the clipboard, to paste into an agent's terminal: `@<path>`, the notes file's
+  absolute path, with `/` as the separator on every OS (`C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md`),
+  and `@"<path>"` when the path has a space. An agent without a task keeps its notes under a heading in its space's
+  file, and the line names the heading: `@<path> under heading "## t42"`. The button is there exactly when **Open
+  notes** is.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.
