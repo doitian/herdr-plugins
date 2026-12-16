@@ -1,7 +1,8 @@
 // What the details page's Resources section shows: the links a Markdown text points at, each one's URL, the text it is
-// shown with and the site it belongs to, and the items of the notes' marked list, each with the first link it names.
-// Inline links, autolinks and bare URLs count; inline code, code fences and images do not. The site picks the row's icon,
-// and one a row has no icon for is null.
+// shown with and the site it belongs to, and the items of the notes' marked list, each with the first link it names and
+// read as it reads — its runs of text and its links in the order they come, so a row can open each link on its own.
+// Inline links, autolinks and bare URLs count; inline code, code fences and images do not. The site picks the row's
+// icon, and one a row has no icon for is null.
 
 // The sites a link can name by its host, the bare domain and its subdomains alike.
 const SITES = [
@@ -111,6 +112,113 @@ function read(markdown, capped) {
     }
   });
   return found;
+}
+
+// The Markdown that dresses a run of text off: emphasis around a run. An underscore inside a word is no emphasis, as
+// Markdown reads none there, so a file's own name keeps it; neither is a star or a tilde with room around it.
+const undressed = (s) => s
+  .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
+  .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
+  .replace(/(?<![\w])__(?=\S)([^_]*?\S)__(?![\w])/g, "$1")
+  .replace(/\*(?=\S)([^*]*?\S)\*/g, "$1")
+  .replace(/(?<![\w])_(?=\S)([^_]*?\S)_(?![\w])/g, "$1");
+
+// Stands in for a part of an item that is no plain text, so the Markdown of a run is read over the item whole: emphasis
+// may wrap a link, its marks ending up either side of it.
+const PART = "\u0000";
+
+// A link whose whole label is an image (`[![badge](pic)](page)`): read as the link it is, the image being no part of
+// the reading. It is read behind `INLINE`, so its two destinations are groups 6 and 7.
+const BADGE = /\[!\[[^\]\n]*\]\([^)\n]*\)\]\(\s*(?:<([^>\n]*)>|((?:[^\s()]|\([^()\s]*\))+))(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*\)/;
+
+// A link's label as it reads: its emphasis marks off, its inline code as what it holds. A label is one string, so its
+// code stands aside while the marks are read and goes back in after.
+const labelOf = (label) => {
+  const held = [];
+  const masked = String(label).replace(/`+([^`\n]*)`+/g, (_, code) => { held.push(code); return PART; });
+  return undressed(masked).split(PART).map((run, n) => (n ? held[n - 1] ?? "" : "") + run).join("").replace(/\s+/g, " ").trim();
+};
+
+// An item's text as it reads: the runs of plain text with the Markdown that dresses them off, and each link where it
+// sits, with the URL it opens. Inline code keeps what it holds, an image is no part of the reading, a link that no
+// browser can open reads as its label, and a code block takes no part at all. A line joins the one above with a space,
+// and a run of whitespace is one space, as a paragraph's are.
+function segments(lines) {
+  const { code } = fences(lines);
+  const pieces = [];
+  let run = "";
+  const text = (s) => { run += s; };
+  const part = (piece) => {
+    // A run stands either side of every part, empty where the text has nothing there, so a part is always the odd one
+    // in the list and the runs are read in order beside them.
+    pieces.push({ kind: "text", text: run });
+    run = "";
+    pieces.push(piece);
+  };
+  lines.forEach((line, n) => {
+    if (code[n] || /^( {4,}|\t)/.test(line)) return;
+    // A line joins the one above with a space, and the first opens with none.
+    if (pieces.length || run) text(" ");
+    const inline = new RegExp(`${INLINE.source}|${BADGE.source}`, "g");
+    let at = 0;
+    for (let hit; (hit = inline.exec(line)); ) {
+      const [whole, label, angled, dest, autolink, bare, badgeAngled, badgeDest] = hit;
+      text(line.slice(at, hit.index));
+      at = inline.lastIndex;
+      // Inline code holds what it holds: its backticks go, the Markdown in it stays as it was written.
+      if (whole.startsWith("`")) { part({ kind: "code", text: whole.replace(/^`+|`+$/g, "") }); continue; }
+      // An image is dropped whole, as `linksIn` drops it.
+      if (whole.startsWith("!")) { part({ kind: "image" }); continue; }
+      // A badge link is one link, with no label of its own; what it opens is its reading. Its two destinations are
+      // what tells it from a link whose label merely starts with a `!`.
+      if (badgeAngled !== undefined || badgeDest !== undefined) {
+        const url = (badgeAngled ?? badgeDest).trim();
+        if (web(url)) part({ kind: "link", text: "", url });
+        continue;
+      }
+      if (label !== undefined) {
+        const url = (angled ?? dest).trim();
+        if (web(url)) part({ kind: "link", text: label, url });
+        // A link no browser can open is its label alone, read here and kept out of the run's emphasis, since what its
+        // own Markdown holds — inline code, a literal `**` — is already read.
+        else part({ kind: "literal", text: labelOf(label) });
+        continue;
+      }
+      // A URL in angle brackets is whole as it stands; a bare one ends at the sentence's punctuation, which stays in
+      // the reading.
+      const url = autolink ?? unpunct(bare ?? "");
+      if (!web(url)) continue;
+      part({ kind: "link", text: "", url });
+      if (bare !== undefined) text(bare.slice(url.length));
+    }
+    text(line.slice(at));
+  });
+  pieces.push({ kind: "text", text: run });
+
+  const whole = pieces.map((p) => (p.kind === "text" ? p.text : PART)).join("");
+  const runs = undressed(whole).split(PART);
+  const out = [];
+  let plain = "";
+  let taken = 0;
+  // A space already at the edge of a run is the one a chunk's own edge would add: the two are one.
+  const append = (s) => {
+    plain += /^\s/.test(s) && plain.endsWith(" ") ? s.replace(/^\s+/, "") : s;
+  };
+  for (const piece of pieces) {
+    if (piece.kind === "text") { append(runs[taken++].replace(/\s+/g, " ")); continue; }
+    if (piece.kind === "image") continue;
+    if (piece.kind === "code" || piece.kind === "literal") { append(piece.text.replace(/\s+/g, " ")); continue; }
+    if (plain) out.push({ text: plain });
+    plain = "";
+    out.push({ text: labelOf(piece.text) || piece.url, url: piece.url });
+  }
+  if (plain) out.push({ text: plain });
+  // The ends lose the space no neighbour takes; between two links, the one that separates them stays.
+  if (out.length) {
+    out[0].text = out[0].text.replace(/^ /, "");
+    out[out.length - 1].text = out[out.length - 1].text.replace(/ $/, "");
+  }
+  return out.filter((s) => s.text);
 }
 
 // The links of the given Markdown texts, each once, in the order they first appear. A link named once and shown as its
@@ -229,20 +337,30 @@ function markedList(notes) {
 
   const items = [];
   let current = null;
+  // The text columns of the list items a line stands in, the innermost last: a line belongs to the deepest item it is
+  // indented to, and one indented less than an item of them leaves it, so a paragraph back at the item's own column ends
+  // the list under it. What a line is, and how far it is dedented, is read from the column it stands in.
+  const columns = [];
   for (let n = first; n <= last; n++) {
     const item = itemAt(n);
     if (item && item.indent === open.indent) {
-      current = { column: item.column, parts: [item.text], source: [item.text] };
+      current = { column: item.column, source: [item.text] };
       items.push(current);
+      columns.length = 0;
+      columns.push(item.column);
       continue;
     }
     if (!current) continue;
-    // The item's own deeper lines keep their indentation relative to that item for reading links, so a code block there
-    // stays code; the label flattens them, with another item's marker off as this item's is.
-    current.source.push(dedent(rows[n], current.column));
-    if (code[n]) continue;
-    const words = item ? item.text : rows[n].trim();
-    if (words) current.parts.push(words);
+    if (!rows[n].trim()) { current.source.push(""); continue; }
+    const indent = indentAt(n);
+    while (columns.length > 1 && columns[columns.length - 1] > indent) columns.pop();
+    const column = columns[columns.length - 1];
+    // A line four columns past the item it stands in is code, whatever it starts with: its marker, if it has one, is no
+    // list line. Any other line indented into the item is its text, and a list line under it opens a list of its own,
+    // whose text comes without the marker as the item's own line does.
+    if (code[n] || indent >= column + 4) { current.source.push(dedent(rows[n], column)); continue; }
+    if (item) { columns.push(item.column); current.source.push(item.text); continue; }
+    current.source.push(dedent(rows[n], column));
   }
   // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
   // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown
@@ -252,12 +370,16 @@ function markedList(notes) {
   const cut = above < markAt && follower.trim() ? markAt : above;
   const end = last + 1 < lines.length ? starts[last + 1] : text.length;
   return {
-    items: items.map(({ parts, source }) => {
-      let label = parts.join(" ").trim();
-      const check = label.match(CHECK);
-      if (check) label = label.slice(check[0].length);
-      const link = linksIn(source.join("\n"))[0];
-      return { text: label, checked: Boolean(check) && check[1] !== " ", link: link ? { url: link.url, site: link.site } : null };
+    items: items.map(({ source }) => {
+      const check = source[0].match(CHECK);
+      const lines = check ? [source[0].slice(check[0].length), ...source.slice(1)] : source;
+      const runs = segments(lines);
+      const first = runs.find((s) => s.url);
+      return {
+        segments: runs,
+        checked: Boolean(check) && check[1] !== " ",
+        link: first ? { url: first.url, site: siteOf(first.url) } : null,
+      };
     }),
     text: text.slice(0, starts[cut]) + text.slice(end),
   };

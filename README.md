@@ -130,8 +130,10 @@ The sidebar shows one view at a time, picked in its header:
   copies as a prompt). The Resources section lists each link
   the Description names and then each item of the list the notes mark for it, each once: a link row with the icon of
   the site it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link), which a click opens. An item
-  is a row of its text, opening the first link it names, which its tooltip gives; one that names no link is a plain
-  line, and a checked item keeps its `✓`. A row wraps, so a long item or URL takes the lines it needs. The list is the
+  is a row that reads as the item does: its Markdown taken off, its inline code without the backticks, an image gone,
+  its lines joined into one. Every link in it opens its own URL on a click, each on its own, and the row itself opens
+  nothing; the link's label is in `accent` with a tooltip of where it goes. A checked item keeps its `✓`, the icon is
+  the first link's, and a row wraps, so a long item or URL takes the lines it needs. The list is the
   one under an `<!-- resources -->` marker, on a line of its own, its case and inner spacing aside; the first marker
   counts, blank lines may stand between it and the list, and anything else there takes nothing. That block
   is shown here instead of in the notes: the marker line and the list both leave the notes. Notes with no marker take
@@ -392,6 +394,8 @@ terminal, so its notes start in a section of their own; the old section stays in
 the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The list
 under an `<!-- resources -->` marker is not shown there: it is the task's Resources, each item a row, beside the links
 the Description names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link).
+An item's row reads as the item does, so a link in it reads as the link's label rather than its Markdown, and each
+link opens its own URL on a click of its own; the row is no target itself, so nothing opens that was not pointed at.
 The marker line and the list both leave the notes, so what is left reads as if the block was never written. Notes that
 mark nothing take nothing: their lists stay in the notes, and Resources holds only the Description's links. A link
 given no text of its own shows the page's title, fetched in the background once.
