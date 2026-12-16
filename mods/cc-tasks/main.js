@@ -1504,25 +1504,27 @@ export default class Tasks extends View {
         .child(div().flex_1())
         .child(div().flex_none().child("closed")));
     const rows = [...agentRows, ...gone.map(closedRow)];
-    // What the description links to, each once, and the items of the notes' last list that point somewhere new: their
+    // What the description links to, each once, and the items of the notes' marked list that point somewhere new: their
     // rows carry the site's icon. An item is its own row, named by its text and opening the first link it makes; one with
-    // no link stays plain. The list leaves the notes for this section, so it is read once, here.
+    // no link stays plain. The marked block leaves the notes for this section, so it is read once, here. A row wraps
+    // rather than cut — a long item or URL takes the lines it needs and the row grows with it — so the icon and the check
+    // keep to the first line, two pixels down into that line's box.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
     const linkRows = res.links.map((l, n) => {
       const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
       if (bare) this.title(cx, l.url);
-      return h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer()
+      return h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7).cursor_pointer()
         .tooltip(l.url).hover((st) => st.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); })
-        .child(svg(`mods/cc-tasks/${l.site ?? "link"}.svg`).size(12).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().text_size(12).child(title || l.text));
+        .child(svg(`mods/cc-tasks/${l.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted))
+        .child(div().flex_1().min_w(0).text_size(12).child(title || l.text));
     });
-    const itemRows = res.items.map((it, n) => h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7)
+    const itemRows = res.items.map((it, n) => h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7)
       .when(Boolean(it.link), (el) => el.cursor_pointer().tooltip(it.link.url).hover((st) => st.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(it.link.url); }))
-      .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().text_color(t.muted)))
-      .when(it.checked, (el) => el.child(div().flex_none().text_color(t.muted).child("✓")))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).child(it.text)));
+      .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted)))
+      .when(it.checked, (el) => el.child(div().flex_none().mt(1).text_color(t.muted).child("✓")))
+      .child(div().flex_1().min_w(0).text_size(12).child(it.text)));
     const resourceRows = [...linkRows, ...itemRows];
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],

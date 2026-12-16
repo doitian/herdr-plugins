@@ -77,20 +77,26 @@ a summary of its agent's work.
     custom fields too, a URL value in `accent` and clickable, and the notes' path, which a click copies: the one value
     that acts here rather than opening a page, so it keeps the value's colour and takes the hover of the agent row's
     address). Notes and Description are `TextView.markdown` (one id
-    per task, selectable, `.scrollable(false)` so the page scrolls), and the notes are the file's Markdown without its
-    last list: that list is Resources, shown once. Resources lists each link the Description names, once, in the order
+    per task, selectable, `.scrollable(false)` so the page scrolls), and the notes are the file's Markdown: the block
+    under an `<!-- resources -->` marker is not shown there, since it is the task's Resources, shown once. The marker
+    is an HTML comment on a line of its own, case and inner spacing aside, and the first one counts; blank lines may
+    stand between it and its list, and anything else there means no list is taken. The marker line, those blanks
+    and the list all leave the notes, with the one blank line above the marker too, so what is left reads as if the
+    block was never written; notes without a marker keep every list they have and take nothing from them. Resources
+    lists each link the Description names, once, in the order
     it first appears; a link named once and shown as its URL another time keeps the name. A link row has the
     site's icon (`links.js` reads the host; GitHub, Slack, Linear, Jira, Notion, Figma and Claude have one, `link.svg`
     is for the rest), the link's text (its Markdown taken off) or its URL — a bare link fetches the page's own
     `<title>` in the background, four at a time with an 8 s limit, once per URL for the life of the copy, and shows the
-    URL until then and when the page has none — a tooltip of the URL and a click opening it. The last list's items
-    follow those rows, one row each (`lastList` takes the run of list lines at one indentation with the lines indented
+    URL until then and when the page has none — a tooltip of the URL and a click opening it. The marked list's items
+    follow those rows, one row each (`markedList` takes the run of list lines at one indentation with the lines indented
     into them, whatever their markers: a peer item behind a blank line is another list, a `- ` inside a code fence is
-    code, a code block or a break that opens before the item's text column stands apart, and the cut takes the list
-    and the one blank line above it): the item's
+    code, a code block or a break that opens before the item's text column stands apart): the item's
     text without its marker or `[ ]`/`[x]`, a muted `✓` before a checked one, the icon of the first link it names and
     a click opening that link — an item naming no link is a plain row, neither icon nor click. An item whose link is
-    already a row is no second row, and its line still leaves the notes. Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
+    already a row is no second row, and its line still leaves the notes. A row wraps rather than cuts: a long item or
+    URL takes the lines it needs and the row grows with it, the icon or the `✓` staying on the first line, while the
+    row's padding, gap and hover are as they were. Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
     fences, indented code blocks and images are not read, nor is a bare URL that runs to the end of a description
     cc-sync cut at 600 characters — that URL was cut too. Shown only while there is a row.
 - **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons

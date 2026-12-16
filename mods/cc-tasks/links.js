@@ -1,7 +1,7 @@
 // What the details page's Resources section shows: the links a Markdown text points at, each one's URL, the text it is
-// shown with and the site it belongs to, and the items of a notes' last list, each with the first link it names. Inline
-// links, autolinks and bare URLs count; inline code, code fences and images do not. The site picks the row's icon, and
-// one a row has no icon for is null.
+// shown with and the site it belongs to, and the items of the notes' marked list, each with the first link it names.
+// Inline links, autolinks and bare URLs count; inline code, code fences and images do not. The site picks the row's icon,
+// and one a row has no icon for is null.
 
 // The sites a link can name by its host, the bare domain and its subdomains alike.
 const SITES = [
@@ -134,6 +134,9 @@ const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/;
 const CHECK = /^\[([ xX])\](?:[ \t]+|$)/;
 // A thematic break starts with a list's own mark (`- - -`, `* * *`) and is a block of its own.
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// The marker that asks for the list under it to be the Resources: an HTML comment, since one that takes nothing stays
+// in the notes and should read as nothing there.
+const MARK = /^\s*<!--\s*resources\s*-->\s*$/i;
 
 // Columns a run of spaces and tabs takes, a tab reaching the next stop of four from where it stands.
 function widthOf(space, from = 0) {
@@ -153,10 +156,12 @@ function dedent(line, columns) {
   return line.slice(at);
 }
 
-// The last list of a notes text, and that text without it. A list is a run of list lines at one indentation with the
-// lines indented into them — another list under an item, a continuation, a code block that opens inside the item, the
-// blank lines before a deeper line. A line inside a code fence is code, never a list.
-export function lastList(notes) {
+// The list a notes text marks for the Resources, and that text without the marker line or the list. A list is a run of
+// list lines at one indentation with the lines indented into them — another list under an item, a continuation, a code
+// block that opens inside the item, the blank lines before a deeper line. A line inside a code fence is code, never a
+// list. Only a marker takes a list: notes that mark nothing keep their lists, since a list of theirs is not something
+// to guess at, and a marker with no list under it takes none rather than reading on to a later one.
+function markedList(notes) {
   const text = String(notes ?? "");
   const lines = text.split("\n");
   const rows = lines.map(noCR);
@@ -180,49 +185,53 @@ export function lastList(notes) {
   const indentAt = (n) => widthOf(rows[n].match(/^[ \t]*/)[0]);
   // A line a list at this indentation holds: its own next item, a line indented into it, or a code block that opens at
   // or past the item's text — one opening before that column stands apart. A fenced line is code first of all, so a
-  // break inside a block is that block's.
+  // break inside a block is that block's. A marker is no item's line whatever its indentation, since it opens the
+  // notes' next block and would otherwise be read as text of the item above it.
   const held = (n, indent, column) => {
     if (code[n]) return indentAt(opens[n]) >= column;
+    if (MARK.test(rows[n])) return false;
     if (RULE.test(rows[n])) return false;
     const item = itemAt(n);
     if (item) return item.indent >= indent;
     return Boolean(rows[n].trim()) && indentAt(n) > indent;
   };
 
-  let run = null;
-  for (let i = 0; i < lines.length; i++) {
-    const item = itemAt(i);
-    if (!item) continue;
-    // Each item sets the text column the lines under it are held by, so items of different marker widths in one run
-    // keep their own.
-    let column = item.column;
-    let last = i;
-    for (let j = i + 1; j < lines.length; ) {
-      if (!rows[j].trim()) {
-        // A blank holds the run only when a deeper line follows it: an item behind a blank is another list.
-        let k = j;
-        while (k < lines.length && !rows[k].trim()) k++;
-        const next = k < lines.length ? itemAt(k) : null;
-        const deeper = next ? next.indent > item.indent : k < lines.length && held(k, item.indent, column);
-        if (!deeper) break;
-        j = k;
-        continue;
-      }
-      const here = itemAt(j);
-      if (here && here.indent === item.indent) column = here.column;
-      if (!held(j, item.indent, column)) break;
-      last = j++;
+  // A marker inside a code fence is code, as a list line there is.
+  const markAt = rows.findIndex((row, n) => !code[n] && MARK.test(row));
+  if (markAt < 0) return { items: [], text };
+  // The blank lines between the marker and its list are the block's own; any other line there says the marker asks for
+  // a list it does not have, and nothing is taken.
+  let first = markAt + 1;
+  while (first < rows.length && !rows[first].trim()) first++;
+  const open = first < rows.length ? itemAt(first) : null;
+  if (!open) return { items: [], text };
+
+  // Each item sets the text column the lines under it are held by, so items of different marker widths in one list keep
+  // their own.
+  let column = open.column;
+  let last = first;
+  for (let j = first + 1; j < lines.length; ) {
+    if (!rows[j].trim()) {
+      // A blank holds the list only when a deeper line follows it: an item behind a blank is another list.
+      let k = j;
+      while (k < lines.length && !rows[k].trim()) k++;
+      const next = k < lines.length ? itemAt(k) : null;
+      const deeper = next ? next.indent > open.indent : k < lines.length && held(k, open.indent, column);
+      if (!deeper) break;
+      j = k;
+      continue;
     }
-    run = { start: i, end: last + 1, indent: item.indent };
-    i = last;
+    const here = itemAt(j);
+    if (here && here.indent === open.indent) column = here.column;
+    if (!held(j, open.indent, column)) break;
+    last = j++;
   }
 
-  if (!run) return { items: [], text };
   const items = [];
   let current = null;
-  for (let n = run.start; n < run.end; n++) {
+  for (let n = first; n <= last; n++) {
     const item = itemAt(n);
-    if (item && item.indent === run.indent) {
+    if (item && item.indent === open.indent) {
       current = { column: item.column, parts: [item.text], source: [item.text] };
       items.push(current);
       continue;
@@ -235,9 +244,13 @@ export function lastList(notes) {
     const words = item ? item.text : rows[n].trim();
     if (words) current.parts.push(words);
   }
-  // The cut takes the blank line that set the list off, so what stood above it keeps no hole.
-  const cut = run.start > 0 && !rows[run.start - 1].trim() ? run.start - 1 : run.start;
-  const end = run.end < lines.length ? starts[run.end] : text.length;
+  // The blank line above the marker goes with the block, so what stood around it keeps no hole. Not when the line
+  // behind the list is no blank, though: that one is then the only break left between the two blocks, and Markdown
+  // would read them as one — a paragraph over a rule becoming a heading, say.
+  const above = markAt > 0 && !rows[markAt - 1].trim() ? markAt - 1 : markAt;
+  const follower = last + 1 < lines.length ? rows[last + 1] : "";
+  const cut = above < markAt && follower.trim() ? markAt : above;
+  const end = last + 1 < lines.length ? starts[last + 1] : text.length;
   return {
     items: items.map(({ parts, source }) => {
       let label = parts.join(" ").trim();
@@ -250,12 +263,12 @@ export function lastList(notes) {
   };
 }
 
-// The Resources rows of a task: every link its description names, then every item of its notes' last list that points
+// The Resources rows of a task: every link its description names, then every item of the notes' marked list that points
 // somewhere new, in that order. A description cc-sync keeps is cut at 600 characters, so a bare URL that runs to its end
-// may be half of one. `text` is the notes without their last list, which is shown here rather than in the notes.
+// may be half of one. `text` is the notes without the marker's block, which is shown here rather than in the notes.
 export function resourcesIn(description, notes) {
   const desc = String(description ?? "");
-  const list = lastList(notes);
+  const list = markedList(notes);
   const links = linksIn({ text: desc, capped: desc.length >= 600 });
   const seen = new Set(links.map((l) => l.url));
   const items = [];

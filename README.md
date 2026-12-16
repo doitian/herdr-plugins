@@ -128,10 +128,14 @@ The sidebar shows one view at a time, picked in its header:
   here, `t42` or `d9l/t42`, which a click copies), Notes, Summary, Description, Resources and Properties (including
   Jira's custom fields: PRD and Tech Design by default, a URL opening on click, and the notes' path, which a click
   copies as a prompt). The Resources section lists each link
-  the Description names and then each item of the notes' last list, each once: a link row with the icon of the site
-  it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link), which a click opens. An item is a row
-  of its text, opening the first link it names, which its tooltip gives; one that names no link is a plain line, and a
-  checked item keeps its `✓`. The list is shown here instead of in the notes. A link the Description gives no text
+  the Description names and then each item of the list the notes mark for it, each once: a link row with the icon of
+  the site it goes to (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link), which a click opens. An item
+  is a row of its text, opening the first link it names, which its tooltip gives; one that names no link is a plain
+  line, and a checked item keeps its `✓`. A row wraps, so a long item or URL takes the lines it needs. The list is the
+  one under an `<!-- resources -->` marker, on a line of its own, its case and inner spacing aside; the first marker
+  counts, blank lines may stand between it and the list, and anything else there takes nothing. That block
+  is shown here instead of in the notes: the marker line and the list both leave the notes. Notes with no marker take
+  nothing, and Resources is then only what the Description links to. A link the Description gives no text
   for shows its page's own title once that page has been fetched in the background, the URL until then (or for good,
   when the page has none). It shows
   the task you clicked, and when you move to another pane, that pane's task. Opening a task's details brings its
@@ -385,10 +389,12 @@ listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHu
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
 another agent's, and the same file read from another computer names the terminal the same. A resumed agent is a new
 terminal, so its notes start in a section of their own; the old section stays in the file. The Notes section shows
-the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The last
-list in the notes is not shown there: it is the task's Resources, each item a row, beside the links the Description
-names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link). A link given no
-text of its own shows the page's title, fetched in the background once.
+the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The list
+under an `<!-- resources -->` marker is not shown there: it is the task's Resources, each item a row, beside the links
+the Description names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, else a link).
+The marker line and the list both leave the notes, so what is left reads as if the block was never written. Notes that
+mark nothing take nothing: their lists stay in the notes, and Resources holds only the Description's links. A link
+given no text of its own shows the page's title, fetched in the background once.
 
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
