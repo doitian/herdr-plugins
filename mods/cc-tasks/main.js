@@ -501,11 +501,11 @@ export default class Tasks extends View {
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        // The file is made where it is, and with it the tab's section: the line comes back with the path, so an agent
+        // The file is made where it is, and with it the tab's section: the path comes back with the line, so an agent
         // without a task opens its notes at its own section. A task's notes have no section, and no line.
         let made = null;
-        try { made = r.code === 0 ? JSON.parse(r.stdout.trim().split("\n").pop()) : null; } catch { /* a failure is said below */ }
-        if (made) this.edit(made.file, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made.line);
+        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: the file is where it always was */ }
+        if (r.code === 0) this.edit(made?.file || `${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
         else if (said) this.message[n.key] = { text: said, error: true, command };
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];

@@ -40,12 +40,13 @@ test("a section is found where it is in a file that has others, and repeated hea
   });
 });
 
+// A heading's section is the whole line: "## t4" is not "## t42".
 test("a section added to an existing file is where it was appended", () => {
   inRepo((root) => {
     const file = join(root, ".agents", "tasks", "api.md");
     mkdirSync(join(root, ".agents", "tasks"), { recursive: true });
-    writeFileSync(file, "# api\n\n## t7\n\nnotes");
+    writeFileSync(file, "# api\n\n## t4\n\nnotes");
     assert.deepEqual(notes({ root, file: "api.md", section: "t42", heading: "api", on: null }), { file, line: 7 });
-    assert.equal(readFileSync(file, "utf8"), "# api\n\n## t7\n\nnotes\n\n## t42\n\n");
+    assert.equal(readFileSync(file, "utf8"), "# api\n\n## t4\n\nnotes\n\n## t42\n\n");
   });
 });

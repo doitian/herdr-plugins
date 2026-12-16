@@ -8,7 +8,7 @@ const AT_FILE = new Set(["hx", "zed", "subl"]);
 export function editorArgv(editor, file, line = null) {
   const argv = editor.length ? [...editor] : ["nvim"];
   const command = argv.shift();
-  if (!(line >= 1)) return [command, ...argv, file];
+  if (!(Number.isInteger(line) && line > 0)) return [command, ...argv, file];
   if (VI.has(command)) return [command, ...argv, `+${line}`, file];
   if (GOTO.has(command)) return [command, ...argv, "--goto", `${file}:${line}`];
   if (AT_FILE.has(command)) return [command, ...argv, `${file}:${line}`];

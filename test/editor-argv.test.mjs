@@ -27,3 +27,10 @@ test("an editor not in the table opens at the top, the arguments as they were", 
   assert.deepEqual(editorArgv(["emacs"], FILE, 12), ["emacs", FILE]);
   assert.deepEqual(editorArgv(["nvim-qt"], FILE, 12), ["nvim-qt", FILE]);
 });
+
+// The line comes from a program's answer, so anything but a positive integer is no line at all.
+test("a line that is not a whole number of at least 1 is no line", () => {
+  for (const line of [0, -3, 1.5, "12", true, undefined]) {
+    assert.deepEqual(editorArgv(["nvim"], FILE, line), ["nvim", FILE]);
+  }
+});
