@@ -18,6 +18,7 @@ import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
+import { notesArgs, clearArgs } from "./files.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;
@@ -448,8 +449,9 @@ export default class Tasks extends View {
     return this.files[id];
   }
 
-  // cc-task.mjs does the file work: `notes` makes the file (and the tab's section) before the editor opens it,
-  // `summarize` is one Haiku run over the agent's transcript since the last summary, `clear` deletes the summary.
+  // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file (and the tab's
+  // section) before the editor opens it, `summarize` is one Haiku run over the agent's transcript since the last
+  // summary, `clear` deletes the summary.
   script(cx, n, command, arg, timeout) {
     if (this.running[n.key]) return;
     this.running[n.key] = command;
@@ -461,8 +463,9 @@ export default class Tasks extends View {
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space);
-      } else if (said) this.message[n.key] = { text: said, error: r.code !== 0 };
+        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
+        else if (said) this.message[n.key] = { text: said, error: true, command };
+      } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];
       cx.notify();
     });
@@ -471,11 +474,14 @@ export default class Tasks extends View {
   // `exec` replaces the shell Herdr starts programs under, so quitting the editor closes its tab; Windows' PowerShell
   // has none, so the editor runs in the shell and that exits with it. A file on another computer opens in a tab of
   // `space`, one of that computer's, without `exec`: its shell may be PowerShell, so the tab stays as a shell after.
-  // A file here gets a tab of a space here instead (`open.js`), which may not be the shown space.
-  edit(file, folder, name, space) {
+  // A space that is gone (its agent closed and its tab taken away) is made again on `machine`. A file here gets a tab
+  // of a space here instead (`open.js`), which may not be the shown space.
+  edit(file, folder, name, space, machine = null) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
     const argv = [...(editor.length ? editor : ["nvim"]), file];
-    if (space) run("tab.new", { space, folder, argv, name });
+    const there = space && spaces().some((s) => s.id === space) ? space : null;
+    if (there) run("tab.new", { space: there, folder, argv, name });
+    else if (machine) run("space.new", { machine, folder, argv, tab: name });
     else {
       const [command, args] = openHere(spaces(), launchArgv(argv, windowsHost()), folder, name);
       run(command, args);
@@ -1322,6 +1328,8 @@ export default class Tasks extends View {
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
     const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[n.key], said = n && this.message[n.key];
+    // A message names the command that left it, and is shown under the section that command belongs to.
+    const noteSaid = said?.command === "notes" ? said : null, sumSaid = said && !noteSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
     const out = this.leftOut[task.key] ?? [];
     const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
@@ -1489,16 +1497,19 @@ export default class Tasks extends View {
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
       .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
-        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", { root: n.root, file: n.file, section: n.section, heading: n.heading }))] : [],
-        !n ? [hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")]
-          : files?.notes ? [markdown(`cc-notes-${task.key}`, files.notes)]
-          : [hint("Nothing yet. Open notes to write yours.")]))
+        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n)))] : [],
+        [
+          !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
+            : files?.notes ? markdown(`cc-notes-${task.key}`, files.notes)
+            : hint("Nothing yet. Open notes to write yours."),
+          ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
+        ]))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length ? null
           : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, section: n.section, on: n.machine },
             title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
             agents: reads.map((a) => ({ key: a.address, label: a.label, agent: a.app, cwd: a.cwd, terminal: terminalId(a), on: a.machine, branch: a.branch })) }, 480_000)),
-          ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", { root: n.root, key: n.key, on: n.machine }))] : [])] : [],
+          ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", clearArgs(n)))] : [])] : [],
         [
           // With several agents, which transcripts Summarize reads: all it can, until you leave some out.
           ...(n && task.agents.length > 1 ? [h_flex().pb(4).gap(5).flex_wrap().items_center().text_size(11.5)
@@ -1513,8 +1524,8 @@ export default class Tasks extends View {
                 .when(!can, (el) => el.opacity(0.6))
                 .child(a.label);
             }))] : []),
-          ...(said ? [div().text_size(11.5).text_color(said.error ? t.blocked : t.dim).child(said.text)] : []),
-          ...(!s ? (said ? [] : [hint(!n ? "No agent to summarize."
+          ...(sumSaid ? [div().text_size(11.5).text_color(sumSaid.error ? t.blocked : t.dim).child(sumSaid.text)] : []),
+          ...(!s ? (sumSaid ? [] : [hint(!n ? "No agent to summarize."
             : reads.length ? `Summarize reads ${task.agents.length > 1 ? "the chosen agents' transcripts" : "the agent's transcript"}: goal, plan, decisions, what's not done.`
             : task.agents.some(readable) ? "Choose an agent to read." : "Summarize reads Claude Code and pi transcripts only.")]) : [
             ...(s.agents?.length > 1 ? [div().text_size(11).text_color(t.dim).child(`From ${s.agents.map((x) => x.label).join(", ")}`)] : []),

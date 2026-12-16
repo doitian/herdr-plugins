@@ -352,12 +352,13 @@ a summary of its agent's work.
   from its first line. An agent that can't be read, or whose run fails, keeps its last part and is named.
   The terminal id there is the address after its last `/`. `notesOf` takes a remote agent only when no agent here
   is in a repo, and only while its machine is reachable; its files are read with `readTextFile(path, {on})` each
-  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space; here it is `tab.new` in a
-  space here (`open.js`), with `launch.js`'s argv: `exec` on a Unix shell, the editor in a shell that exits after it
-  on Windows. Each AI job — a task's summary, a ticket draft, an agent's first message, a branch name from a task's
-  title — is one run without tools of the agent settings' `ai` entry that names it (`ai.summary`, `ai.ticket`,
-  `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`, or `opencode run --archived`),
-  Claude Code with Haiku when nothing is set.
+  minute (no remote `watchFolder`), and Open notes is `tab.new` in that agent's space, or `space.new` on its machine
+  once that space is gone; here it is `tab.new` in a space here (`open.js`), with `launch.js`'s argv: `exec` on a Unix
+  shell, the editor in a shell that exits after it on Windows. Both send settings' `notes.editor`, so the editor has
+  to be on the machine that opens it. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
+  (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
+  or `opencode run --archived`), Claude Code with Haiku when nothing is set.
   A task's popup menu is the same mod, opened with `openOverlay({ kind: "popup", props: { menu: {…} } })`, and so
   is the link popup (`props: { link: {…} }`). Links are read from `terminals()`' `labels`.
   The stage chosen by hand is shared `cc.stage`, its `stage` the `id` settings' `stages` give it, or `auto` for a
