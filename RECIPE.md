@@ -93,7 +93,8 @@ a summary of its agent's work.
     into them, whatever their markers: a peer item behind a blank line is another list, a `- ` inside a code fence is
     code, a code block or a break that opens before the item's text column stands apart): the item's own reading,
     without its marker or `[ ]`/`[x]`, a muted `☐` before one still to get and a muted `✓` before a ticked one, each in
-    a slot of the icon's width so the text starts in the same place, and the icon of the first link it names.
+    a slot of the icon's width whose column is held out even where the item names no link, so a check box row's text
+    starts in one place, and then the icon of the first link it names.
     A row's links open on a click of their own, which a body of Markdown (`TextView.markdown`, as Notes and Description
     are) is not told to do, so a row is made of the item's segments instead (`links.js` reads its runs of text and its
     links in the order they come: emphasis off, inline code as it stands, an image gone, its lines joined, a code block
