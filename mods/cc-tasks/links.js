@@ -377,7 +377,9 @@ function markedList(notes) {
       const first = runs.find((s) => s.url);
       return {
         segments: runs,
-        checked: Boolean(check) && check[1] !== " ",
+        // A check box's state, or null for an item that is no check box: an item still to get is a box to show, so
+        // "not ticked" and "no box" cannot be one value.
+        checked: check ? check[1] !== " " : null,
         link: first ? { url: first.url, site: siteOf(first.url) } : null,
       };
     }),
