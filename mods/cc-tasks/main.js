@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, promptPath } from "./files.js";
-import { resourcesIn } from "./links.js";
+import { resourcesIn, rowLead } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;
@@ -34,6 +34,14 @@ const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : 
 const filesId = (n) => `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.key}`;
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
+// The one column a Resources row's text stands after, and the row's own padding. The site's icon fills the column; a
+// spacer holds it where an item names no link, so icon presence moves no text. A check box's glyph takes no column of its
+// own: it hangs the column's width to the left of it, in the row's margin and its padding, so a box or a tick moves
+// neither the icon nor the text. That leaves the glyph a little outside the row's hover background.
+const RESOURCE_COLUMN = 12;
+const RESOURCE_PAD = 4;
+// The pixel the glyph drops into its line, as the icon drops two.
+const RESOURCE_GLYPH_DROP = 1;
 // A Jira epic is a ticket that groups others: Jira's levels put it above a Story (1) and a Sub-task (-1).
 const isEpic = (item) => item?.provider === "jira" && item.level === 1;
 // An epic's row says what it is with Jira's own mark, so it stands apart from the tickets it holds even with none of
@@ -1508,37 +1516,39 @@ export default class Tasks extends View {
     // rows carry the site's icon. An item is its own row, read as it reads in the notes, with each link in it clickable on
     // its own — the row itself opens nothing, so nothing opens that was not pointed at. The marked block leaves the notes
     // for this section, so it is read once, here. A row wraps rather than cut — a long item or URL takes the lines it needs
-    // and the row grows with it — so the icon and the check keep to the first line, two pixels down into that line's box.
-    // A check box row holds the icon's column whether or not its item names a link, and the glyph a slot of the same width:
-    // a box and a tick measure differently, so their slot keeps the text still, and the held column keeps it in one place
-    // with an icon in front of the glyph or none. A plain row carries neither and starts where it did.
+    // and the row grows with it — so the icon and the check keep to the first line, a pixel or two down into that line's box.
+    // Every row leads with the icon's column and its text after it, the column held by a spacer where an item names no
+    // link, so a check box row, a plain one and a description link all start their text at one x. A check box's glyph
+    // takes no column of its own: it hangs the column's width left of it, so a box or a tick moves neither the icon nor
+    // the text, and a wrapped line falls back to the text's column rather than running under the glyph.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
+    // The column a row leads with, held even where it shows no icon, and the glyph hanging the column's width to the left
+    // of it. The column is the glyph's own containing block and has no padding, so the glyph lands in the row's strip
+    // whatever the row pads itself by, and takes nothing out of the flow the text and its wrapped lines keep to.
+    const lead = (el, row) => {
+      const { column, glyph } = rowLead(row);
+      return el.child(div().relative().w(RESOURCE_COLUMN).flex_none()
+        .when(Boolean(glyph), (e) => e.child(div().absolute().right(RESOURCE_COLUMN).top(RESOURCE_GLYPH_DROP)
+          .w(RESOURCE_COLUMN).flex().justify_center().text_color(t.muted).child(glyph)))
+        .when(Boolean(column), (e) => e.child(svg(`mods/cc-tasks/${column}.svg`).size(RESOURCE_COLUMN).flex_none().mt(2).text_color(t.muted))));
+    };
     const linkRows = res.links.map((l, n) => {
       const bare = l.text === l.url, title = bare ? this.titles[l.url] : "";
       if (bare) this.title(cx, l.url);
-      return h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7).cursor_pointer()
+      return lead(h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(8).items_start().rounded(7).cursor_pointer()
         .tooltip(l.url).hover((st) => st.bg(t.hover))
-        .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); })
-        .child(svg(`mods/cc-tasks/${l.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted))
+        .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); }), l)
         .child(div().flex_1().min_w(0).text_size(12).child(title || l.text));
     });
     // A link in a row opens on a click of its own, which a body of Markdown gives no way to tell it to do, so the row is
     // made of its runs and links: its text in the page's own colour, each link in `accent`, browsing its URL on a click
     // that stops there. A segment shrinks rather than overflows when it is longer than the row, and the row wraps it.
-    // A glyph is the check box's own, so only an item whose state is a real one takes it: a row read from anywhere else
-    // shows nothing rather than a box it never had.
-    const itemRows = res.items.map((it, n) => {
-      const box = typeof it.checked === "boolean";
-      return h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(4).py(4).gap(8).items_start().rounded(7)
-        .when(Boolean(it.link), (el) => el.child(svg(`mods/cc-tasks/${it.link.site ?? "link"}.svg`).size(12).flex_none().mt(2).text_color(t.muted)))
-        .when(box && !it.link, (el) => el.child(div().w(12).flex_none()))
-        .when(box, (el) => el.child(div().w(12).flex_none().flex().justify_center().mt(1).text_color(t.muted)
-          .child(it.checked ? "✓" : "☐")))
-        .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
-          .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
-            .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))
-          .child(seg.text))));
-    });
+    const itemRows = res.items.map((it, n) => lead(
+      h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(8).items_start().rounded(7), it)
+      .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
+        .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
+          .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))
+        .child(seg.text)))));
     const resourceRows = [...linkRows, ...itemRows];
     const properties = [
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
