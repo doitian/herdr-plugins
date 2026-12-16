@@ -18,6 +18,7 @@ import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
+import { editorArgv } from "./editor.js";
 import { notesArgs, clearArgs } from "./files.js";
 import { linksIn } from "./links.js";
 
@@ -196,6 +197,16 @@ const browse = (url) => {
 };
 // This computer's launcher shell is PowerShell on Windows outside WSL, so a tab there starts an editor without `exec`.
 const windowsHost = () => appWindow()?.platform === "windows" && !appSettings().wsl;
+// The $EDITOR Open notes falls back on when settings' notes.editor names nothing; nothing is asked when it does.
+// Asked once, as hosts.js asks a machine's: Node is there wherever Command Center is installed, and `exec` runs with
+// the user's real environment. An ask that fails is an editor there isn't, which leaves nvim.
+let editorFromEnv = null;
+async function envEditor(setting) {
+  if (String(setting).trim()) return "";
+  if (editorFromEnv !== null) return editorFromEnv;
+  const r = await exec("node", ["-e", 'process.stdout.write(process.env.EDITOR ?? "")'], { timeout: 10_000 }).catch(() => null);
+  return (editorFromEnv = r?.code === 0 ? r.stdout.trim() : "");
+}
 
 const createTicket = (create) => openOverlay({ mod: "cc-tasks", kind: "dialog", width: 640, props: { create } });
 // Zoomed, the dialog takes most of the window, for a long report; it opens as it was last left. `carry` is what a
@@ -500,7 +511,7 @@ export default class Tasks extends View {
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
+        if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
         else if (said) this.message[n.key] = { text: said, error: true, command };
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];
@@ -512,10 +523,11 @@ export default class Tasks extends View {
   // has none, so the editor runs in the shell and that exits with it. A file on another computer opens in a tab of
   // `space`, one of that computer's, without `exec`: its shell may be PowerShell, so the tab stays as a shell after.
   // A space that is gone (its agent closed and its tab taken away) is made again on `machine`. A file here gets a tab
-  // of a space here instead (`open.js`), which may not be the shown space.
-  edit(file, folder, name, space, machine = null) {
-    const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
-    const argv = [...(editor.length ? editor : ["nvim"]), file];
+  // of a space here instead (`open.js`), which may not be the shown space. The editor is settings' notes.editor, else
+  // this computer's $EDITOR, else nvim: a file on another computer runs that same command there, as it always has.
+  async edit(file, folder, name, space, machine = null) {
+    const setting = shared("cc.settings")?.notes?.editor ?? "";
+    const argv = editorArgv(file, setting, await envEditor(setting));
     const there = space && spaces().some((s) => s.id === space) ? space : null;
     if (there) run("tab.new", { space: there, folder, argv, name });
     else if (machine) run("space.new", { machine, folder, argv, tab: name });

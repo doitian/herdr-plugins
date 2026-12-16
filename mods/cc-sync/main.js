@@ -19,6 +19,7 @@ import { backoff } from "./backoff.js";
 import { hostInfo, hostSettings } from "./hosts.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
+import { editorArgv } from "./editor.js";
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -45,6 +46,16 @@ const SOON = 60_000;
 const ADAPTIVE = new Set(["github"]);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// The $EDITOR the settings file's editor falls back on when settings' notes.editor names nothing; nothing is asked
+// when it does. Asked once, as hosts.js asks a machine's: Node is there wherever Command Center is installed, and
+// `exec` runs with the user's real environment. An ask that fails is an editor there isn't, which leaves nvim.
+let editorFromEnv = null;
+async function envEditor(setting) {
+  if (String(setting).trim()) return "";
+  if (editorFromEnv !== null) return editorFromEnv;
+  const r = await exec("node", ["-e", 'process.stdout.write(process.env.EDITOR ?? "")'], { timeout: 10_000 }).catch(() => null);
+  return (editorFromEnv = r?.code === 0 ? r.stdout.trim() : "");
+}
 // As cc-tasks keys a pane's folder: a remote space's folders are another machine's.
 const repoKey = (cwd, machine) => (machine ? `${machine}:${cwd}` : cwd);
 
@@ -93,7 +104,7 @@ export default class Sync extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "refresh") this.refresh(cx);
-        if (c === "settings") this.openSettings();
+        if (c === "settings") await this.openSettings();
         cx.notify();
       }
     });
@@ -110,10 +121,11 @@ export default class Sync extends View {
   }
 
   // `exec` closes the tab when the editor quits; on Windows, where PowerShell has none, the editor runs in the shell.
-  // The file is this computer's, so the tab is too, even while another machine's space is shown.
-  openSettings() {
-    const editor = (this.settings.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
-    const argv = [...(editor.length ? editor : ["nvim"]), this.settingsPath];
+  // The file is this computer's, so the tab is too, even while another machine's space is shown. The editor is
+  // settings' notes.editor, else this computer's $EDITOR, else nvim.
+  async openSettings() {
+    const setting = this.settings.notes?.editor ?? "";
+    const argv = editorArgv(this.settingsPath, setting, await envEditor(setting));
     const [command, args] = openHere(spaces(), launchArgv(argv, windowsHost()), appHome(), "Command Center settings");
     run(command, args);
   }
