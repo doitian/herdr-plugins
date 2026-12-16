@@ -40,6 +40,19 @@ test("a section is found where it is in a file that has others, and repeated hea
   });
 });
 
+// A file carried between machines may have CRLF lines beside LF ones: a heading is the same line either way, and the
+// first of two is the one the editor opens.
+test("a heading on a CRLF line is found, and nothing is rewritten", () => {
+  inRepo((root) => {
+    const file = join(root, ".agents", "tasks", "api.md");
+    const text = "# api\r\n\r\n## t42\r\n\r\nfirst\r\n\n## t42\n\nsecond\n";
+    mkdirSync(join(root, ".agents", "tasks"), { recursive: true });
+    writeFileSync(file, text);
+    assert.deepEqual(notes({ root, file: "api.md", section: "t42", heading: "api", on: null }), { file, line: 3 });
+    assert.equal(readFileSync(file, "utf8"), text);
+  });
+});
+
 // A heading's section is the whole line: "## t4" is not "## t42".
 test("a section added to an existing file is where it was appended", () => {
   inRepo((root) => {

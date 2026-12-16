@@ -501,11 +501,12 @@ export default class Tasks extends View {
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        // The file is made where it is, and with it the tab's section: the path comes back with the line, so an agent
-        // without a task opens its notes at its own section. A task's notes have no section, and no line.
+        // The line comes back with the path, so an agent without a task opens its notes at its own section; a task's
+        // notes have none. The path is spelled here as it always was: Git gives a Windows root with slashes, and a
+        // tab's editor should be handed the file it was handed before.
         let made = null;
-        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: the file is where it always was */ }
-        if (r.code === 0) this.edit(made?.file || `${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
+        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no line, as before */ }
+        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
         else if (said) this.message[n.key] = { text: said, error: true, command };
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];

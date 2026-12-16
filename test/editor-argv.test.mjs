@@ -34,3 +34,13 @@ test("a line that is not a whole number of at least 1 is no line", () => {
     assert.deepEqual(editorArgv(["nvim"], FILE, line), ["nvim", FILE]);
   }
 });
+
+// A repo's root comes from Git, which spells a Windows path with slashes: the file is handed on so spelled, and the line
+// is put around it, never into it.
+test("a Windows root keeps its spelling, with the line added around it", () => {
+  const file = "C:/repo/.agents/tasks/api.md";
+  assert.deepEqual(editorArgv(["nvim"], file), ["nvim", file]);
+  assert.deepEqual(editorArgv(["nvim"], file, 3), ["nvim", "+3", file]);
+  assert.deepEqual(editorArgv(["code"], file, 3), ["code", "--goto", `${file}:3`]);
+  assert.deepEqual(editorArgv(["emacs"], file, 3), ["emacs", file]);
+});

@@ -90,22 +90,24 @@ function ensureIgnored(root) {
 }
 
 // The notes file, with "## <section>" in it when the task has one, and the line that heading is on: where the editor
-// opens it, found here because the file may be on another machine. Repeated headings keep the first.
+// opens it, found here because the file may be on another machine. Repeated headings keep the first. Lines end either
+// way: a file written here has LF, one carried between machines may have CRLF, and both name the heading the same.
 function ensureNotes({ root, file, section, heading }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
   mkdirSync(dir, { recursive: true });
   ensureIgnored(root);
   let text = existsSync(notes) ? readFileSync(notes, "utf8") : "";
+  const lines = () => text.split(/\r?\n/);
   if (!text) {
     text = `# ${heading}\n\n${section ? `## ${section}\n\n` : ""}`;
     writeFileSync(notes, text);
-  } else if (section && !text.split("\n").includes(`## ${section}`)) {
+  } else if (section && !lines().includes(`## ${section}`)) {
     const added = `${text.endsWith("\n") ? "" : "\n"}\n## ${section}\n\n`;
     appendFileSync(notes, added);
     text += added;
   }
-  const at = section ? text.split("\n").indexOf(`## ${section}`) : -1;
+  const at = section ? lines().indexOf(`## ${section}`) : -1;
   return { file: notes, line: at < 0 ? null : at + 1 };
 }
 
