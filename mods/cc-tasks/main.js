@@ -17,6 +17,7 @@ import { MINUTE, parseDuration, formatDuration, roundUp, included, standupMarkdo
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { launchArgv } from "./launch.js";
+import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs } from "./files.js";
 import { linksIn } from "./links.js";
@@ -500,7 +501,12 @@ export default class Tasks extends View {
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
+        // The line comes back with the path, so an agent without a task opens its notes at its own section; a task's
+        // notes have none. The path is spelled here as it always was: Git gives a Windows root with slashes, and a
+        // tab's editor should be handed the file it was handed before.
+        let made = null;
+        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no line, as before */ }
+        if (r.code === 0) this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
         else if (said) this.message[n.key] = { text: said, error: true, command };
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];
@@ -512,10 +518,11 @@ export default class Tasks extends View {
   // has none, so the editor runs in the shell and that exits with it. A file on another computer opens in a tab of
   // `space`, one of that computer's, without `exec`: its shell may be PowerShell, so the tab stays as a shell after.
   // A space that is gone (its agent closed and its tab taken away) is made again on `machine`. A file here gets a tab
-  // of a space here instead (`open.js`), which may not be the shown space.
-  edit(file, folder, name, space, machine = null) {
+  // of a space here instead (`open.js`), which may not be the shown space. `line` is where the editor opens the file,
+  // for the editors that take one (`editor.js`).
+  edit(file, folder, name, space, machine = null, line = null) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
-    const argv = [...(editor.length ? editor : ["nvim"]), file];
+    const argv = editorArgv(editor, file, line);
     const there = space && spaces().some((s) => s.id === space) ? space : null;
     if (there) run("tab.new", { space: there, folder, argv, name });
     else if (machine) run("space.new", { machine, folder, argv, tab: name });

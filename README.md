@@ -390,6 +390,10 @@ fetched in the background once.
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. For notes on another computer the tab opens in the agent's space and
   stays as a shell after you quit, with the editor settings name run on that computer: it has to be installed there.
+  An agent without a task keeps a section per terminal in the file, and the editor opens at that agent's own section
+  for the editors that take a line: `vim`, `nvim` and `vi` (`+<line>`), `code`, `code-insiders` and `codium`
+  (`--goto <file>:<line>`), and `hx`, `zed` and `subl` (`<file>:<line>`). Any other editor opens at the top, as a
+  task's notes always do.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.
