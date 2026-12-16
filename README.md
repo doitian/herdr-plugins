@@ -133,10 +133,12 @@ The sidebar shows one view at a time, picked in its header:
   is a row that reads as the item does: its Markdown taken off, its inline code without the backticks, an image gone,
   its lines joined into one. Every link in it opens its own URL on a click, each on its own, and the row itself opens
   nothing; the link's label is in `accent` with a tooltip of where it goes. An item that is a check box keeps its box
-  — a muted `☐` before one still to get, a `✓` before a ticked one — drawn in the strip before its icon rather than in a
-  slot of its own, so the box or the tick moves neither the icon nor the text: every row's text starts in one place,
-  check box or not. The icon is the
-  first link's, and a row wraps, so a long item or URL takes the lines it needs. The list is the one under an
+  — a muted `☐` before one still to get, a `✓` before a ticked one — drawn in the row's icon column, where a link row's
+  site icon stands and at the same height as it, so a check item without a link, a link row and a check item with a link
+  all begin at one column. An item that both ticks and links draws its site's icon just after the box or the tick, its
+  text then starting a box and a gap further right than a row leading with only one of them. The icon is the
+  first link's, and a row wraps, so a long item or URL takes the lines it needs, the box or the icon keeping to the
+  first line. The list is the one under an
   `<!-- resources -->` marker, on a line of its own, its case and inner spacing aside; the first marker counts, blank
   lines may stand between it and the list, and anything else there takes nothing. That block
   is shown here instead of in the notes: the marker line and the list both leave the notes. Notes with no marker take
