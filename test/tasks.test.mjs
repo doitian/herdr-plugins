@@ -67,7 +67,21 @@ test("agents join their issue; the rest are tasks of their own", () => {
   assert.equal(own.title, "tab 2");
   assert.deepEqual([own.stage, own.movable], ["review", true]);
   assert.equal(own.notes.file, "api.md");
+  assert.deepEqual([own.notes.key, own.notes.section], ["t2", "t2"]);
   assert.equal(issue.notes.key, "A-1");
+});
+
+test("an agent with no task has its notes under its terminal's id, not its tab's name", () => {
+  const [own] = buildTasks({ repos: repos(1) }, live(["idle", "main"]));
+  // Two tabs named the same in two spaces keep their own sections: only the terminal tells them apart.
+  const far = live(["idle", "main"]);
+  far.spaces.push({ id: "r", name: "box", machine: "d7l", tabs: [{ id: "rt", name: "tab 0", named: true }] });
+  far.panes.push({ pane: "rp", tab: "rt", cwd: "/srv/api", branch: "main" });
+  far.agents = [{ address: "d7l/t9", pane: "rp", space: "r", tab: "rt", status: "idle", title: "far" }];
+  const [there] = buildTasks({ repos: { "d7l:/srv/api": { root: "/srv/api", main: "/srv/api", slugs: ["acme/api"] } } }, far);
+  assert.deepEqual([own.notes.file, own.notes.key, own.notes.section], ["api.md", "t0", "t0"]);
+  // A terminal on another computer is named no differently there: the machine is no part of its section.
+  assert.deepEqual([there.notes.file, there.notes.key, there.notes.section], ["box.md", "t9", "t9"]);
 });
 
 test("the most pressing agent decides: one that needs you, then one working, then In review", () => {

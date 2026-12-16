@@ -132,7 +132,8 @@ function cycleTasks(cx) {
   cx?.notify?.();
 }
 
-// A tab's own section of the space's notes file ("## <tab>"), or the whole file for an issue's notes, without its title.
+// A terminal's own section of the space's notes file ("## <terminal>"), or the whole file for an issue's notes,
+// without its title.
 function notesSection(text, section) {
   if (!text) return "";
   if (!section) return text.replace(/^# .*\n?/, "").trim();

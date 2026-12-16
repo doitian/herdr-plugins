@@ -374,7 +374,11 @@ repo: on this computer, else on another one that can be reached, where they then
 in the repo, in `.agents/tasks/` (added to
 `.git/info/exclude`): `<ISSUE>.md` for a Linear or Jira issue (also once the issue is finished and no longer
 listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHub issue or review, else
-`<space>.md` with a `## <tab>` section. The Notes section shows the file's Markdown, and Description the issue's,
+`<space>.md` with a `## <terminal>` section, the agent's terminal id (`t42`), without its machine: `hc` never hands
+an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
+another agent's, and the same file read from another computer names the terminal the same. A resumed agent is a new
+terminal, so its notes start in a section of their own; the old section stays in the file. The Notes section shows
+the file's Markdown, and Description the issue's,
 as rich text: headings, lists, checkboxes, code and links.
 
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is

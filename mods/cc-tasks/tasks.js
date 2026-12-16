@@ -135,9 +135,12 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 
 // Where a task's notes and summary live, in the repo of its first agent in one, one on this computer before one on a
 // machine that can be reached (`machine` then names it): <repo>/.agents/tasks/<ISSUE>.md for an issue or PR, else
-// <space>.md with a "## <tab>" section. null without such an agent. A closed agent's folder counts too: the notes are
-// the task's, and its worktree may still be there. A branch named after an issue that is no longer listed (finished,
-// or out of the sprint) keeps that issue's file: `teams` are the known key prefixes ("eng", "sc").
+// <space>.md with a "## <terminal>" section, named by the terminal's own id ("t42"), not the machine it runs on,
+// which a Herdr window there would name differently: `hc` never hands an id to a second terminal, so a tab renamed,
+// or a tab closed and another opened in its place, can neither take its notes nor lend them. null without such an
+// agent. A closed agent's folder counts too: the notes are the task's, and its worktree may still be there. A branch
+// named after an issue that is no longer listed (finished, or out of the sprint) keeps that issue's file: `teams` are
+// the known key prefixes ("eng", "sc").
 function notesOf(agents, item, teams) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root);
   if (!lead) return null;
@@ -150,7 +153,8 @@ function notesOf(agents, item, teams) {
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
   if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, section: null, heading: id }; }
-  return { ...base, key: `${slug(lead.spaceName)}--${slug(lead.tabName)}`, file: `${slug(lead.spaceName)}.md`, section: lead.tabName, heading: lead.spaceName };
+  const terminal = String(lead.address).split("/").pop();
+  return { ...base, key: slug(terminal), file: `${slug(lead.spaceName)}.md`, section: terminal, heading: lead.spaceName };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");

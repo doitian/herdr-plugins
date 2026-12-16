@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Task notes and summaries for the Tasks panel. Files live in <repo>/.agents/tasks/ (kept out of git via info/exclude):
 //   <ISSUE>.md               your notes, for work on a Linear or Jira issue's branch
-//   <space>.md, "## <tab>"   the same without an issue: one file per space, a section per tab
+//   <space>.md               the same without an issue: one file per space, a section per terminal ("## t42")
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
 //
 //   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading, on}
