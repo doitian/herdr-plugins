@@ -391,14 +391,14 @@ function markedList(notes) {
 const GLYPH = { open: "☐", ticked: "✓" };
 
 // What opens a Resources row, a link's or an item's alike: one thing in the row's one column. A check box fills it with
-// its mark, and a row that names a link with the site's icon — `link` for a site with none of its own — so the two never
-// share the column and a check item that also links shows its box or tick alone. An item that neither ticks nor links
-// leads with nothing, its column held empty, and a link's row always has its icon.
+// its mark, and a row that names a link with the site's icon, so the two never share the column and a check item that also
+// links shows its box or tick alone. A site with no icon of its own leaves the column empty, as does an item that neither
+// ticks nor links, and the column is then held as a spacer so the text stands at one x.
 export function rowLead(row) {
   // An item carries the runs it reads from; a link's row has only its own text and the site it goes to.
   const item = Array.isArray(row?.segments);
   if (item && typeof row.checked === "boolean") return { mark: row.checked ? GLYPH.ticked : GLYPH.open };
-  const icon = item ? (row.link ? row.link.site ?? "link" : null) : row?.site ?? "link";
+  const icon = (item ? row.link?.site : row?.site) ?? null;
   return icon ? { icon } : null;
 }
 
