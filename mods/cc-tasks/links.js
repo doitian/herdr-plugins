@@ -387,6 +387,24 @@ function markedList(notes) {
   };
 }
 
+// The two marks an item's check box shows, one still to get and one ticked.
+const GLYPH = { open: "☐", ticked: "✓" };
+
+// What opens a Resources row, a link's or an item's alike: `column` is the site whose icon fills the one column the row's
+// text stands after, `null` where a spacer holds that column for an item that names no link, and `glyph` is the check
+// box's mark, outside any column — a row draws it in the strip beside that column instead of a slot of its own — so a
+// box, a tick and no glyph leave the icon and the text where they are.
+export function rowLead(row) {
+  // An item carries the runs it reads from; a link's row has only its own text and the site it goes to.
+  if (Array.isArray(row?.segments)) {
+    return {
+      column: row.link ? row.link.site ?? "link" : null,
+      glyph: typeof row.checked === "boolean" ? (row.checked ? GLYPH.ticked : GLYPH.open) : null,
+    };
+  }
+  return { column: row?.site ?? "link", glyph: null };
+}
+
 // The Resources rows of a task: every link its description names, then every item of the notes' marked list that points
 // somewhere new, in that order. A description cc-sync keeps is cut at 600 characters, so a bare URL that runs to its end
 // may be half of one. `text` is the notes without the marker's block, which is shown here rather than in the notes.

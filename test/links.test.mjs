@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linksIn, resourcesIn, siteOf } from "../mods/cc-tasks/links.js";
+import { linksIn, resourcesIn, rowLead, siteOf } from "../mods/cc-tasks/links.js";
 
 const url = (text) => `https://${text}`;
 
@@ -304,6 +304,45 @@ test("a checked item keeps its ✓ beside the text it reads from behind the chec
   assert.equal(item.checked, true);
   assert.equal(says(item), "shipped PR");
   assert.deepEqual(opens(item), [["PR", "https://example.com/1"]]);
+});
+
+test("every Resources row holds the one icon column, and a check box's glyph no column of its own", () => {
+  const { links, items } = resourcesIn("[PR](https://github.com/o/r/pull/1)", marked(
+    "- plain https://example.com/1",
+    "- [ ] open",
+    "- [x] done [PR](https://github.com/o/r/pull/2)",
+    "- no link at all",
+  ));
+  assert.deepEqual([...links, ...items].map(rowLead), [
+    // A description link, its site's icon in the column.
+    { column: "github", glyph: null },
+    // An item's column is the icon of the link it names first, `link` for a site with none of its own, and held by a
+    // spacer where it names no link: the same column either way, so its presence moves no text.
+    { column: "link", glyph: null },
+    { column: null, glyph: "☐" },
+    { column: "github", glyph: "✓" },
+    { column: null, glyph: null },
+  ]);
+});
+
+test("a box or a tick leaves a row's column where a plain item keeps it", () => {
+  const one = (line) => rowLead(resourcesIn("", marked(line)).items[0]);
+  const plain = one("- see [PR](https://github.com/o/r/pull/1)");
+  const open = one("- [ ] see [PR](https://github.com/o/r/pull/1)");
+  const ticked = one("- [x] see [PR](https://github.com/o/r/pull/1)");
+  assert.deepEqual([open.column, ticked.column], [plain.column, plain.column]);
+  assert.deepEqual([plain.glyph, open.glyph, ticked.glyph], [null, "☐", "✓"]);
+});
+
+test("an item that reads as nothing keeps its check box, and its row a line to hold it", () => {
+  const one = (line) => resourcesIn("", marked(line)).items[0];
+  const shot = one("- [x] ![shot](https://example.com/a.png)");
+  // An image alone is no reading and no link: the row is its check box and nothing else, which is the row whose line it
+  // still has to have, the glyph being out of the flow.
+  assert.deepEqual([shot.segments, shot.link], [[], null]);
+  assert.deepEqual(rowLead(shot), { column: null, glyph: "✓" });
+  assert.deepEqual(rowLead(one("- [ ]")), { column: null, glyph: "☐" });
+  assert.deepEqual(rowLead(one("- ![shot](https://example.com/a.png)")), { column: null, glyph: null });
 });
 
 test("an item's first link is the one its icon shows, and an item without one has none", () => {
