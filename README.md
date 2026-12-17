@@ -413,6 +413,23 @@ The marker line and the list both leave the notes, so what is left reads as if t
 mark nothing take nothing: their lists stay in the notes, and Resources holds only the Description's links. A link
 given no text of its own shows the page's title, fetched in the background once.
 
+With `notes.documents` on, the notes are Linear documents instead of files, and no file is made. A Linear issue's
+notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
+organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
+document named after its project (its key's prefix when the issue carries no project name), a GitHub issue's or review's
+under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
+space, its own named by the terminal's id (`t42`). **Open in Linear** opens the document in Linear, where it is written;
+the Notes section shows it as it was read, once a minute while the task is shown and after anything that acts on it, and
+Resources reads the list it marks as a file's would be. A terminal with no document of its own yet is offered the ones
+under its space's document instead, the one written last first, and the one picked is renamed for this terminal; another
+agent of the space's documents are not offered. A document deleted in Linear has no notes to read, and **Open in Linear**
+makes one afresh. **Notes** in Properties copies the document's address, which is what a terminal can be given, and
+Summarize reads the document's text as it reads a file's. `notes.documents.team` is the Linear team the documents live
+in — its key, `"SOL"` — and Notes says so where it is missing rather than making notes nowhere; so does a team, an issue
+or a document the API key can't see, and Linear being unreachable. Turning the setting on leaves the files already in
+`.agents/tasks/` where they are, and turns them off: the panel reads documents from then on. Turning it off reads the
+files again, and the documents stay in Linear.
+
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
   that computer once that space is gone, and close the same way there: that computer's shell is asked once, with
@@ -539,7 +556,9 @@ private temporary file and renamed into place, so a write that fails (a full dis
 `command-center.json` that is a symlink is left as it is: the install names it and fails rather than writing through it,
 since the file it edits is the one Herdr reads, and the same goes for a copy path that is a symlink or is the settings
 file itself. A symlinked app home folder is fine. A file that doesn't parse is left as it is, named but never quoted,
-and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see only whether a source is ready.
+and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see only whether a source is ready. The one
+other reader is `cc-task.mjs`, a program the panel runs rather than a mod in it, which reads `linear.apiKey` from the
+file for the notes it keeps in Linear documents: nothing of the key reaches shared state or another computer.
 
 | Key | Default | |
 |---|---|---|
@@ -549,6 +568,7 @@ and the sidebar says so. Tokens stay in this file: mods other than `cc-sync` see
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
+| `notes.documents` | `{ "enabled": false, "team": "" }` | keep the notes in Linear documents instead of the files in `.agents/tasks/`, the documents of the team `team` names (its key, `"SOL"`): see Notes and summary |
 | `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |

@@ -403,7 +403,15 @@ a summary of its agent's work.
   terminal's folder — the `cwd` of `panes()`' pane for the `pane` `focused()` names — while the notes are inside it, the
   test being a path prefix after both sides are spelled with `/` (`/repo/tasks-x` is not inside `/repo/tasks`) and
   without case on a Windows path; the text keeps the spelling the root has. No focused terminal, no `cwd` or notes
-  outside it: the whole path, as before. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  outside it: the whole path, as before. Notes kept in Linear documents instead (`notes.documents`) are `docs.js`:
+  `docOf` names the document a task's notes are in — the document titled `notes` in a Linear issue, else a child
+  document under the organization's (a Jira project's name, a GitHub owner, a space's name) — and Linear's GraphQL API
+  is called from here with `linear.apiKey`, read from the same settings file: shared state still carries no token.
+  `notes` makes the documents as they are needed, or offers a terminal with none of its own the child documents of its
+  space and renames the one picked into place; `docread` reads one without making anything, and is what the panel shows
+  each minute and after each action. A document opens in Linear, not in the editor, and the prompt the Properties row
+  copies is the document's address. `test/fake-linear.mjs` answers these queries in the tests (`--import`ed ahead of
+  cc-task.mjs), so no test reaches the real API. Each AI job — a task's summary, a ticket draft, an agent's first message, a
   branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
   (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
   or `opencode run --archived`), Claude Code with Haiku when nothing is set.
