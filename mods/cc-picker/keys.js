@@ -41,7 +41,6 @@ export function bindPicker(keys, { platform, key: ownedKey = null, picker: owned
   const key = pickerKey(platform);
   let fallback = ownedPicker;
   let taken = null;
-  const free = (name) => !global[name] || global[name] === PICKER;
   // A key another platform's install recorded taking does nothing here: it goes back, with the fallback Herdr's picker
   // was moved to — never on its own, and never a key no install recorded taking.
   for (const name of PICKER_KEYS.filter((each) => each !== key)) {
@@ -52,10 +51,14 @@ export function bindPicker(keys, { platform, key: ownedKey = null, picker: owned
   }
   const held = global[key];
   if (platform !== "darwin") {
-    // Herdr's picker on those platforms keeps the key it has; only this key changes.
-    if (free(key)) { global[key] = PICKER; taken = key; said.push(`${key} opens cc-picker`); }
-    else if (held === PICKER && ownedKey === key) taken = key;
-    else said.push(left(key, held));
+    // Herdr's picker on those platforms keeps the key it has; only this key changes, and only where it is unset. A key
+    // that already holds this mod's action may be the person's own, and is claimed only with a record that says it
+    // isn't.
+    if (!held) { global[key] = PICKER; taken = key; said.push(`${key} opens cc-picker`); }
+    else if (held === PICKER) {
+      if (ownedKey === key) taken = key;
+      said.push(`${key} opens cc-picker`);
+    } else said.push(left(key, held));
     noteAlias(keys, key, said);
     return { said, fallback, taken };
   }
@@ -83,7 +86,7 @@ export function bindPicker(keys, { platform, key: ownedKey = null, picker: owned
     global[key] = PICKER;
     taken = key;
     said.push(`${key} opens cc-picker, Herdr's picker is on ${FALLBACK}`);
-  } else if (free(FALLBACK)) {
+  } else if (!global[FALLBACK]) {
     global[FALLBACK] = HERDR_PICKER;
     fallback = FALLBACK;
     global[key] = PICKER;

@@ -96,6 +96,16 @@ test("macOS: a second install changes nothing, and still owns the key and fallba
   assert.equal(again.taken, "cmd-p");
 });
 
+test("Windows and Linux: a Ctrl+Shift+K already this mod's is claimed only when an install recorded taking it", () => {
+  // Written by hand, with no install behind it: claiming it would let a failed update or an uninstall delete it.
+  const theirs = { global: { "ctrl-shift-k": PICKER } };
+  const { taken } = bindPicker(theirs, { platform: PC });
+  assert.equal(taken, null);
+  assert.equal(theirs.global["ctrl-shift-k"], PICKER);
+  const ours = { global: { "ctrl-shift-k": PICKER } };
+  assert.equal(bindPicker(ours, { platform: PC, key: "ctrl-shift-k" }).taken, "ctrl-shift-k");
+});
+
 test("macOS: a ⌘P already this mod's is claimed only when an install recorded taking it", () => {
   // The person may have bound it themselves, with no install behind it: then nothing here is this installer's to give
   // back later, so it records nothing.
@@ -103,6 +113,16 @@ test("macOS: a ⌘P already this mod's is claimed only when an install recorded 
   assert.equal(bindPicker(theirs, { platform: MAC }).taken, null);
   const ours = { global: { "cmd-p": PICKER } };
   assert.equal(bindPicker(ours, { platform: MAC, key: "cmd-p" }).taken, "cmd-p");
+});
+
+test("macOS: a fallback key that holds this mod's own action is not taken over either", () => {
+  // However it came to hold it, that key is the person's to keep; Herdr's picker stays on ⌘P rather than onto it.
+  const keys = { global: { "cmd-p": HERDR_PICKER, "cmd-alt-p": PICKER } };
+  const { said, fallback, taken } = bindPicker(keys, { platform: MAC });
+  assert.deepEqual(keys.global, { "cmd-p": HERDR_PICKER, "cmd-alt-p": PICKER });
+  assert.equal(fallback, null);
+  assert.equal(taken, null);
+  assert.match(said.join("\n"), /cmd-alt-p is already bound to mod\.open:cc-picker/);
 });
 
 test("macOS: a fallback the person already had is not claimed, and a round trip leaves it", () => {
@@ -247,6 +267,28 @@ test("an update that fails takes the key back off the mod it no longer loads", {
   assert.equal(keys(app).global["cmd-q"], "app.quit");
   assert.match(said, /cc-picker didn't check, so its key goes back/);
   assert.equal(existsSync(join(app, KEYS_STATE)), false);
+});
+
+test("a hand-written Ctrl+Shift+K is not adopted, and neither a failed update nor an uninstall takes it", { skip: !POSIX || MAC }, () => {
+  // The Windows and Linux counterpart of the manual ⌘P case: no record, so nothing here is the installer's to undo.
+  const app = keysHome({ "ctrl-shift-k": PICKER, "cmd-q": "app.quit" });
+  assert.equal(install(app).status, 0);
+  assert.deepEqual(pickerKeysOf(app), { "cmd-p": undefined, "cmd-alt-p": undefined, "ctrl-shift-k": PICKER });
+  assert.equal(existsSync(join(app, KEYS_STATE)), false);
+  assert.notEqual(installFailing(app).status, 0);
+  assert.equal(keys(app).global["ctrl-shift-k"], PICKER);
+  assert.equal(uninstall(app).status, 0);
+  assert.equal(keys(app).global["ctrl-shift-k"], PICKER);
+  assert.equal(keys(app).global["cmd-q"], "app.quit");
+});
+
+test("a hand-written ⌘P is not adopted, and an uninstall takes it away from no one", { skip: !POSIX || !MAC }, () => {
+  const app = keysHome({ "cmd-p": PICKER, "cmd-q": "app.quit" });
+  assert.equal(install(app).status, 0);
+  assert.deepEqual(pickerKeysOf(app), { "cmd-p": PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
+  assert.equal(existsSync(join(app, KEYS_STATE)), false);
+  assert.equal(uninstall(app).status, 0);
+  assert.deepEqual(pickerKeysOf(app), { "cmd-p": PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
 });
 
 test("a fallback the person already had survives a full install and uninstall", { skip: !POSIX }, () => {
