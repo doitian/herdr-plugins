@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, readNotes, readState, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
+import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, nameOfMachine, terminalOf, NO_MACHINE, readNotes, readState, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
 import { answer } from "./fake-linear.mjs";
 
 const SETTINGS = { linear: { apiKey: "key" }, notes: { editor: "nvim", documents: { enabled: true, team: "SOL" } } };
@@ -55,22 +55,49 @@ test("a GitHub issue's notes go under its owner's document, an organization or a
   assert.deepEqual(docOf({ item: { provider: "github", identifier: "repo#1" } }), { parent: "GitHub", title: "repo#1" });
 });
 
-// An agent on no task has the space's document, and its own document under it named by its terminal: an id hc hands to
-// one terminal only, so that a resumed agent starts with notes of its own.
-test("an agent on no task has its space's document and its terminal's document under it", () => {
-  assert.deepEqual(docOf({ space: "api server", terminal: "t42" }), { parent: "api server", title: "t42" });
+// An agent on no task has the space's document, and its own document under it named by the machine it is on and its
+// terminal: an id hc hands to one terminal on one machine only, so the machine is what keeps two machines' t19s apart.
+test("an agent on no task has its space's document and its machine's terminal's document under it", () => {
+  const notes = { machine: "d7l", machines: { d7r: "d7l" } };
+  assert.deepEqual(docOf({ space: "api server", terminal: "t42", notes }), { parent: "api server", title: "d7l/t42" });
+  // Two machines that present as one: d7r's terminal has the title d7l's would, under the same space's document.
+  assert.deepEqual(docOf({ space: "api", terminal: "t19s", machine: "d7r", notes }), { parent: "api", title: "d7l/t19s" });
+  // A machine the map leaves out keeps the name hc gives it, and the map is one way: a name it gives is the title's.
+  assert.deepEqual(docOf({ space: "api", terminal: "t5", machine: "d9z", notes }), { parent: "api", title: "d9z/t5" });
+  assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "d7r"), "d7l");
+  assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "d7l"), "d7l");
+  assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "d9z"), "d9z");
   // An issue the branch names, with no item to say which tracker it is in: the key's prefix is its team or project —
   // and when the listed tasks say the prefix is Linear's, the issue's own document, so that a listed issue and a gone
   // one are the same notes.
   assert.deepEqual(docOf({ key: "SOL-7" }), { parent: "SOL", title: "SOL-7" });
   assert.deepEqual(docOf({ key: "SOL-7", provider: "linear" }), { issue: "SOL-7", title: "notes" });
-  assert.deepEqual(docOf({ key: "t42", space: "api", terminal: "t42" }), { parent: "api", title: "t42" });
+  assert.deepEqual(docOf({ key: "t42", space: "api", terminal: "t42", notes }), { parent: "api", title: "d7l/t42" });
   assert.equal(docOf({}), null);
 });
 
-test("a document is a terminal's own by its title, and a ticket's notes are not", () => {
-  assert.deepEqual(["t42", "t1b1", "t0"].filter(isTerminalTitle), ["t42", "t1b1", "t0"]);
-  assert.deepEqual(["SOL-12", "api-t42", "t", "T42", "", null].filter(isTerminalTitle), []);
+// This computer has no hc name of its own to fall back on, so the name it goes by is yours to set: without it the title
+// is not made, and the paths that would find or make the document say what to set, where the notes are.
+test("an agent on no task with no notes.machine says what to set, and asks Linear for nothing", async () => {
+  const broken = docOf({ space: "api", terminal: "t42" });
+  assert.deepEqual(broken, { parent: "api", title: "t42", problem: NO_MACHINE });
+  assert.match(NO_MACHINE, /notes\.machine/);
+  const api = linear();
+  try {
+    await assert.rejects(ensureNotes("key", { doc: broken, team: "SOL" }), /notes\.machine/);
+    await assert.rejects(readNotes("key", { doc: broken, team: "SOL" }), /notes\.machine/);
+    await assert.rejects(uploadNotes("key", { doc: broken, text: "notes\n", team: "SOL" }), /notes\.machine/);
+    assert.deepEqual(api.asked, []);
+  } finally { api.done(); }
+});
+
+test("a document is a terminal's own by its title, with its machine or, before machines named them, without", () => {
+  assert.deepEqual(["t42", "t1b1", "t0", "d7l/t42", "api/d7r/t0"].filter(isTerminalTitle),
+    ["t42", "t1b1", "t0", "d7l/t42", "api/d7r/t0"]);
+  assert.deepEqual(["SOL-12", "api-t42", "t", "T42", "d7l/", "nervosnetwork/fiber#931", "", null].filter(isTerminalTitle), []);
+  assert.deepEqual(terminalOf("d7l/t42"), { machine: "d7l", terminal: "t42" });
+  assert.deepEqual(terminalOf("t42"), { machine: null, terminal: "t42" });
+  assert.equal(terminalOf("d7l/SOL-12"), null);
 });
 
 test("the organization's document and the notes' child are made as they are needed, the child under the parent", async () => {
@@ -142,6 +169,27 @@ test("the picker offers terminal documents only, and a pick that is no longer on
     assert.deepEqual(tree(api.state), ["Acme", "Acme/ACME-2", "Acme/t7", "Acme/t42", "Acme/t42"]);
     // The picked document is still there under its own title, its notes untouched.
     assert.equal(api.state.documents.find((d) => d.id === "d3").title, "t7");
+  } finally { api.done(); }
+});
+
+// The offers are this terminal's machine's documents, or ones made before machines named them: another machine's
+// terminal document is another set of notes, and renaming it into this machine's title would take them away from it.
+test("a terminal's offers are its own machine's documents, and old ones with no machine, renamed into place", async () => {
+  const api = linear({ ...STATE(), documents: [
+    doc("d1", "api"),
+    doc("d2", "d7l/t7", { parentId: "d1" }),
+    doc("d3", "d7r/t8", { parentId: "d1" }),
+    doc("d4", "t9", { parentId: "d1" }),
+  ] });
+  const pick = { doc: { parent: "api", title: "d7l/t42" }, team: "SOL", pick: true };
+  try {
+    assert.deepEqual((await ensureNotes("key", pick)).offers.map((o) => o.title).sort(), ["d7l/t7", "t9"]);
+    // A document of another machine, even under the same space, is not this terminal's to take.
+    await assert.rejects(ensureNotes("key", { ...pick, from: "d3" }), /no longer one this terminal can take/);
+    // One made before machines named its title is taken, and takes this machine's title with this terminal's id.
+    const taken = await ensureNotes("key", { ...pick, from: "d4" });
+    assert.equal(taken.document.title, "d7l/t42");
+    assert.deepEqual(tree(api.state), ["api", "api/d7l/t7", "api/d7r/t8", "api/d7l/t42"]);
   } finally { api.done(); }
 });
 

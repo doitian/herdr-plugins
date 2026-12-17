@@ -196,6 +196,11 @@ test("the Notes row offers to make the document while Linear has none, and names
   // A read that failed is not a document that is missing: no action, and the place the notes go, as before.
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: false, url: null }),
     { value: "Solopreneur / SOL-12", makes: false });
+  // A document that cannot be named (an agent on no task and no notes.machine): the row says what to set, and its click
+  // reports the whole of it where the notes are.
+  const broken = { ...NOTE, doc: { parent: "api", title: "t42", problem: "notes.machine names no machine" } };
+  assert.deepEqual(notesRow(broken, "/Users/me/repo", { documents: true, missing: true }), { value: "Set notes.machine", makes: true });
+  assert.deepEqual(notesRow(broken, "/Users/me/repo", { documents: false, missing: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
   // Notes in files, and Linear's documents off: named as the prompt spells them, and copied.
   assert.deepEqual(notesRow(NOTE, "/Users/me/repo", { missing: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
   assert.deepEqual(notesRow(NOTE, null, { documents: false }), { value: "/Users/me/repo/.agents/tasks/SC-15153.md", makes: false });

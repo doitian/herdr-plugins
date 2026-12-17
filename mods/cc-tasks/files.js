@@ -76,11 +76,14 @@ export const promptOf = (n, cwd, doc = null) => {
 
 // The Notes row under Properties: the document's address once Linear has one, the place the notes go while it has not
 // been read, and, while Linear has no document for the task at all, the action that makes one — `makes`, so that the
-// row's click creates the document rather than copying the prompt. Files are named as the prompt spells them, and copy
-// as they always did: a file is made by the editor that opens it, not by this row.
-export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && missing
-  ? { value: "Create in Linear", makes: true }
-  : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+// row's click creates the document rather than copying the prompt. A document that cannot be named at all (an agent on
+// no task and no notes.machine) says so at the row, and its click reports what to set; files are named as the prompt
+// spells them, and copy as they always did: a file is made by the editor that opens it, not by this row.
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && n.doc?.problem
+  ? { value: "Set notes.machine", makes: true }
+  : documents && missing
+    ? { value: "Create in Linear", makes: true }
+    : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
 
 // What a `cc-task.mjs notes` answer means to the view that asked, whichever view it is: the documents of a space to pick
 // from (`offers`), the document to open (`open`), the file the editor opens (`file`), what went wrong (`error`), or —

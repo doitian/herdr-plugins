@@ -147,8 +147,9 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // notes go when settings keep them in Linear documents instead of these files (docs.js); `documents` is whether they
 // do, and `sources` which tracker a ticket's key prefix belongs to, for a ticket a branch names whose own item is no
 // longer listed. Notes kept in documents need no repo — an agent outside one has them — where files do, and `root` is
-// where a file or the summary goes.
-export function notesOf(agents, item, teams, { documents = false, sources = {} } = {}) {
+// where a file or the summary goes. `notes` is the settings' `notes`: the machine names a terminal's document title is
+// made of (docs.js's nameOfMachine).
+export function notesOf(agents, item, teams, { documents = false, sources = {}, notes = {} } = {}) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root)
     ?? (documents ? agents.find((a) => !a.offline) ?? agents[0] : null);
   // A listed issue keeps its notes in a Linear document with no agent on it at all: an issue's document is the issue's,
@@ -170,7 +171,7 @@ export function notesOf(agents, item, teams, { documents = false, sources = {} }
   }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
-    terminal, prefix: `${space}-`, legacy: `${space}.md`, doc: docOf({ space: lead.spaceName, terminal }) };
+    terminal, prefix: `${space}-`, legacy: `${space}.md`, doc: docOf({ space: lead.spaceName, terminal, machine: lead.machine, notes }) };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");

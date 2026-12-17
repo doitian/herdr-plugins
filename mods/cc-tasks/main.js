@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached } from "./files.js";
-import { docLabel, readState, uploadBody } from "./docs.js";
+import { docLabel, nameOfMachine, readState, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
 import { resourcesIn, rowLead } from "./links.js";
@@ -397,7 +397,7 @@ export default class Tasks extends View {
     const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
       ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
-      documents: Boolean(settings.notes?.documents?.enabled) },
+      documents: Boolean(settings.notes?.documents?.enabled), notes: settings.notes },
       { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
     this.remember(tasks, kept);
     return tasks;
@@ -778,13 +778,21 @@ export default class Tasks extends View {
   }
 
   // The notes files another agent of the same space is still working in: not ones a terminal with none of its own is
-  // offered to carry on with. An agent's notes are named by its terminal, whose id is the address after its last `/`:
-  // a file `api-t42.md`, or a document titled `t42` under its space's. `documents` is what the ask is about, which is
-  // the settings unless the Notes row's Create is asking: its answer cannot be files however the settings moved.
+  // offered to carry on with. The terminal that asks is not another agent: its own file, or the document it had before
+  // machines named them (`t42`), is its own to take. An agent's notes are named by its terminal, whose id is the address
+  // after its last `/`: a file `api-t42.md`, or a document under its space's, titled `t42` before machines named them and
+  // `d7l/t42` now. Both titles are named for a document, so that neither an old one nor a new one another agent works in
+  // is offered. `documents` is what the ask is about, which is the settings unless the Notes row's Create is asking: its
+  // answer cannot be files however the settings moved.
   notesInUse(n, documents = docOn()) {
     if (!n.prefix) return [];
-    const terminals = agents().filter((a) => a.space === n.agent.space).map((a) => String(a.address).split("/").pop());
-    return documents && n.doc ? terminals : terminals.map((t) => `${n.prefix}${t}.md`);
+    const terminals = agents().filter((a) => a.space === n.agent.space && String(a.address).split("/").pop() !== n.terminal)
+      .map((a) => String(a.address).split("/").pop());
+    if (!(documents && n.doc)) return terminals.map((t) => `${n.prefix}${t}.md`);
+    // A space is one machine's, so the name is the lead's: a document in use is this machine's terminal of that id, or
+    // the bare id of one made before machines named them.
+    const name = nameOfMachine(shared("cc.settings")?.notes, n.machine);
+    return terminals.flatMap((t) => (name ? [`${name}/${t}`, t] : [t]));
   }
 
   // An agent without a task whose own notes are not there yet, and whose space has some: the popup picks one to carry
