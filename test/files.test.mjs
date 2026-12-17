@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -61,6 +61,25 @@ test("notes are cached under the document's own identity, and the file's otherwi
   // Off, the file's own key, as before.
   assert.equal(notesCacheId(alice, false, "SOL"), "d9l:/code/repo/.agents/tasks/api-1");
   assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/api-1");
+});
+
+// A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead
+// agent works in. The notes of one document stay the same document whichever checkout that is; the summary is that
+// checkout's, and a lead with none has none — so the pane never shows, or offers Clear for, a summary left behind.
+test("a summary is keyed by its checkout, apart from the notes it goes with", () => {
+  const doc = { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" };
+  const at = (root, machine = null) => ({ ...REMOTE, root, machine, key: "fiber-931", doc });
+  const a = at("/code/a"), b = at("/code/b"), none = at(null);
+  assert.equal(notesCacheId(a, true, "SOL"), notesCacheId(b, true, "SOL"));
+  assert.equal(notesCacheId(none, true, "SOL"), notesCacheId(a, true, "SOL"));
+  assert.notEqual(summaryCacheId(a), summaryCacheId(b));
+  assert.equal(summaryCacheId(none), null);
+  assert.equal(summaryCacheId(a), ":/code/a/.agents/tasks/.summary/fiber-931");
+  // The same folder on another computer is another checkout of another summary.
+  assert.notEqual(summaryCacheId(a), summaryCacheId(at("/code/a", "d9l")));
+  // Notes in files keep the file's own key, machine and all, as they always had.
+  assert.equal(notesCacheId(a), ":/code/a/.agents/tasks/fiber-931");
+  assert.equal(notesCacheId(at("/code/a", "d9l")), "d9l:/code/a/.agents/tasks/fiber-931");
 });
 
 test("a summary is cleared on the machine it is on", () => {

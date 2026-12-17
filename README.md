@@ -429,9 +429,10 @@ refused with the reason instead of being renamed or replaced. A document deleted
 **Open in Linear** makes one afresh; a document cleared there is simply empty. **Notes** in Properties copies the
 document's address, which is what a terminal can be given, and Summarize reads the document when you press it — the text
 as it stands, not what the panel last showed — so a document it can't read stops the summary with Linear's words. A
-task whose document was never made has no developer notes yet, and is summarized over its work alone. Notes
-kept in documents need no git repo: an agent in none has them. A summary does need one, since it is kept beside the
-repo's notes, and the Summary section says so. `notes.documents.team` is the Linear team the documents live
+task whose document was never made has no developer notes yet, and is summarized over its work alone. The summary
+itself is the lead agent's checkout's, as it always was: a lead that moves to another checkout shows that checkout's
+summary, and none until it writes one. Notes kept in documents need no git repo: an agent in none has them. A summary
+does need one, since it is kept beside the repo's notes, and the Summary section says so. `notes.documents.team` is the Linear team the documents live
 in — its key, `"SOL"` — and Notes says so where it is missing rather than making notes nowhere; so does a team, an issue
 or a document the API key can't see, and Linear being unreachable. Turning the setting on leaves the files already in
 `.agents/tasks/` where they are, and turns them off: the panel reads documents from then on. Turning it off reads the

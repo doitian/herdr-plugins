@@ -22,6 +22,12 @@ export const notesCacheId = (n, documents = false, team = "") => documents && n.
   ? `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
   : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.key}`;
 
+// A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead agent
+// works in, so it is keyed by that file — its root and machine — and separately from the notes, whose notes kept in a
+// Linear document outlive any checkout. A task with no repo has no summary at all. A lead that moves to another
+// checkout is another summary, and the pane never shows, or offers Clear for, the one left behind.
+export const summaryCacheId = (n) => (n?.root ? `${n.machine ?? ""}:${n.root}/.agents/tasks/.summary/${n.key}` : null);
+
 export const clearArgs = (n) => ({ root: n.root, key: n.key, on: n.machine ?? null });
 
 // `/` on every OS, and not the separator this computer joins a path with: a Windows root comes with backslashes, and a

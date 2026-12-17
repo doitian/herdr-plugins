@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId } from "./files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "./files.js";
 import { docLabel, readState } from "./docs.js";
 import { resourcesIn, rowLead } from "./links.js";
 
@@ -330,6 +330,8 @@ export default class Tasks extends View {
     this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); cx.notify(); });
     this.scroll = ScrollHandle.new();
     this.files = {};
+    // A task's summary is its checkout's, so it is kept apart from its notes (files.js's summaryCacheId).
+    this.summaries = {};
     this.watching = new Set();
     // A bare link's page title, by URL: "" for a page that has none. Fetched once, four at a time.
     this.titles = {};
@@ -340,6 +342,7 @@ export default class Tasks extends View {
     this.message = {};
     cx.timer.every(60_000, (cx) => {
       for (const k of Object.keys(this.files)) if (this.files[k].on || this.files[k].doc) this.files[k].stale = true;
+      for (const k of Object.keys(this.summaries)) if (this.summaries[k].on || this.summaries[k].doc) this.summaries[k].stale = true;
       cx.notify();
     });
     // A parent change the list has yet to show, while one waits: once it does, both parents' stages follow it.
@@ -489,18 +492,24 @@ export default class Tasks extends View {
     }
   }
 
-  // Notes and summary of a task, read once and again whenever its folder changes. Another computer's folder can't be
-  // watched: it is read again each minute and after each job run on it from here. Notes kept in a Linear document have
-  // no folder to watch, and are read from Linear again each minute and after each action.
+  // Notes of a task, read once and again whenever its folder changes. Another computer's folder can't be watched: it
+  // is read again each minute and after each job run on it from here. Notes kept in a Linear document have no folder to
+  // watch, and are read from Linear again each minute and after each action. The summary is read apart from them: it
+  // belongs to the checkout, not to the notes.
   load(cx, n) {
     const dir = n.root ? `${n.root}/.agents/tasks` : null, doc = docOn() && n.doc ? n.doc : null;
+    this.summaryOf(cx, n);
+    // A repo with the notes in files is watched for them; one whose notes are documents is watched for nothing, and its
+    // summary is read again a minute after the last read instead (the timer), so that no `.agents/tasks/` is made in a
+    // repo that never had one.
     if (!doc && dir && !n.machine && !this.watching.has(dir)) {
       this.watching.add(dir);
       cx.spawn(async (cx) => {
         for (;;) {
           // A repo with no notes folder yet can't be watched: look again in a while rather than at once.
           if (!(await watchFolder(dir).then(() => true, () => false))) await cx.sleep(30_000);
-          for (const k of Object.keys(this.files)) if (this.files[k].dir === dir && !this.files[k].on) delete this.files[k];
+          for (const k of Object.keys(this.files)) if (this.files[k].dir === dir && !this.files[k].on && !this.files[k].doc) delete this.files[k];
+          for (const k of Object.keys(this.summaries)) if (this.summaries[k].dir === dir && !this.summaries[k].on) delete this.summaries[k];
           cx.notify();
         }
       });
@@ -511,29 +520,45 @@ export default class Tasks extends View {
     if (had && !had.stale && Boolean(had.doc) === Boolean(doc)) return had;
     this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false };
     cx.spawn(async (cx) => {
-      const [json, docRead] = await Promise.all([
-        dir ? readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null) : null,
-        doc ? this.readDoc(doc) : null,
-      ]);
-      let summary = null;
-      try { summary = json ? JSON.parse(json) : null; } catch {}
+      const docRead = doc ? await this.readDoc(doc) : null;
       // A read that failed keeps the notes it last had, with what went wrong beside them; a document cleared in Linear
       // is no notes at all, and one that left Linear says so.
       if (doc) {
         const state = readState(had, docRead), raw = state.raw === null ? had?.raw ?? "" : state.raw;
-        this.files[id] = { ...this.files[id], dir, on, summary, doc: true, raw, notes: notesBody(raw),
+        this.files[id] = { ...this.files[id], dir, on, doc: true, raw, notes: notesBody(raw),
           url: state.url, error: state.error, gone: state.gone };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
         const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-        this.files[id] = { dir, on, summary, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
+        this.files[id] = { dir, on, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
       } else {
-        this.files[id] = { dir, on, summary, notes: "" };
+        this.files[id] = { dir, on, notes: "" };
       }
       cx.notify();
     });
     return this.files[id];
+  }
+
+  // The summary the task has in its checkout, read from `<root>/.agents/tasks/.summary/<key>.json` of the machine the
+  // lead agent is on, and kept under that file (files.js's summaryCacheId): a lead that moves to another checkout has
+  // another summary, and a task with no repo has none. What it last had is shown until the read is done.
+  summaryOf(cx, n) {
+    const id = summaryCacheId(n);
+    if (!id) return null;
+    const dir = `${n.root}/.agents/tasks`, on = n.machine ?? null, had = this.summaries[id];
+    if (had && !had.stale) return had.summary;
+    if (!had?.reading) {
+      this.summaries[id] = { ...had, dir, on, doc: Boolean(docOn() && n.doc), reading: true, stale: false };
+      cx.spawn(async (cx) => {
+        const json = await readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null);
+        let summary = null;
+        try { summary = json ? JSON.parse(json) : null; } catch {}
+        this.summaries[id] = { dir, on, doc: Boolean(docOn() && n.doc), summary, stale: false };
+        cx.notify();
+      });
+    }
+    return had?.summary ?? null;
   }
 
   // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here: the document is Linear's own, so
@@ -584,6 +609,7 @@ export default class Tasks extends View {
         else if (said) this.message[id] = { text: said, error: true, command };
       } else if (said) this.message[id] = { text: said, error: r.code !== 0, command };
       delete this.files[id];
+      delete this.summaries[summaryCacheId(n)];
       cx.notify();
     });
   }
@@ -1540,7 +1566,7 @@ export default class Tasks extends View {
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
     const cwd = focusedCwd();
-    const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[filesId(n)], said = n && this.message[filesId(n)];
+    const files = n ? this.load(cx, n) : null, s = n ? this.summaryOf(cx, n) : null, busy = n && this.running[filesId(n)], said = n && this.message[filesId(n)];
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
