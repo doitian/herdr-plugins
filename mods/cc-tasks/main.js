@@ -22,6 +22,7 @@ import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "./files.js";
 import { docLabel, readState } from "./docs.js";
+import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { resourcesIn, rowLead } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -579,8 +580,19 @@ export default class Tasks extends View {
   copyPrompt(n, cx) {
     const doc = docOn() && n.doc ? { ...n.doc, url: this.files[filesId(n)]?.url ?? null } : null;
     cx.write_to_clipboard(promptOf(n, focusedCwd(), doc));
-    this.message[filesId(n)] = { text: "Copied the prompt.", command: "prompt" };
-    cx.notify();
+    this.say(cx, n, "Copied the prompt.", { command: "prompt" });
+  }
+
+  // What the details panel says after an action it took there, kept with when it was said: a confirmation is taken
+  // away once its moment has passed, a failure stays until another action on that task replaces it (notice.js).
+  say(cx, n, text, { error = false, command }) {
+    const id = filesId(n), at = Date.now();
+    this.message[id] = { text, error, command, at };
+    if (error) return;
+    cx.spawn(async (cx) => {
+      await cx.sleep(CONFIRM_MS);
+      if (this.message[id]?.at === at) { delete this.message[id]; cx.notify(); }
+    });
   }
 
   // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file before the editor
@@ -604,10 +616,10 @@ export default class Tasks extends View {
         let made = null;
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no file to open */ }
         if (made?.offers?.length) this.offerNotes(n, made.offers);
-        else if (r.code === 0 && made?.doc) this.openDoc(n, made.doc);
+        else if (r.code === 0 && made?.doc) this.openDoc(cx, n, made.doc);
         else if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
-        else if (said) this.message[id] = { text: said, error: true, command };
-      } else if (said) this.message[id] = { text: said, error: r.code !== 0, command };
+        else if (said) this.say(cx, n, said, { error: true, command });
+      } else if (said) this.say(cx, n, said, { error: r.code !== 0, command });
       delete this.files[id];
       delete this.summaries[summaryCacheId(n)];
       cx.notify();
@@ -637,10 +649,10 @@ export default class Tasks extends View {
   }
 
   // Opens a Linear document in the browser, which is where one is written: a document's own address, and nothing else.
-  openDoc(n, doc) {
+  openDoc(cx, n, doc) {
     const url = /^https?:\/\//i.test(String(doc?.url ?? "")) ? doc.url : null;
     if (url) return browse(url);
-    this.message[filesId(n)] = { text: "Linear gave the notes document no address to open.", error: true, command: "notes" };
+    this.say(cx, n, "Linear gave the notes document no address to open.", { error: true, command: "notes" });
     return null;
   }
 
@@ -683,7 +695,7 @@ export default class Tasks extends View {
       }
       let made = null;
       try { made = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { /* not JSON: a file was made */ }
-      if (made?.doc) this.openDoc(n, made.doc);
+      if (made?.doc) this.openDoc(cx, n, made.doc);
       else await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
     });
   }
@@ -1566,12 +1578,14 @@ export default class Tasks extends View {
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
     const cwd = focusedCwd();
-    const files = n ? this.load(cx, n) : null, s = n ? this.summaryOf(cx, n) : null, busy = n && this.running[filesId(n)], said = n && this.message[filesId(n)];
+    const files = n ? this.load(cx, n) : null, s = n ? this.summaryOf(cx, n) : null, busy = n && this.running[filesId(n)],
+      said = n ? noticeShown(this.message[filesId(n)], Date.now()) : null;
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
     const canSum = Boolean(n?.root);
-    // A message names the command that left it, and is shown under the section that command belongs to.
+    // A notice names the command that left it, and is shown at the row or under the section that command is in: the
+    // prompt is copied from the Properties row that names the notes, so that is where it is confirmed.
     const noteSaid = said?.command === "notes" ? said : null, promptSaid = said?.command === "prompt" ? said : null;
     const sumSaid = said && !noteSaid && !promptSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
@@ -1610,15 +1624,20 @@ export default class Tasks extends View {
     const sub = (text) => div().pt(4).text_size(10.5).font_medium().text_color(t.dim).child(text);
     // Name left, value right. A row whose value opens a page says so in `accent`; one that acts here keeps the value's
     // own colour and takes the hover of the rows that act without browsing, and its whole row takes the click — its
-    // name and the gap beside it are part of what you point at.
-    const property = (name, value, href, click) => h_flex().gap(10).text_size(12)
-      .when(Boolean(click), (el) => el.cursor_pointer().tooltip("Copy the prompt").hover((s) => s.opacity(0.75))
-        .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
-      .child(div().flex_none().text_color(t.dim).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_right()
-        .when(Boolean(href), (el) => el.text_color(t.accent).cursor_pointer().tooltip(href).hover((s) => s.opacity(0.75))
-          .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
-        .child(value));
+    // name and the gap beside it are part of what you point at. What the click said of itself is a line of its own under
+    // the value it copied, aligned with it, so the row's value stays where it was and the confirmation is under the row
+    // it belongs to.
+    const property = (name, value, href, click, confirm = null) => v_flex().gap(2)
+      .child(h_flex().gap(10).text_size(12)
+        .when(Boolean(click), (el) => el.cursor_pointer().tooltip("Copy the prompt").hover((s) => s.opacity(0.75))
+          .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
+        .child(div().flex_none().text_color(t.dim).child(name))
+        .child(div().flex_1().min_w(0).truncate().text_right()
+          .when(Boolean(href), (el) => el.text_color(t.accent).cursor_pointer().tooltip(href).hover((s) => s.opacity(0.75))
+            .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
+          .child(value)))
+      .when(Boolean(confirm), (el) => el.child(h_flex().child(div().flex_1())
+        .child(div().text_size(11.5).text_color(t.done).child(confirm.text))));
 
     // With one agent, linking it to a task is offered in the heading; with several, by a right click on one.
     const start = [
@@ -1726,7 +1745,7 @@ export default class Tasks extends View {
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
       item?.repo && ["Repo", item.repo], item?.author && ["Author", item.author],
       // The notes, as the line the row copies spells the file: relative to this terminal's folder while it is inside it.
-      n && ["Notes", docOn() && n.doc ? (files?.url ?? docLabel(n.doc)) : promptPath(n, cwd), null, (cx) => this.copyPrompt(n, cx)],
+      n && ["Notes", docOn() && n.doc ? (files?.url ?? docLabel(n.doc)) : promptPath(n, cwd), null, (cx) => this.copyPrompt(n, cx), promptSaid],
     ].filter(Boolean);
 
     return v_flex().id("cc-task-details").flex_1().min_h(0).overflow_y_scrollbar()
@@ -1798,7 +1817,6 @@ export default class Tasks extends View {
           // A document that can't be read says why, beside the notes it last had; one that left Linear says so.
           ...(files?.error ? [div().text_size(11.5).text_color(t.blocked).child(files.error)] : []),
           ...(files?.gone ? [div().text_size(11.5).text_color(t.working).child("The document is no longer in Linear. Open in Linear makes a new one.")] : []),
-          ...(promptSaid ? [div().text_size(11.5).text_color(t.dim).child(promptSaid.text)] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
@@ -1845,6 +1863,6 @@ export default class Tasks extends View {
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
       // The id stays `links`: it is the key this section's fold state is stored under.
       .when(resourceRows.length > 0, (el) => el.child(section("links", "Resources", resourceRows.length, [], resourceRows, true)))
-      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click]) => property(name, value, href, click)))));
+      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click, confirm]) => property(name, value, href, click, confirm)))));
   }
 }
