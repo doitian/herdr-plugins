@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
+import { bindPicker, pickerKey, unbindPicker } from "./mods/cc-picker/keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
@@ -33,6 +34,11 @@ const bindings = (keys) => ({
   global: { [keys.menu]: "mod.open:cc-new-menu" },
 });
 const KEYS = bindings(KEY), OTHER_KEYS = bindings(OTHER_KEY);
+// The picker mod's key is written last, once the mod is installed and its check passed. What that install took — the key
+// it bound, and a fallback Herdr's picker was moved to — is recorded here, so an uninstall, or an update that fails,
+// gives back only what this installer actually took.
+const KEYS_STATE = join(app, "command-center-keys.json");
+const PICKER_MOD = "cc-picker";
 // Windows and Linux first had the toggle on Alt+Shift+T and the menu on Alt+T.
 const OLD_PC_KEYS = [
   [KEY_SECTION, "alt-shift-t", "cc-tasks.toggle"],
@@ -66,6 +72,30 @@ function editKeys(add) {
   for (const [section, wanted] of Object.entries(OTHER_KEYS)) bindKeys(keys, section, wanted, false);
   for (const [section, wanted] of Object.entries(KEYS)) bindKeys(keys, section, wanted, add);
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
+}
+
+// The picker mod's key: ⌘P on macOS, Ctrl+Shift+K on Windows and Linux. It takes Herdr's own Go to… key on macOS, so it
+// is written only after cc-picker is installed by this installer and its check passed — a mod that didn't load must not
+// hold a working shortcut. keys.js decides the rest; what it took is recorded in KEYS_STATE, and only that is ever
+// given back.
+function editPickerKey(add) {
+  const file = join(app, "keys.json");
+  if (!add && !existsSync(file)) return false;
+  const keys = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  let state = {};
+  try { state = JSON.parse(readFileSync(KEYS_STATE, "utf8")); } catch {}
+  const owned = { key: state.key ?? null, picker: state.picker ?? null };
+  // With nothing recorded there is nothing of ours to take back: a shortcut to a mod this installer didn't install may
+  // be the person's own, and is left alone however it looks.
+  if (!add && !owned.key && !owned.picker) return false;
+  const result = add ? bindPicker(keys, { platform: process.platform, ...owned }) : unbindPicker(keys, owned);
+  for (const line of result.said) console.log(`  keys: ${line}`);
+  if (keys.global && !Object.keys(keys.global).length) delete keys.global;
+  writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
+  const { taken, fallback } = result;
+  if (add && (taken || fallback)) writeFileSync(KEYS_STATE, JSON.stringify({ ...(taken ? { key: taken } : {}), ...(fallback ? { picker: fallback } : {}) }, null, 2) + "\n");
+  else rmSync(KEYS_STATE, { force: true });
+  return result.said.length > 0;
 }
 
 function bindKeys(keys, section, wanted, add) {
@@ -265,6 +295,7 @@ if (args.has("--uninstall")) {
     const target = join(THEMES, t);
     if (existsSync(target) && readFileSync(target, "utf8") === readFileSync(join(here, "themes", t), "utf8")) rmSync(target, { force: true });
   }
+  editPickerKey(false);
   editKeys(false);
   fixCursor(false);
   editPrograms(false);
@@ -298,6 +329,7 @@ for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
     console.log(`  ${m}: removed (no longer shipped)`);
   }
 }
+const installed = new Set();
 for (const m of mods) {
   const target = join(app, "mods", m);
   if (existsSync(target) && !existsSync(join(target, MARKER))) {
@@ -308,6 +340,7 @@ for (const m of mods) {
   rmSync(target, { recursive: true, force: true });
   cpSync(join(here, "mods", m), target, { recursive: true });
   writeFileSync(join(target, MARKER), "Installed from herdr-plugins; replaced on every install.\n");
+  installed.add(m);
 }
 const tabs = CAPTIONS && !(existsSync(join(appMods, TABS_COPY)) && !existsSync(join(appMods, TABS_COPY, MARKER))) ? copySheetTabs() : null;
 if (CAPTIONS && !tabs) console.log("  sheet-tabs: couldn't make a copy without the window's buttons, so Tasks comes after them");
@@ -316,14 +349,23 @@ writeLayout(tabs);
 editKeys(true);
 editPrograms(true);
 
+const checked = new Set();
 for (const m of tabs ? [...mods, tabs] : mods) {
   try {
     herdr("check", join(app, "mods", m));
+    checked.add(m);
     console.log(`  ${m}: ok`);
   } catch (e) {
     failed = true;
     console.log(`  ${m}: FAILED\n${(e.stderr || e.stdout || e.message).trim()}`);
   }
+}
+// ⌘P is Herdr's own picker's key, and a mod that isn't here or doesn't load must not have it — not on a first install,
+// and not after an update that replaced a copy which did load. Where an earlier install had the key, it goes back.
+if (installed.has(PICKER_MOD) && checked.has(PICKER_MOD)) editPickerKey(true);
+else if (mods.includes(PICKER_MOD)) {
+  const undone = editPickerKey(false);
+  console.log(`  keys: ${installed.has(PICKER_MOD) ? `${PICKER_MOD} didn't check` : `${PICKER_MOD} wasn't installed`}, so ${undone ? "its key goes back" : `${pickerKey(process.platform)} is left as it is`}`);
 }
 
 if (args.has("--switch") && !failed) herdr("do", "layout.switch", JSON.stringify({ name: LAYOUT }));

@@ -1,0 +1,191 @@
+// What the picker lists and how the search box narrows it, apart from the drawing: one row per tab, grouped under the
+// space it is in while nothing is typed (busy spaces first, quiet ones folded under "earlier", as Herdr's own Go to…
+// does), and a single ranked list once something is. The last rows make new work. `spaces()`, `panes()`, `agents()`
+// and `terminals()` are passed in, so this runs outside Herdr in the tests.
+
+import { score, words } from "./fuzzy.js";
+
+// Row heights, as Herdr's own picker draws them.
+export const HEIGHT = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
+const heightOf = (row) => HEIGHT[row.kind] ?? 32;
+
+// The list is one strip of fixed-height rows under a window: where each row starts and how long the strip is.
+export function strip(rows) {
+  const tops = [];
+  let total = 0;
+  for (const row of rows) { tops.push(total); total += heightOf(row); }
+  return { tops, total };
+}
+
+export const clampScroll = (scroll, total, height) => Math.max(0, Math.min(scroll, Math.max(0, total - height)));
+
+// The scroll offset that keeps the selected row in the window, moving as little as it takes.
+export function scrollToSelection({ rows, tops, total, selectable, at, scroll, height }) {
+  const row = selectable[at];
+  const index = row ? rows.indexOf(row) : -1;
+  if (index < 0) return clampScroll(scroll, total, height);
+  let next = clampScroll(scroll, total, height);
+  if (tops[index] < next) next = tops[index];
+  if (tops[index] + heightOf(row) > next + height) next = tops[index] + heightOf(row) - height;
+  return clampScroll(next, total, height);
+}
+
+// The wheel moves the list, and the selection follows it into the window, so the next frame doesn't scroll back to the
+// row the wheel left behind.
+export function selectionAlongWheel({ rows, tops, selectable, at, scroll, height }) {
+  const starts = selectable.map((row) => tops[rows.indexOf(row)]);
+  let next = Math.min(at, selectable.length - 1);
+  while (next < selectable.length - 1 && starts[next] < scroll) next++;
+  while (next > 0 && starts[next] + heightOf(selectable[next]) > scroll + height) next--;
+  return Math.max(0, next);
+}
+
+// The rows a window at `scroll` holds — `first` is drawn and `last` is one past the end, as `slice` takes them — and how
+// much of the strip is hidden above them.
+export function visibleWindow({ rows, tops, total, scroll, height }) {
+  let first = 0;
+  while (first < rows.length && tops[first] + heightOf(rows[first]) <= scroll) first++;
+  let last = first;
+  while (last < rows.length && tops[last] < scroll + height) last++;
+  return { first, last, lead: Math.max(0, (tops[first] ?? total) - scroll) };
+}
+
+// How much each field a row is found by counts. The tab's own name is what a match is about; where the work is (its
+// folder, its branch) and who runs in it say which checkout it is, so they count for less.
+const WEIGHT = { name: 1, agent: 0.75, space: 0.7, branch: 0.6, folder: 0.55, pane: 0.5, machine: 0.4 };
+
+// A folder or a branch as a row says it: the last two parts of a path are enough to place it, the rest is the same on
+// every row.
+function shortPath(path) {
+  const parts = String(path).split(/[\\/]+/).filter(Boolean);
+  return parts.slice(-2).join("/");
+}
+
+export function buildRows({ spaces = [], terminals = [], agents = [], panes = [] } = {}, { machines = [] } = {}) {
+  const live = terminals.filter((t) => t.state === "live");
+  const panesOf = new Map();
+  for (const pane of panes) {
+    const at = panesOf.get(pane.tab) ?? { names: [], titles: [], folders: [], branches: [] };
+    if (pane.name) at.names.push(pane.name);
+    if (pane.title) at.titles.push(pane.title);
+    if (pane.cwd) at.folders.push(pane.cwd);
+    if (pane.branch) at.branches.push(pane.branch);
+    panesOf.set(pane.tab, at);
+  }
+  // Live terminals below a tab's agents, so "3" says three agents work under the one it lists.
+  const teamOf = (addresses) => {
+    let count = 0;
+    const walk = (address) => live.filter((x) => x.parent === address).forEach((child) => { count++; walk(child.address); });
+    addresses.forEach(walk);
+    return count;
+  };
+  const ctx = [];
+  for (const space of spaces) {
+    for (const tab of space.tabs) {
+      const mine = agents.filter((a) => a.tab === tab.id);
+      const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
+      const at = panesOf.get(tab.id) ?? { names: [], titles: [], folders: [], branches: [] };
+      const fields = [
+        { text: tab.name, weight: WEIGHT.name },
+        { text: space.name, weight: WEIGHT.space, label: space.name },
+        ...(space.machine ? [{ text: space.machine, weight: WEIGHT.machine, label: space.machine }] : []),
+        ...(who ? [{ text: who, weight: WEIGHT.agent, label: who }] : []),
+        ...distinct(at.branches).map((branch) => ({ text: branch, weight: WEIGHT.branch, label: branch })),
+        ...distinct(at.folders).map((folder) => ({ text: folder, weight: WEIGHT.folder, label: shortPath(folder) })),
+        ...distinct(at.names).map((name) => ({ text: name, weight: WEIGHT.pane, label: name })),
+        ...distinct(at.titles).map((title) => ({ text: title, weight: WEIGHT.pane, label: title })),
+      ].filter((field) => field.text);
+      ctx.push({
+        kind: "ctx",
+        id: `ctx:${tab.id}`,
+        space, tab, mine, who,
+        team: teamOf(mine.map((a) => a.address)),
+        here: space.active && tab.active,
+        fields,
+      });
+    }
+  }
+  const groups = spaces.map((space) => ({ space, rows: ctx.filter((row) => row.space === space) })).filter((g) => g.rows.length);
+  const busy = groups.filter((g) => g.space.status).sort((a, b) => (b.space.status === "blocked") - (a.space.status === "blocked"));
+  const quiet = groups.filter((g) => !g.space.status);
+  return { ctx, busy, quiet, news: newRows(machines) };
+}
+
+function distinct(values) {
+  return [...new Set(values.filter(Boolean))];
+}
+
+// The last rows: new work. They are listed whatever is typed, as Herdr's picker lists them, and found by their words
+// too, so "new" or a machine's name reaches them.
+export function newRows(machines = []) {
+  const fields = (text) => [{ text, weight: WEIGHT.name }];
+  return [
+    { kind: "new", id: "new", label: "new tab", fields: fields("new tab") },
+    { kind: "space", id: "space", machine: null, label: "new space", fields: fields("new space") },
+    ...machines.map((machine) => ({
+      kind: "space", id: `space:${machine}`, machine,
+      label: `new space on ${machine}`,
+      fields: [...fields("new space"), { text: machine, weight: WEIGHT.machine }],
+    })),
+  ];
+}
+
+// The rows to draw, with the rows a query keeps, best first. Without a query this is Herdr's own list: each busy
+// space under its name, the quiet ones folded under "earlier" unless they are out, then the rows for new work.
+export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = false } = {}) {
+  const typed = words(query);
+  if (!typed.length) {
+    const rows = [];
+    const add = (group) => { rows.push({ kind: "head", id: `head:${group.space.id}`, space: group.space }); rows.push(...group.rows); };
+    busy.forEach(add);
+    if (quiet.length) {
+      rows.push({ kind: "earlier", id: "earlier", count: quiet.length });
+      if (showEarlier) quiet.forEach(add);
+    }
+    rows.push(...news);
+    return { rows, matched: rows.filter((row) => row.kind === "ctx").length };
+  }
+  const ranked = rank([...ctx, ...news], typed);
+  // A tab found by something its title doesn't show says what that was, and every tab found by its own name says which
+  // space it is in: two tabs called "1" are told apart by that alone.
+  const rows = ranked.map((hit) => (hit.row.kind === "ctx" ? { ...hit.row, why: whyOf(hit.field, hit.row.space) } : hit.row));
+  const shown = new Set(rows.map((row) => row.id));
+  rows.push(...news.filter((row) => !shown.has(row.id)));
+  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length };
+}
+
+// What a row was found by when that is not its own name — the branch, the folder, the machine, the agent — so a match on
+// something the title doesn't show is not a mystery. Its space is on the row already, so that one is not said twice.
+function whyOf(field, space) {
+  const label = field?.label ?? null;
+  return label === space.name ? null : label;
+}
+
+// Rows whose every typed word is found somewhere in them, best first; a tie keeps the order they came in, which is
+// Herdr's own, so the list only moves when the query says something about it.
+function rank(rows, typed) {
+  const cache = new Map();
+  const seen = (word, text) => {
+    const key = `${word}\u0000${text}`;
+    if (!cache.has(key)) cache.set(key, score(word, text));
+    return cache.get(key);
+  };
+  const hits = [];
+  rows.forEach((row, at) => {
+    let total = 0, strongest = null;
+    for (const word of typed) {
+      let best = null;
+      for (const field of row.fields) {
+        const scored = seen(word, field.text);
+        if (scored === null) continue;
+        const weighted = scored * (field.weight ?? 1);
+        if (!best || weighted > best.score) best = { score: weighted, field };
+      }
+      if (!best) return;
+      total += best.score;
+      if (!strongest || best.score > strongest.score) strongest = best;
+    }
+    hits.push({ row, at, total, field: strongest?.field ?? null });
+  });
+  return hits.sort((a, b) => b.total - a.total || a.at - b.at);
+}
