@@ -1,8 +1,29 @@
+// A GitHub task's file name carries its owner, and the path an older `<repo>-<number>.md` rule used can be the same one:
+// the generated title line says whose an unmarked file is, and the first paint shows only this task's own.
+test("an unmarked GitHub file is told apart by its title line before Linear answers", () => {
+  const own = "# alice/api#1: Fix it\n\nnotes\n", foreign = "# bob/alice-api#1: Other\n\ntheirs\n", plain = "# my notes\n\nprivate\n";
+  assert.equal(unmarkedKind(own, "alice/api#1"), "own");
+  assert.equal(unmarkedKind(foreign, "alice/api#1"), "foreign");
+  assert.equal(unmarkedKind(plain, "alice/api#1"), "unknown");
+  // No GitHub task, no rule: a Linear or terminal file is what it always was.
+  assert.equal(unmarkedKind(own, ""), null);
+  assert.equal(unmarkedKind(null, "alice/api#1"), null);
+  // The first paint: an own-title file from disk at once, a foreign or untellable one not until the read says.
+  assert.equal(firstPaintFile(own, null, "alice/api#1"), own);
+  assert.equal(firstPaintFile(foreign, null, "alice/api#1"), null);
+  assert.equal(firstPaintFile(plain, null, "alice/api#1"), null);
+  // A marked file is shown as before; another notes' mark is not.
+  assert.equal(firstPaintFile(foreign, { id: "d2" }, "alice/api#1"), foreign);
+  assert.equal(firstPaintFile(foreign, { lookup: "other" }, "alice/api#1", false), null);
+  assert.equal(firstPaintFile(plain, null, ""), plain);
+  assert.equal(cacheMarkFile("alice-api-1.md"), ".doc/alice-api-1.md.json");
+});
+
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -97,10 +118,11 @@ test("a document picked is answered with its shown title and the notes in use no
 });
 
 // The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
-// files would share a name (`alice/api#1` and `bob/api#1` both `api-1`) are different documents — else the file's.
+// files would share a name (`alice/api#1` and `bob/api#1` both `api-1`) are different documents — else the file's own
+// name, which carries the owner now, since the key is still the repository and number for the summary's sake.
 test("notes are cached under the document's own identity, and the file's otherwise", () => {
-  const alice = { ...SPACE, key: "api-1", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1" } };
-  const bob = { ...alice, doc: { parent: "bob", title: "bob/api#1" } };
+  const alice = { ...SPACE, key: "api-1", file: "alice-api-1.md", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1" } };
+  const bob = { ...alice, file: "bob-api-1.md", doc: { parent: "bob", title: "bob/api#1" } };
   assert.equal(notesCacheId(alice, true, "SOL"), "SOL:document:alice/alice/api#1");
   assert.notEqual(notesCacheId(alice, true, "SOL"), notesCacheId(bob, true, "SOL"));
   // An issue's notes are the issue's, and the team they are kept in is part of it: the same issue in another team is
@@ -108,9 +130,12 @@ test("notes are cached under the document's own identity, and the file's otherwi
   const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes" } };
   assert.equal(notesCacheId(issue, true, "SOL"), "SOL:document:issue:SOL-43");
   assert.notEqual(notesCacheId(issue, true, "SOL"), notesCacheId(issue, true, "ENG"));
-  // Off, the file's own key, as before.
-  assert.equal(notesCacheId(alice, false, "SOL"), "d9l:/code/repo/.agents/tasks/api-1");
-  assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/api-1");
+  // Off, the file's own name: the two tasks' key is one name, and their files — and their Notes state — are two.
+  assert.notEqual(notesCacheId(alice, false, "SOL"), notesCacheId(bob, false, "SOL"));
+  assert.equal(notesCacheId(alice, false, "SOL"), "d9l:/code/repo/.agents/tasks/alice-api-1.md");
+  assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/alice-api-1.md");
+  // A notes object with no file of its own still has an identity.
+  assert.equal(notesCacheId({ ...alice, file: undefined }, false), "d9l:/code/repo/.agents/tasks/api-1");
 });
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead
@@ -118,7 +143,7 @@ test("notes are cached under the document's own identity, and the file's otherwi
 // checkout's, and a lead with none has none — so the pane never shows, or offers Clear for, a summary left behind.
 test("a summary is keyed by its checkout, apart from the notes it goes with", () => {
   const doc = { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" };
-  const at = (root, machine = null) => ({ ...REMOTE, root, machine, key: "fiber-931", doc });
+  const at = (root, machine = null) => ({ ...REMOTE, root, machine, key: "fiber-931", file: "fiber-931.md", doc });
   const a = at("/code/a"), b = at("/code/b"), none = at(null);
   assert.equal(notesCacheId(a, true, "SOL"), notesCacheId(b, true, "SOL"));
   assert.equal(notesCacheId(none, true, "SOL"), notesCacheId(a, true, "SOL"));
@@ -127,9 +152,9 @@ test("a summary is keyed by its checkout, apart from the notes it goes with", ()
   assert.equal(summaryCacheId(a), ":/code/a/.agents/tasks/.summary/fiber-931");
   // The same folder on another computer is another checkout of another summary.
   assert.notEqual(summaryCacheId(a), summaryCacheId(at("/code/a", "d9l")));
-  // Notes in files keep the file's own key, machine and all, as they always had.
-  assert.equal(notesCacheId(a), ":/code/a/.agents/tasks/fiber-931");
-  assert.equal(notesCacheId(at("/code/a", "d9l")), "d9l:/code/a/.agents/tasks/fiber-931");
+  // Notes in files keep the file's own name, machine and all.
+  assert.equal(notesCacheId(a), ":/code/a/.agents/tasks/fiber-931.md");
+  assert.equal(notesCacheId(at("/code/a", "d9l")), "d9l:/code/a/.agents/tasks/fiber-931.md");
 });
 
 test("a summary is cleared on the machine it is on", () => {
@@ -234,6 +259,8 @@ test("the Notes row offers to make the document while Linear has none, and names
   const DOC = { ...NOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true }),
     { value: "Create in Linear", makes: true });
+  // A file the panel will not open as this task's is no prompt reference either.
+  assert.deepEqual(notesRow(REMOTE, "/Users/me/repo", { foreign: true }), { value: "Another task's file here", makes: false, foreign: true });
   // Before the document is read at all: where the notes go, not an action.
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true }), { value: "Solopreneur / SOL-12", makes: false });
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, url: "https://linear.app/x/document/sol-12-d1" }),

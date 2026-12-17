@@ -21,8 +21,8 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
-  busyNotes, pickerDocIsCurrent } from "./files.js";
-import { docLabel, nameOfMachine, readState, uploadBody } from "./docs.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind } from "./files.js";
+import { docLabel, nameOfMachine, notesFrom, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
 import { resourcesIn, rowLead } from "./links.js";
@@ -518,8 +518,9 @@ export default class Tasks extends View {
 
   // Notes of a task, read once and again whenever its folder changes. Another computer's folder can't be watched: it
   // is read again each minute and after each job run on it from here. Notes kept in a Linear document have no folder to
-  // watch, and are read from Linear again each minute and after each action. The summary is read apart from them: it
-  // belongs to the checkout, not to the notes.
+  // watch, and are refreshed from Linear again each minute and after each action — into the same local file a file-backed
+  // task's notes are in, which is what the section shows first. The summary is read apart from them: it belongs to the
+  // checkout, not to the notes.
   load(cx, n) {
     const dir = n.root ? `${n.root}/.agents/tasks` : null, doc = docOn() && n.doc ? n.doc : null;
     this.summaryOf(cx, n);
@@ -547,24 +548,45 @@ export default class Tasks extends View {
     const read = opened(this.reads, id);
     // Where the local file is read from can move under the document's identity: what was read there says nothing of what
     // this place holds, so it is dropped until the read below answers rather than offering an upload of another file.
-    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src,
+    // Nothing is known of the place until the read answers: a file's notes and whether the file is this task's at all
+    // wait for it, and the row that copies the prompt is not offered until then.
+    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src, reading: true,
       ...(doc && had?.src !== src ? { local: null } : {}) };
     cx.spawn(async (cx) => {
       let next;
       // A read that failed keeps the notes it last had, with what went wrong beside them; a document cleared in Linear
       // is no notes at all, and one that left Linear says so.
       if (doc) {
+        // The cache file first, from disk, before Linear is asked: the section paints the notes it holds without waiting
+        // for a network call (`notesFrom` before a read says so, and reads nothing else).
+        const cached = await this.cachedNotes(n);
+        if (!current(this.reads, id, read)) return;
+        const first = notesFrom({ file: cached });
+        this.files[id] = { ...this.files[id], dir, on, doc: true, notes: notesBody(first.text ?? ""), reading: first.reading,
+          url: had?.url ?? null, error: null, conflict: false, gone: had?.gone ?? false, missing: had?.missing ?? false, local: null };
+        cx.notify();
+        // Then Linear: the answer refreshes the file where it may (`cc-task.mjs docread`), and what the section shows is
+        // the file's notes when they are the user's and the document's when the file was refreshed.
+        const docRead = await this.readDoc(doc, n);
         // The local file the notes had before they went to Linear, while there is one: it is the Notes section's
         // Upload, and it is read here so that a file that is gone takes its action with it.
-        const [docRead, local] = await Promise.all([this.readDoc(doc), this.localNotes(n)]);
-        const state = readState(had, docRead), raw = state.raw === null ? had?.raw ?? "" : state.raw;
-        next = { ...this.files[id], dir, on, doc: true, raw, notes: notesBody(raw),
-          url: state.url, error: state.error, gone: state.gone, missing: state.missing, local };
+        const local = await this.localNotes(n);
+        if (!current(this.reads, id, read)) return;
+        next = docRead?.error
+          ? { ...this.files[id], error: docRead.error, reading: false, local }
+          : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, error: null,
+            conflict: Boolean(docRead.conflict), gone: Boolean(docRead.gone) || Boolean(docRead.missing && had?.url),
+            missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null,
+            legacy: Boolean(docRead.legacy), unknown: Boolean(docRead.unknown), cacheText: docRead.cacheText ?? null,
+            reading: false, local };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
         const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-        next = { dir, on, src, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
+        // The owner-qualified path can hold an old naming rule's file for another task: it is left as it is, and not
+        // shown as this task's notes.
+        const foreign = md !== null && unmarkedKind(md, n.github) === "foreign";
+        next = { dir, on, src, legacy: foreign, notes: foreign ? "" : notesBody(old === null ? md : keptNotes(old, n.terminal)) };
       } else {
         next = { dir, on, src, notes: "" };
       }
@@ -598,16 +620,36 @@ export default class Tasks extends View {
     return had?.summary ?? null;
   }
 
-  // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here: the document is Linear's own, so
-  // there is no folder to watch, and no editor to open it in (Open notes opens it in Linear).
-  async readDoc(doc) {
-    const r = await taskScript("docread", { doc }, { timeout: 60_000 })
+  // The notes file a document's notes are cached in, read where it is and before Linear is asked: the section's first
+  // paint comes from here, with no network call in it. A generated cache that names other notes — two tasks whose notes
+  // files share a name — is not this task's notes, and is not shown. A terminal's notes still in its space's old file
+  // are not this cache either: what is shown first is the file the document's read refreshes.
+  async cachedNotes(n) {
+    if (!n.root) return null;
+    const dir = `${n.root}/.agents/tasks`, on = n.machine ?? null;
+    const [text, mark] = await Promise.all([
+      readTextFile(`${dir}/${n.file}`, { on }).catch(() => null),
+      readTextFile(`${dir}/${cacheMarkFile(n.file)}`, { on }).catch(() => null),
+    ]);
+    let cache = null;
+    try { cache = mark ? JSON.parse(mark) : null; } catch { cache = null; }
+    // A GitHub task's unmarked file may be one the naming rule this change replaces made for another task, at a path
+    // the two rules share. The same classifier the read uses says whether the file names this task: only then is it
+    // shown before Linear answers — a foreign or untellable one waits for the read.
+    return firstPaintFile(text, cache, n.github, !cache?.lookup || cache.lookup === filesId(n));
+  }
+
+  // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here, with the file they are cached in: the
+  // document is Linear's own, so there is no folder to watch, and no editor the section opens (Open in Linear is where a
+  // document is written). The answer says what the section shows (`text`), and whether the read wrote the cache file,
+  // left the user's own notes in it (`conflict`), found the document gone, or found none at all.
+  async readDoc(doc, n) {
+    const r = await taskScript("docread", { doc, id: filesId(n), root: n.root, file: n.file, heading: n.heading,
+      terminal: n.terminal, legacy: n.legacy, github: n.github, on: n.machine ?? null }, { timeout: 60_000 })
       .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
     const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "Notes failed").trim().split("\n").pop();
     if (r.code !== 0) return { error: said };
-    let made = null;
-    try { made = JSON.parse(said); } catch { return { error: said }; }
-    return made?.doc ? { text: made.doc.text ?? "", url: made.doc.url ?? null } : null;
+    try { return JSON.parse(said); } catch { return { error: said }; }
   }
 
   // The notes file a task kept before its notes went to Linear, read where it is: `{ text, title }`, `title` whether the
@@ -627,6 +669,31 @@ export default class Tasks extends View {
   // this app's own: pasting happens there, not through a shell here or on another computer. Notes kept in a Linear
   // document are pasted as the document's address, or its name until there is an address to paste.
   copyPrompt(n, cx) {
+    // A GitHub task's file is classified now, not from what the panel last read: the row may be drawn before the disk
+    // read answered, or from a file replaced since, and an old naming rule's file for another task is no prompt.
+    if (!docOn() && n.github) return this.copiedPrompt(n, cx, true);
+    this.copiedPrompt(n, cx, false);
+  }
+
+  copiedPrompt(n, cx, check) {
+    if (!check) return this.writePrompt(n, cx);
+    cx.spawn(async (cx) => {
+      // Read where the notes are: the check runs on the machine the panel's own read came from, another one included.
+      const where = { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null };
+      const r = await taskScript("doccheck", where, { timeout: 15_000 })
+        .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "the notes file could not be read").trim().split("\n").pop();
+      let held = null;
+      try { held = r.code === 0 ? JSON.parse(said) : null; } catch { held = null; }
+      // Fail closed: a file that cannot be read now is not vouched for, and another task's is never copied.
+      if (!held) return this.say(cx, n, `The notes file could not be checked: ${said}`, { error: true, command: "prompt" });
+      if (held.text !== null && unmarkedKind(held.text, n.github) === "foreign")
+        return this.say(cx, n, "The file at this path was made for another task by the naming rule this change replaces: there is no prompt to copy from it.", { error: true, command: "prompt" });
+      this.writePrompt(n, cx);
+    });
+  }
+
+  writePrompt(n, cx) {
     const doc = docOn() && n.doc ? { ...n.doc, url: this.files[filesId(n)]?.url ?? null } : null;
     cx.write_to_clipboard(promptOf(n, focusedCwd(), doc));
     this.say(cx, n, "Copied the prompt.", { command: "prompt" });
@@ -667,8 +734,18 @@ export default class Tasks extends View {
   upload(cx, n) {
     if (this.closed.notes) { this.closed.notes = false; localStorage.setItem("closed", JSON.stringify(this.closed)); }
     const team = docTeam();
-    return this.script(cx, n, "docupload", { doc: n.doc, root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy,
-      on: n.machine ?? null, ...(team ? { team } : {}) }, 120_000, { upload: true, team });
+    return this.script(cx, n, "docupload", { doc: n.doc, id: filesId(n), root: n.root, file: n.file, heading: n.heading,
+      terminal: n.terminal, legacy: n.legacy, github: n.github, on: n.machine ?? null, ...(team ? { team } : {}) }, 120_000, { upload: true, team });
+  }
+
+  // The Notes section's word that an unmarked file at a GitHub task's path is its own, where the old naming rule and the
+  // new one can share that path: nothing in the file changes, the claim is recorded, and the read that follows shows it.
+  claim(cx, n) {
+    const id = filesId(n);
+    // The file the read inspected is what the claim is bound to: one written since is not it, and a recognizable old
+    // naming rule file for another task is refused by the command itself, however stale this click is.
+    return this.script(cx, n, "docclaim", { id, root: n.root, file: n.file, github: n.github,
+      expect: this.files[id]?.cacheText ?? null, on: n.machine ?? null }, 30_000);
   }
 
   // A document the notes have, kept under the notes it was made for before they are read again: the row names its
@@ -677,7 +754,7 @@ export default class Tasks extends View {
   // a provider changed under the request is other notes, and another row.
   keepDoc(id, doc) {
     opened(this.reads, id);
-    this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, error: null, gone: false, missing: false, stale: true };
+    this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, error: null, gone: false, missing: false, conflict: false, reading: false, stale: true };
   }
 
   // The document a Notes row's create made, from the panel itself or from the notes picker, and the words an Upload's
@@ -735,6 +812,13 @@ export default class Tasks extends View {
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: the failure is said as it came */ }
         done = uploadAnswer({ answer: made, error: r.code === 0 ? null : said });
         this.completed(cx, n, { id, doc: done.doc, text: done.text, error: Boolean(done.error), command: "upload" });
+      } else if (command === "docclaim") {
+        // The user's word that an unmarked file at a GitHub task's path is this task's own: the file is left as it is,
+        // and the read that follows shows it and offers it to Upload.
+        let made = null;
+        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* said as it came */ }
+        this.say(cx, n, made?.claimed ? "The file is this task's own notes now." : said || "The file could not be kept.",
+          { error: !made?.claimed, command: "claim" });
       } else if (said) this.say(cx, n, said, { error: r.code !== 0, command });
       // What the panel knew of the notes is read again below: a document the row just made is kept so that the row names
       // it, and a create that failed leaves Linear with no document still, so the row keeps offering to make one rather
@@ -1731,20 +1815,26 @@ export default class Tasks extends View {
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
     // The row under Properties that names the notes, and whether its click makes the document (Linear has none yet).
-    const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null }) : null;
-    const making = busy === "create", uploading = busy === "docupload";
+    // A file the panel refuses to open as this task's (an old naming rule's file for another task) is no reference to
+    // copy either.
+    const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null,
+      foreign: Boolean(files?.legacy) }) : null;
+    // A file's notes row is not a prompt to copy until the disk read has said whether the file is this task's at all.
+    const unchecked = !docs && Boolean(n?.github) && Boolean(files?.reading);
+    const making = busy === "create", uploading = busy === "docupload", keeping = busy === "docclaim";
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
     const canSum = Boolean(n?.root);
     // Whether there is notes to send into Linear: a document's notes with the file they came from still beside them,
     // which is the Notes section's Upload.
-    const upBody = docs && files?.local ? uploadBody(files.local.text, { title: files.local.title }) : "";
+    const upBody = docs && files?.local && !files?.legacy && !files?.unknown ? uploadBody(files.local.text, { title: files.local.title }) : "";
     // A notice names the command that left it, and is shown at the row or under the section that command is in: the
     // notes' row is where the prompt is copied from and where the document is made, so both are reported there, and an
     // Upload's words are said in the Notes section it was clicked from.
     const noteSaid = said?.command === "notes" ? said : null;
     const upSaid = said?.command === "upload" ? said : null;
+    const keepSaid = said?.command === "claim" ? said : null;
     const rowSaid = said && (said.command === "prompt" || said.command === "create") ? said : null;
-    const sumSaid = said && !noteSaid && !upSaid && !rowSaid ? said : null;
+    const sumSaid = said && !noteSaid && !upSaid && !keepSaid && !rowSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
     const out = this.leftOut[task.key] ?? [];
     const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
@@ -1904,7 +1994,7 @@ export default class Tasks extends View {
       // The notes: the document's own address, or — while Linear has no document for them — the action that makes one.
       // A file's notes are the line the prompt spells, from this terminal's folder while it is inside it.
       n && ["Notes", making ? "Creating in Linear…" : row.value, null,
-        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : (cx) => this.copyPrompt(n, cx),
+        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : row.foreign || unchecked ? null : (cx) => this.copyPrompt(n, cx),
         rowSaid, row.makes ? "Create the notes document in Linear" : "Copy the prompt"],
     ].filter(Boolean);
 
@@ -1969,7 +2059,10 @@ export default class Tasks extends View {
         n ? [action("notes", docs ? "Open in Linear" : "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n) }, docOn()))),
           // The local file's notes, sent into the document on the click: nothing is sent before it, and there is nothing
           // to send while no file holds more than its title.
-          ...(upBody ? [action("upload", uploading ? "Uploading…" : "Upload", busy ? null : (cx) => this.upload(cx, n))] : [])] : [],
+          ...(upBody ? [action("upload", uploading ? "Uploading…" : "Upload", busy ? null : (cx) => this.upload(cx, n))] : []),
+          // An unmarked file an older naming rule could have made for another task: the user's word makes it this
+          // task's own notes, where nothing in the file itself can say whose it is.
+          ...(files?.unknown ? [action("claim", keeping ? "Keeping…" : "Keep this file", busy ? null : (cx) => this.claim(cx, n))] : [])] : [],
         [
           // What the Upload said: what went into Linear, or what stopped it.
           ...(upSaid ? [div().text_size(11.5).text_color(upSaid.error ? t.blocked : t.done).child(upSaid.text)] : []),
@@ -1978,15 +2071,24 @@ export default class Tasks extends View {
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
             : files?.notes && res.text.trim() ? markdown(`cc-notes-${task.key}`, res.text)
             : files?.error ? null
-            : hint(docs ? "Nothing yet. Open in Linear to write the document." : "Nothing yet. Open notes to write yours."),
-          // A document that can't be read says why, beside the notes it last had; one that left Linear says so.
+            : hint(docs ? (files?.reading ? "Reading the document…" : "Nothing yet. Open in Linear to write the document.") : "Nothing yet. Open notes to write yours."),
+          // A document that can't be read says why, beside the notes it last had; one that left Linear says so; and one
+          // whose file was written in since they last matched says that the file is kept and Upload is what sends it.
           ...(files?.error ? [div().text_size(11.5).text_color(t.blocked).child(files.error)] : []),
           ...(files?.gone ? [div().text_size(11.5).text_color(t.working).child("The document is no longer in Linear. Open in Linear makes a new one.")] : []),
+          ...(files?.conflict ? [div().text_size(11.5).text_color(t.working).child("This file and its Linear document have both changed: the file is left as you wrote it, and Upload appends it to the document.")] : []),
+          // The document read, but its cache file could not be written: the notes are still here, and the cache says so.
+          ...(files?.cacheError ? [div().text_size(11.5).text_color(t.working).child(`The notes could not be cached in ${n?.file}: ${files.cacheError}`)] : []),
+          // A file at this path an older naming rule may have made for another task: left where it is, and not used.
+          ...(files?.legacy ? [div().text_size(11.5).text_color(t.working).child("The file at this path was made for another task by the naming rule this change replaces. It is left as it is, and nothing of it is shown or uploaded.")] : []),
+          ...(files?.unknown ? [div().text_size(11.5).text_color(t.working).child("An unmarked file here cannot be told from another task's file from before this change: it is not shown or uploaded. Keep this file to make it this task's own notes.")] : []),
+          ...(keepSaid ? [div().text_size(11.5).text_color(keepSaid.error ? t.blocked : t.done).child(keepSaid.text)] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length || !canSum ? null
-          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine,
+          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy,
+            github: n.github, on: n.machine,
             // Notes kept in a Linear document are read when the summary is written, not taken from what the panel shows.
             ...(docs ? { doc: n.doc } : {}) },
             title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),

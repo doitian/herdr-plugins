@@ -20,8 +20,35 @@ export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit 
       ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
     : n.prefix
       ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
-        ...(from ? { from } : {}), on: n.machine ?? null }
-      : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+        ...(n.github ? { github: n.github } : {}), ...(from ? { from } : {}), on: n.machine ?? null }
+      : { root: n.root, file: n.file, heading: n.heading, ...(n.github ? { github: n.github } : {}), on: n.machine ?? null };
+
+// Where the mark beside a document's cache file is: what the last refresh or upload left there, so that a refresh can
+// tell the file it wrote from notes written in it since, and a path two tasks' notes files share can say whose cache it
+// is. `.agents/tasks/` is kept out of git, mark and all.
+export const cacheMarkFile = (file) => `.doc/${file}.json`;
+
+// Whose an unmarked GitHub issue's or review's notes file is, now that its owner-qualified name can be the exact path an
+// older `<repo>-<number>.md` rule gave another task: the generated title line names an identifier ("# alice/api#1: Fix
+// it"), so a file naming another one is that task's ("foreign"), one naming this task is its own ("own"), and one with
+// no such line cannot be told ("unknown"). `github` is the task's identifier, or empty when it is no GitHub task.
+const GITHUB_ID = /^[^/\s]+\/[^/\s]+#[0-9]+$/;
+export const unmarkedKind = (text, github) => {
+  if (!github || text === null || text === undefined) return null;
+  const id = /^# (\S+): /.exec(String(text).split("\n")[0])?.[1] ?? "";
+  if (!GITHUB_ID.test(id)) return "unknown";
+  return id === github ? "own" : "foreign";
+};
+
+// What a GitHub task's Notes section may show from its file before Linear answers: a marked file as it always was, and
+// an unmarked one only while its title line names this task — a foreign file, or one that cannot be told, waits for the
+// read rather than being shown as this task's notes. `own` is whether the mark, if any, is this notes' own.
+export const firstPaintFile = (text, cache, github, own = true) => {
+  if (text === null || text === undefined) return null;
+  if (cache && !own) return null;
+  if (!cache && github) return unmarkedKind(text, github) === "own" ? text : null;
+  return text;
+};
 
 // Whether the notes the panel kept are the ones a read would show, so that the read can be skipped: the same provider — a
 // file's notes read while the settings moved them into documents are not the document's — read from the same place. The
@@ -33,10 +60,11 @@ export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had)
 
 // The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
 // the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
-// different documents — else the file's, as it always was.
+// different documents — else the file's own name, which carries the owner for a GitHub task: the key stayed `api-1` for
+// the summary's sake, and the files are what tell the two tasks apart.
 export const notesCacheId = (n, documents = false, team = "") => documents && n.doc
   ? `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
-  : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.key}`;
+  : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.file ?? n.key}`;
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead agent
 // works in, so it is keyed by that file — its root and machine — and separately from the notes, whose notes kept in a
@@ -79,11 +107,13 @@ export const promptOf = (n, cwd, doc = null) => {
 // row's click creates the document rather than copying the prompt. A document that cannot be named at all (an agent on
 // no task and no notes.machine) says so at the row, and its click reports what to set; files are named as the prompt
 // spells them, and copy as they always did: a file is made by the editor that opens it, not by this row.
-export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && n.doc?.problem
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null, foreign = false } = {}) => (documents && n.doc?.problem
   ? { value: "Set notes.machine", makes: true }
   : documents && missing
     ? { value: "Create in Linear", makes: true }
-    : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+    : foreign && !documents
+      ? { value: "Another task's file here", makes: false, foreign: true }
+      : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
 
 // A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
 // checkout's basename with whatever whitespace the folder has, so both sides compare the same way.
@@ -124,6 +154,7 @@ export const pickerDocIsCurrent = (n, notes) => {
 export const notesAnswer = ({ answer = null, error = null, create = false } = {}) => {
   if (answer?.offers?.length) return { offers: answer.offers };
   if (error) return { error };
+  if (answer?.foreign) return { error: answer.foreign };
   if (!answer?.doc) return { file: true };
   // Neutral words: the document may be the one that was there all along, found rather than made.
   return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
@@ -136,7 +167,12 @@ export const uploadAnswer = ({ answer = null, error = null } = {}) => {
   if (error) return { doc: answer?.doc ?? null, text: error, error };
   if (answer?.added) return { doc: answer.doc ?? null, text: "Uploaded into Linear.", error: null };
   return { doc: answer?.doc ?? null, error: null,
-    text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload." : "Nothing to upload: the notes file is empty." };
+    text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload."
+      : answer?.why === "cached" ? "This file is the document's own cache, with no notes of yours in it since: nothing to upload."
+      : answer?.why === "foreign" ? "This file is the cache of another task's notes, whose file name it shares: nothing to upload."
+      : answer?.why === "legacy" ? "This file was made for another task by the naming rule this change replaces: nothing to upload."
+      : answer?.why === "unknown" ? "This unmarked file cannot be told from another task's: keep it as this task's own notes first."
+      : "Nothing to upload: the notes file is empty." };
 };
 
 // Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are

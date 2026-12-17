@@ -122,6 +122,30 @@ test("a task's notes name the Linear document they are kept in, by organization"
   assert.deepEqual(notesOf([{ ...agent, branch: "sol-7-x" }], null, ["sol"]).doc, { parent: "SOL", title: "SOL-7" });
 });
 
+// A GitHub issue's or review's notes file carries the owner as well as the repository, so `alice/api#1` and
+// `bob/api#1` — different tasks — no longer keep one file. The key, which the summary and the document follow, still
+// names the repository alone. Two names that a dash still lets collide are a known, accepted limit.
+test("a GitHub issue's or review's notes file carries its owner", () => {
+  const agent = { address: "t1", space: "s", spaceName: "api", pane: "p", tab: "tab", status: "idle", repo: { root: "/code/0" } };
+  const of = (identifier, repo, provider = "github") =>
+    notesOf([agent], { provider, identifier, repo, number: Number(identifier.split("#")[1]), title: "t" }, []);
+  assert.deepEqual([of("alice/api#1", "alice/api").key, of("alice/api#1", "alice/api").file], ["api-1", "alice-api-1.md"]);
+  assert.deepEqual([of("bob/api#1", "bob/api").key, of("bob/api#1", "bob/api").file], ["api-1", "bob-api-1.md"]);
+  assert.equal(of("alice/api#9", "alice/api", "review").file, "alice-api-9.md");
+  // The accepted limit: the owner and a repository with a dash can still make one name.
+  assert.equal(of("alice/foo-bar#1", "alice/foo-bar").file, "alice-foo-bar-1.md");
+  assert.equal(of("alice-foo/bar#1", "alice-foo/bar").file, "alice-foo-bar-1.md");
+  // The Linear document title is the identifier, and the key is the repository's: neither changes with the owner prefix.
+  assert.deepEqual([of("alice/api#1", "alice/api").doc, of("alice/api#1", "alice/api").heading],
+    [{ parent: "alice", title: "alice/api#1" }, "alice/api#1: t"]);
+  // The identifier its generated title line names is kept, so a file another task made under the old name can be told.
+  assert.equal(of("alice/api#1", "alice/api").github, "alice/api#1");
+  assert.equal(notesOf([agent], linear("SOL-43"), []).github, undefined);
+  // A Linear or Jira issue's file, and a terminal's, are named as they were.
+  assert.equal(notesOf([agent], linear("SOL-43"), []).file, "SOL-43.md");
+  assert.equal(notesOf([agent], null, []).file, "api-t1.md");
+});
+
 // Notes kept in Linear documents need no git repo — an agent outside one has notes, where its file had none — and no
 // document needs a file: `root` is where a file or a summary would go, and null when there is nowhere.
 test("an agent in no git repo has document notes, and file notes only in one", () => {
