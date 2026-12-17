@@ -423,8 +423,10 @@ a summary of its agent's work.
   holds notes the document does not, which is a conflict Upload settles). The document is read before the file, and
   `cc-task.mjs`'s `docwrite` does everything slow — the folders, the notes folder's exclude, the text written aside —
   before it checks the file, mark and draft it planned against, holds a lock beside the cache so one publisher has that
-  check and its renames to itself, and links a new cache into place rather than replacing a file that appeared; a first
-  publication writes its mark before its notes, so the text is owned from the moment it exists; a save made while
+  check and its renames to itself, and links a new cache into place rather than replacing a file that appeared. A first
+  publication is marked pending before its notes are written and established only once the file reads back holding
+  them: another task refuses the pending text as foreign while it is under way, and a publish that failed its file step
+  (or lost the link to a draft) takes the pending mark away again, so it claims nothing of the draft. A save made while
   Linear answers, or during the publish's own git work, is never written over. It writes where the file is,
   another machine's too. The mark carries the notes it belongs to (`lookup`), so a path two tasks' files share is never
   taken over by the other and never uploads the other's text; an upload leaves the file as the document's whole notes

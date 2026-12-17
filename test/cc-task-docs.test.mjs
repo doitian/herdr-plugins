@@ -411,9 +411,9 @@ test("a cache generated for other notes is left alone, and its task's notes are 
   });
 });
 
-// A first publication puts its mark down before the notes themselves: a cache caught between the two steps is owned, so
-// another task's Upload sees a foreign cache and sends nothing of it, and the place is its own task's to finish.
-test("a first publication is owned before its notes appear, and another task cannot upload them", () => {
+// A first publication that cannot make its file takes its pending mark away again: there is no ownership left to claim
+// a draft saved at the path afterwards, and the two tasks' notes stay apart.
+test("a failed first publication claims nothing at the shared path", () => {
   const state = { ...TEAM, documents: [
     { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
     { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
@@ -423,23 +423,68 @@ test("a first publication is owned before its notes appear, and another task can
   withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
     const file = join(root, ".agents", "tasks", "api-1.md"), mark = join(root, ".agents", "tasks", ".doc", "api-1.md.json");
     const args = (parent, id) => ({ doc: { parent, title: "api#1" }, id, root, file: "api-1.md", heading: "api#1", on: null });
-    // A directory where Alice's notes go: her first read publishes the mark, and its file step cannot follow.
+    // A directory where Alice's notes go: her first read cannot make the file.
     mkdirSync(file, { recursive: true });
     const alice = ask("docread", args("alice", "SOL:document:alice/api#1"));
     assert.equal(alice.code, 0);
     assert.equal(alice.out.wrote, false);
-    // The mark is there, naming Alice's notes, and the notes are not yet a file.
-    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:document:alice/api#1");
-    // Bob's Upload sends nothing of Alice's, and his document is untouched.
-    assert.deepEqual(ask("docupload", args("bob", "SOL:document:bob/api#1")).out, { doc: null, added: false, why: "foreign" });
-    assert.equal(linear().documents[3].content, "bob's notes\n");
-    // Alice's own Upload has no file to send either: her notes are in the mark, not on disk.
-    assert.deepEqual(ask("docupload", args("alice", "SOL:document:alice/api#1")).out, { doc: null, added: false, why: "empty" });
-    // The place freed, her next read finishes the publication.
+    // No pending mark is left to claim the place.
+    assert.equal(existsSync(mark), false);
+    // The obstruction gone, Bob saves an ordinary unmarked draft there and uploads it into his document.
     rmSync(file, { recursive: true, force: true });
-    const again = ask("docread", args("alice", "SOL:document:alice/api#1"));
-    assert.equal(again.out.wrote, true);
-    assert.equal(readFileSync(file, "utf8"), "# api#1\n\nalice's notes\n");
+    const draft = "# api#1\n\nbob's own draft\n";
+    writeFileSync(file, draft);
+    const bob = ask("docupload", args("bob", "SOL:document:bob/api#1"));
+    assert.deepEqual([bob.out.added, bob.out.why], [true, null]);
+    assert.equal(linear().documents[3].content, "bob's notes\n\nbob's own draft\n");
+    // Bob's document is the file's owner now: Alice's read shows her own document without a file, and writes nothing.
+    const marknow = JSON.parse(readFileSync(mark, "utf8"));
+    assert.equal(marknow.lookup, "SOL:document:bob/api#1");
+    const her = ask("docread", args("alice", "SOL:document:alice/api#1"));
+    assert.deepEqual([her.out.text, her.out.wrote], ["# api#1\n\nalice's notes\n", false]);
+    assert.equal(readFileSync(mark, "utf8"), JSON.stringify(marknow) + "\n");
+  });
+});
+
+// A pending mark is a publication that the file has to bear out: one whose file holds another text — a file step that
+// failed, then a draft — claims nothing, so its owner's Upload is not its notes and the task that wrote the draft can
+// upload it. While the file does hold the pending text, the publication is owned and another task's Upload refuses it.
+test("a pending publication claims only the file it published", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "bob", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:03.000Z" },
+    { id: "d4", title: "api#1", content: "bob's notes\n", team: "SOL", parentId: "d3", createdAt: "2026-01-01T00:00:04.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = join(root, ".agents", "tasks", "api-1.md"), mark = join(root, ".agents", "tasks", ".doc", "api-1.md.json");
+    const args = (parent, id) => ({ doc: { parent, title: "api#1" }, id, root, file: "api-1.md", heading: "api#1", on: null });
+    mkdirSync(join(root, ".agents", "tasks", ".doc"), { recursive: true });
+    const pending = (text, content) => writeFileSync(mark, JSON.stringify({ lookup: "SOL:document:alice/api#1", id: "d2",
+      updatedAt: "2026-01-01T00:00:02.000Z", content, text, pending: true }) + "\n");
+    // A pending publication whose file is Bob's draft: it claims nothing.
+    const draft = "# api#1\n\nbob's own draft\n";
+    writeFileSync(file, draft);
+    pending("# api#1\n\nalice's notes\n", "alice's notes");
+    // Bob's task does not find a foreign cache: his draft is his to upload.
+    const bob = ask("docupload", args("bob", "SOL:document:bob/api#1"));
+    assert.deepEqual([bob.out.added, bob.out.why], [true, null]);
+    assert.equal(linear().documents[3].content, "bob's notes\n\nbob's own draft\n");
+    // And the file's owner is Bob now, so Alice's read leaves it and shows her own document.
+    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:document:bob/api#1");
+    const her = ask("docread", args("alice", "SOL:document:alice/api#1"));
+    assert.deepEqual([her.out.text, her.out.wrote], ["# api#1\n\nalice's notes\n", false]);
+    // A pending publication whose file does hold its text is owned while its mark is still pending: another task's
+    // Upload refuses it, and its own read establishes the mark.
+    const published = "# api#1\n\nalice's notes\n";
+    writeFileSync(file, published);
+    pending(published, "alice's notes");
+    assert.deepEqual(ask("docupload", args("bob", "SOL:document:bob/api#1")).out, { doc: null, added: false, why: "foreign" });
+    assert.equal(linear().documents[3].content, "bob's notes\n\nbob's own draft\n");
+    const read = ask("docread", args("alice", "SOL:document:alice/api#1"));
+    assert.deepEqual([read.out.text, read.out.wrote], [published, false]);
+    const owned = JSON.parse(readFileSync(mark, "utf8"));
+    assert.deepEqual([owned.pending, owned.lookup], [undefined, "SOL:document:alice/api#1"]);
   });
 });
 

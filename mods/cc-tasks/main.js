@@ -627,7 +627,10 @@ export default class Tasks extends View {
     if (text === null) return null;
     let cache = null;
     try { cache = mark ? JSON.parse(mark) : null; } catch { cache = null; }
-    return cache?.lookup && cache.lookup !== filesId(n) ? null : text;
+    // A pending mark is another notes' publication only while the file is the text it says it is publishing: one whose
+    // file step failed claims nothing, and the draft that is there now is everyone's to read.
+    const speaks = cache && (!cache.pending || text === cache.text);
+    return cache?.lookup && cache.lookup !== filesId(n) && speaks ? null : text;
   }
 
   // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here, with the file they are cached in: the
