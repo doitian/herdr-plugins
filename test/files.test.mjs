@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -212,4 +212,33 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
     { error: "no team with the key \"SOL\"" });
   assert.deepEqual(notesAnswer({ answer: null }), { file: true });
   assert.deepEqual(notesAnswer(), { file: true });
+});
+
+// The Notes row's Create asks for a document and only a document: a picker still open when notes.documents is turned off
+// sends the document's args, so cc-task.mjs refuses with the setting's own words instead of writing files nobody asked
+// for. Open's picker keeps following the settings, as it always did.
+test("a create asks for the document whatever the settings now say", () => {
+  const DOC = { ...REMOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
+  assert.deepEqual(notesArgs(DOC, { omit: [], create: true }, false), { doc: DOC.doc, pick: false, omit: [] });
+  assert.deepEqual(notesArgs(DOC, { omit: [], create: true }, true), notesArgs(DOC, { omit: [] }, true));
+  // An agent on no task carries on with another document of its space, and its own document is the one it asks for.
+  const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
+  assert.deepEqual(notesArgs(own, { omit: ["t7"], create: true }, false), { doc: own.doc, pick: true, omit: ["t7"] });
+  // Without the intent, off is files — the Open flow is unchanged.
+  assert.equal(notesArgs(DOC, { omit: [] }, false).root, REMOTE.root);
+});
+
+// A completion is said under the notes it belongs to, not under settings that moved while the request was in the air: a
+// document made for another team is not said over this row, and a failure is said here, where the user is looking.
+test("a completion of a create is said at the row it belongs to, and a failure where the user is", () => {
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: "SOL:document:Solopreneur/SOL-12" }),
+    "SOL:document:Solopreneur/SOL-12");
+  // The team moved from SOL to ENG under the request: nothing made for SOL is said over the ENG row.
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: "ENG:document:Solopreneur/SOL-12" }),
+    "SOL:document:Solopreneur/SOL-12");
+  // A failure is true of the row you are looking at too, and goes there.
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: "ENG:document:Solopreneur/SOL-12", error: true }),
+    "ENG:document:Solopreneur/SOL-12");
+  // Documents turned off under it: the file notes' row says why the document was not made.
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: ":", error: true }), ":");
 });

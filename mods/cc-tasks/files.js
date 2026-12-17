@@ -5,15 +5,18 @@
 // working in. A task's notes are one file, and nothing is asked.
 // Notes kept in Linear documents are not files: their document is named instead (`doc`, from docs.js), and there is
 // nothing `on` a machine to do — Linear is reached from here, with this computer's key. `documents` is whether the
-// settings keep the notes in documents; off, the notes are the files they always were.
+// settings keep the notes in documents; off, the notes are the files they always were. `create` is the Notes row asking
+// for a document and only a document: a picker still open when notes.documents is turned off sends the document's args
+// anyway, so that cc-task.mjs refuses and says why rather than writing the files of a provider that was not asked for.
 import { docLabel } from "./docs.js";
 
-export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [] } = {}, documents = false) => documents && n.doc
-  ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
-  : n.prefix
-    ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
-      ...(from ? { from } : {}), on: n.machine ?? null }
-    : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [], create = false } = {}, documents = false) =>
+  (documents || create) && n.doc
+    ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
+    : n.prefix
+      ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
+        ...(from ? { from } : {}), on: n.machine ?? null }
+      : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
 
 // The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
 // the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
@@ -78,3 +81,9 @@ export const notesAnswer = ({ answer = null, error = null, create = false } = {}
   // Neutral words: the document may be the one that was there all along, found rather than made.
   return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
 };
+
+// Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are
+// when the answer arrives: a team or a provider changed under a request is another identity and another row. A success is
+// said under the notes it was made for, which is this row only while the settings have not moved; a failure is said
+// here, where the user is looking, since something that did not happen is true of this row too and is what they need.
+export const saidAt = ({ id, live, error = false }) => (error ? live : id);

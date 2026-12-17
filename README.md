@@ -430,7 +430,9 @@ refused with the reason instead of being renamed or replaced. A document deleted
 document's address, which is what a terminal can be given, or — while Linear has no document for the task at all —
 offers **Create in Linear**, which makes it where the hierarchy above puts it (or, for an agent on no task whose space
 has documents to carry on with, offers those first, as Open in Linear does), finds one that appeared meanwhile rather
-than making a second, and says so under the row; a row that failed to make one says why, and keeps offering it. It opens
+than making a second, and says so under the row; a row that failed to make one says why, and keeps offering it. A create
+asks for a document and only a document: `notes.documents` turned off while its picker is open makes the ask fail with
+the setting's own words under the row, and writes no file. It opens
 nothing, since **Open in Linear** is where a document is written. Summarize reads the document when you press it — the text
 as it stands, not what the panel last showed — so a document it can't read stops the summary with Linear's words. A
 task whose document was never made has no developer notes yet, and is summarized over its work alone. The summary

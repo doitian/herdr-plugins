@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, notesCacheId, summaryCacheId } from "./files.js";
+import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId } from "./files.js";
 import { docLabel, readState } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -41,6 +41,10 @@ const filesId = (n) => notesCacheId(n, docOn(), docTeam());
 // document in, so a document it made, and the words the row that asked for it says, are left here for the panel to take
 // (shared, so every view re-renders on it).
 const NOTES_MADE = "cc.notes.made";
+// Whether the notes picker's rows are documents: what the settings say, or what it was opened for — the Notes row's
+// Create asks for a document and goes on doing so if notes.documents is turned off while the picker is open, which is
+// also what its answer would be refused for.
+const pickDocs = (notes) => Boolean(notes?.n.doc) && (docOn() || Boolean(notes?.create));
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
 // The one column a Resources row's text stands after, and the row's own padding. One thing fills it: a check box's mark,
@@ -302,7 +306,7 @@ export default class Tasks extends View {
       this.at = 0;
       this.scroll = ScrollHandle.new();
       const picking = props()?.notes;
-      this.search = InputState.new({ placeholder: picking ? (picking.n.doc && docOn() ? `Search documents · ${picking.n.doc.title}` : "Search notes · api-t42.md")
+      this.search = InputState.new({ placeholder: picking ? (pickDocs(picking) ? `Search documents · ${picking.n.doc.title}` : "Search notes · api-t42.md")
         : "Search tasks · SC-123 or text" });
       this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); this.at = 0; cx.notify(); });
       this.search.on("submit", (_e, cx) => (props().notes ? this.takeNotes(cx, this.offers()[this.at]) : this.choose(cx, this.choices()[this.at])));
@@ -601,8 +605,9 @@ export default class Tasks extends View {
   // What the details panel says after an action it took there, kept with when it was said: a confirmation is taken
   // away once its moment has passed, a failure stays until another action on that task replaces it (notice.js). Storing
   // it does not redraw the view, so it is invalidated here for the notice to show, and again when the moment passes.
-  say(cx, n, text, { error = false, command }) {
-    const id = filesId(n), at = Date.now();
+  // `id` is the notes it is said about: the ones the action ran for, which are the row's own unless the settings moved.
+  say(cx, n, text, { error = false, command, id = filesId(n) }) {
+    const at = Date.now();
     this.message[id] = { text, error, command, at };
     cx.notify();
     if (error) return;
@@ -617,32 +622,33 @@ export default class Tasks extends View {
   // Linear stays how a document is written. It asks as Open does, so an agent on no task with its space's documents to
   // carry on with is offered those first, and nothing is made before that is answered.
   createNotes(cx, n) {
-    return this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n) }, docOn()), undefined, true);
+    return this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n, true), create: true }, docOn()), undefined, true);
   }
 
-  // A document the notes have, kept before they are read again: the row names its address at once, so a read that fails
-  // leaves it there rather than offering to make it once more, and whatever read was in the air can no longer land over
-  // it (reads.js).
-  keepDoc(n, doc) {
-    const id = filesId(n);
+  // A document the notes have, kept under the notes it was made for before they are read again: the row names its
+  // address at once, so a read that fails leaves it there rather than offering to make it once more, and whatever read
+  // was in the air can no longer land over it (reads.js). It is never kept under the settings as they are now: a team or
+  // a provider changed under the request is other notes, and another row.
+  keepDoc(id, doc) {
     opened(this.reads, id);
     this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, error: null, gone: false, missing: false, stale: true };
   }
 
-  // A document the Notes row made: kept as the row's own, and the row says what happened.
-  madeNotes(cx, n, doc, text) {
-    this.keepDoc(n, doc);
-    this.say(cx, n, text, { command: "create" });
+  // The document a Notes row's create made, from the panel itself or from the notes picker: the document is kept under
+  // the notes the request ran for, and the words are said where they belong (files.js's saidAt).
+  completed(cx, n, { id, doc = null, text = "", error = false }) {
+    if (doc) this.keepDoc(id, doc);
+    if (text) this.say(cx, n, text, { error, command: "create", id: saidAt({ id, live: filesId(n), error }) });
   }
 
-  // What the notes picker left for the panel (shared `NOTES_MADE`): the document it made and the words the Properties row
-  // that asked for it says. Taken here, where the row and the cache are; the read `load` starts next shows the notes.
+  // What the notes picker left for the panel (shared `NOTES_MADE`): the document it made, under the notes the request ran
+  // for, and the words the Properties row that asked for it says. Taken here, where the row and the cache are; the read
+  // `load` starts next shows the notes.
   tookMade(cx, n) {
-    const id = filesId(n), made = shared(NOTES_MADE);
-    if (!made || made.id !== id) return;
+    const made = shared(NOTES_MADE);
+    if (!made || made.key !== n.key) return;
     setShared(NOTES_MADE, {});
-    if (made.doc) this.keepDoc(n, made.doc);
-    if (made.text) this.say(cx, n, made.text, { error: Boolean(made.error), command: "create" });
+    this.completed(cx, n, made);
   }
 
   // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file before the editor
@@ -668,8 +674,8 @@ export default class Tasks extends View {
         let made = null;
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: a file was made */ }
         done = notesAnswer({ answer: made, error: r.code === 0 ? null : said, create });
-        if (done.offers) this.offerNotes(n, done.offers, create);
-        else if (done.made) this.madeNotes(cx, n, done.made, done.text);
+        if (done.offers) this.offerNotes(n, id, done.offers, create);
+        else if (done.made) this.completed(cx, n, { id, doc: done.made, text: done.text });
         else if (done.open) this.openDoc(cx, n, done.open);
         else if (done.file) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
         else this.say(cx, n, done.error, { error: true, command: create ? "create" : command });
@@ -716,19 +722,21 @@ export default class Tasks extends View {
 
   // The notes files another agent of the same space is still working in: not ones a terminal with none of its own is
   // offered to carry on with. An agent's notes are named by its terminal, whose id is the address after its last `/`:
-  // a file `api-t42.md`, or a document titled `t42` under its space's.
-  notesInUse(n) {
+  // a file `api-t42.md`, or a document titled `t42` under its space's. `documents` is what the ask is about, which is
+  // the settings unless the Notes row's Create is asking: its answer cannot be files however the settings moved.
+  notesInUse(n, documents = docOn()) {
     if (!n.prefix) return [];
     const terminals = agents().filter((a) => a.space === n.agent.space).map((a) => String(a.address).split("/").pop());
-    return docOn() && n.doc ? terminals : terminals.map((t) => `${n.prefix}${t}.md`);
+    return documents && n.doc ? terminals : terminals.map((t) => `${n.prefix}${t}.md`);
   }
 
   // An agent without a task whose own notes are not there yet, and whose space has some: the popup picks one to carry
   // on with, and it takes this terminal's name where it lives (`cc-task.mjs` does it, here or on its machine). `create`
   // is the Notes row asking for a document rather than for one to be opened: what the popup makes is that row's, and
-  // goes there (see `leftNotes`).
-  offerNotes(n, files, create = false) {
-    openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { notes: { n, files, create } } });
+  // goes there (see `leftNotes`). `id` is the notes the request was made for, which the popup keys its answer by: the
+  // settings may name another team, or files, by the time it answers.
+  offerNotes(n, id, files, create = false) {
+    openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { notes: { n, id, files, create } } });
   }
 
   // The file picked takes this terminal's name, and the editor opens on it: the `notes` the panel asks for, run from
@@ -738,14 +746,17 @@ export default class Tasks extends View {
   // document rather than for it to be opened: then nothing opens, and what the popup made is left for that row.
   takeNotes(cx, choice) {
     if (!choice || this.busy) return;
-    const { n, create } = props().notes;
+    const { n, id, create } = props().notes;
     this.busy = true;
     cx.notify();
     cx.spawn(async () => {
       // The offer is answered with the space as it is now, not as it was when the popup opened: a document another agent
-      // has taken since is no longer this terminal's to take, and one renamed since is not the one this row named.
+      // has taken since is no longer this terminal's to take, and one renamed since is not the one this row named. What
+      // the notes are is the ask's own, though: a Create goes on asking for a document (`create` in notesArgs) if the
+      // settings turn documents off while this is open, and cc-task.mjs refuses it rather than writing the files of a
+      // provider nobody asked for.
       const r = await taskScript("notes", notesArgs(n, {
-        pick: false, omit: this.notesInUse(n),
+        pick: false, omit: this.notesInUse(n, create || docOn()), create,
         from: choice.fresh ? null : (choice.id ?? choice.file), fromTitle: choice.fresh ? null : (choice.title ?? choice.label),
       }, docOn()))
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
@@ -756,7 +767,7 @@ export default class Tasks extends View {
       const done = notesAnswer({ answer: made, error: r.code === 0 ? null : said, create });
       // The row that asked for this document is not this popup's: its words and the document are left where that view
       // reads them, and the popup opens nothing.
-      if (create) return this.leftNotes(n, done);
+      if (create) return this.leftNotes(n, id, done);
       if (done.error) return notify({ title: "The notes didn't open", body: done.error, level: "error", timeout: 20_000 });
       if (done.open) return this.openDoc(cx, n, done.open);
       await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
@@ -765,9 +776,10 @@ export default class Tasks extends View {
 
   // What the popup made, for the view that asked: the Notes row has the words to say and the panel has the cache to keep
   // the document in, and this popup has neither. Shared state is what both read, and setting it re-renders every view,
-  // so the row shows the document at once rather than up to a minute later (`tookMade` takes it in).
-  leftNotes(n, done) {
-    setShared(NOTES_MADE, { id: filesId(n), doc: done.made ?? null, text: done.error || done.text || "", error: Boolean(done.error) });
+  // so the row shows the document at once rather than up to a minute later (`tookMade` takes it in). The task's key says
+  // which row it is for; `id` is the notes the request ran for, not the settings as they are now.
+  leftNotes(n, id, done) {
+    setShared(NOTES_MADE, { key: n.key, id, doc: done.made ?? null, text: done.error || done.text || "", error: Boolean(done.error) });
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the
@@ -1220,7 +1232,7 @@ export default class Tasks extends View {
   picker(t) {
     const notes = props().notes, of = props().parent, { name } = of ?? props().link ?? {};
     // A terminal with no notes of its own yet picks one of its space's, as a file or as a document, by the settings.
-    const documents = Boolean(notes?.n.doc) && docOn();
+    const documents = pickDocs(notes);
     const choices = notes ? this.offers() : this.choices();
     this.at = Math.max(0, Math.min(this.at, choices.length - 1));
     return v_flex().id("cc-link").size_full().p(8).gap(6).bg(t.popover).text_color(t.foreground).text_size(12.5)
@@ -1273,7 +1285,7 @@ export default class Tasks extends View {
   // new one for this terminal, which is there whichever of them is typed.
   offers() {
     const { n, files } = props().notes;
-    const doc = Boolean(n.doc && docOn());
+    const doc = pickDocs(props().notes);
     const rows = files.map((f) => (doc
       ? { fresh: false, id: f.id, title: f.title, label: f.title, at: Date.parse(f.updatedAt ?? "") || 0 }
       : { fresh: false, file: f.file, title: f.file, label: f.file, at: f.mtime }));
