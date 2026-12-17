@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "./files.js";
+import { notesArgs, clearArgs, promptOf, notesRow, notesCacheId, summaryCacheId } from "./files.js";
 import { docLabel, readState } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { resourcesIn, rowLead } from "./links.js";
@@ -527,7 +527,7 @@ export default class Tasks extends View {
       if (doc) {
         const state = readState(had, docRead), raw = state.raw === null ? had?.raw ?? "" : state.raw;
         this.files[id] = { ...this.files[id], dir, on, doc: true, raw, notes: notesBody(raw),
-          url: state.url, error: state.error, gone: state.gone };
+          url: state.url, error: state.error, gone: state.gone, missing: state.missing };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
@@ -597,13 +597,22 @@ export default class Tasks extends View {
     });
   }
 
+  // The Notes row's own action while the task has no document: `cc-task.mjs notes` makes the one the settings' hierarchy
+  // puts the notes in, and the row that was clicked reports it rather than Linear opening — the Notes section's Open in
+  // Linear stays how a document is written. It asks as Open does, so an agent on no task with its space's documents to
+  // carry on with is offered those first, and nothing is made before that is answered.
+  createNotes(cx, n) {
+    return this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n) }, docOn()), undefined, true);
+  }
+
   // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file before the editor
   // opens it, `summarize` is one Haiku run over the agent's transcript since the last summary, `clear` deletes the
   // summary. Notes kept in a Linear document open there instead: Linear's own editor is where a document is written.
-  script(cx, n, command, arg, timeout) {
+  // `create` is the Notes row making that document: it opens nothing, and the row says what Linear did.
+  script(cx, n, command, arg, timeout, create = false) {
     const id = filesId(n);
     if (this.running[id]) return;
-    this.running[id] = command;
+    this.running[id] = create ? "create" : command;
     delete this.message[id];
     cx.notify();
     cx.spawn(async (cx) => {
@@ -611,6 +620,7 @@ export default class Tasks extends View {
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       delete this.running[id];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
+      const failedCreate = create && r.code !== 0;
       if (command === "notes") {
         // An agent without a task may have none of its own yet, and files of its space to carry on with: the popup
         // picks one, and the file it names is renamed for this terminal. The path is spelled here as it always was: Git
@@ -618,11 +628,17 @@ export default class Tasks extends View {
         let made = null;
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no file to open */ }
         if (made?.offers?.length) this.offerNotes(n, made.offers);
+        // The document may have been the one that was there all along, made by something else meanwhile: the row says
+        // the notes are in Linear either way, and names their address once they are read again below.
+        else if (r.code === 0 && made?.doc && create) this.say(cx, n, "The notes are in Linear.", { command: "create" });
         else if (r.code === 0 && made?.doc) this.openDoc(cx, n, made.doc);
         else if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
-        else if (said) this.say(cx, n, said, { error: true, command });
+        else if (said) this.say(cx, n, said, { error: true, command: create ? "create" : command });
       } else if (said) this.say(cx, n, said, { error: r.code !== 0, command });
-      delete this.files[id];
+      // What the panel knew of the notes is read again: a document the row just made is the one it then names. A create
+      // that failed leaves Linear with no document still, so the row keeps offering to make one, rather than a read that
+      // fails on the same setting taking the offer away.
+      if (!failedCreate) delete this.files[id];
       delete this.summaries[summaryCacheId(n)];
       cx.notify();
     });
@@ -1584,12 +1600,16 @@ export default class Tasks extends View {
       said = n ? noticeShown(this.message[filesId(n)], Date.now()) : null;
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
+    // The row under Properties that names the notes, and whether its click makes the document (Linear has none yet).
+    const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null }) : null;
+    const making = busy === "create";
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
     const canSum = Boolean(n?.root);
     // A notice names the command that left it, and is shown at the row or under the section that command is in: the
-    // prompt is copied from the Properties row that names the notes, so that is where it is confirmed.
-    const noteSaid = said?.command === "notes" ? said : null, promptSaid = said?.command === "prompt" ? said : null;
-    const sumSaid = said && !noteSaid && !promptSaid ? said : null;
+    // notes' row is where the prompt is copied from and where the document is made, so both are reported there.
+    const noteSaid = said?.command === "notes" ? said : null;
+    const rowSaid = said && (said.command === "prompt" || said.command === "create") ? said : null;
+    const sumSaid = said && !noteSaid && !rowSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
     const out = this.leftOut[task.key] ?? [];
     const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
@@ -1629,9 +1649,9 @@ export default class Tasks extends View {
     // name and the gap beside it are part of what you point at. What the click said of itself is a line of its own under
     // the value it copied, aligned with it, so the row's value stays where it was and the confirmation is under the row
     // it belongs to.
-    const property = (name, value, href, click, confirm = null) => v_flex().gap(2)
+    const property = (name, value, href, click, confirm = null, tip = "Copy the prompt") => v_flex().gap(2)
       .child(h_flex().gap(10).text_size(12)
-        .when(Boolean(click), (el) => el.cursor_pointer().tooltip("Copy the prompt").hover((s) => s.opacity(0.75))
+        .when(Boolean(click), (el) => el.cursor_pointer().tooltip(tip).hover((s) => s.opacity(0.75))
           .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
         .child(div().flex_none().text_color(t.dim).child(name))
         .child(div().flex_1().min_w(0).truncate().text_right()
@@ -1639,7 +1659,7 @@ export default class Tasks extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
           .child(value)))
       .when(Boolean(confirm), (el) => el.child(h_flex().child(div().flex_1())
-        .child(div().text_size(11.5).text_color(t.done).child(confirm.text))));
+        .child(div().text_size(11.5).text_color(confirm.error ? t.blocked : t.done).child(confirm.text))));
 
     // With one agent, linking it to a task is offered in the heading; with several, by a right click on one.
     const start = [
@@ -1746,8 +1766,11 @@ export default class Tasks extends View {
       item?.state && ["State", item.state], item?.project && ["Project", item.project], item?.cycle && ["Cycle", item.cycle],
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
       item?.repo && ["Repo", item.repo], item?.author && ["Author", item.author],
-      // The notes, as the line the row copies spells the file: relative to this terminal's folder while it is inside it.
-      n && ["Notes", docOn() && n.doc ? (files?.url ?? docLabel(n.doc)) : promptPath(n, cwd), null, (cx) => this.copyPrompt(n, cx), promptSaid],
+      // The notes: the document's own address, or — while Linear has no document for them — the action that makes one.
+      // A file's notes are the line the prompt spells, from this terminal's folder while it is inside it.
+      n && ["Notes", making ? "Creating in Linear…" : row.value, null,
+        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : (cx) => this.copyPrompt(n, cx),
+        rowSaid, row.makes ? "Create the notes document in Linear" : "Copy the prompt"],
     ].filter(Boolean);
 
     return v_flex().id("cc-task-details").flex_1().min_h(0).overflow_y_scrollbar()
@@ -1865,6 +1888,6 @@ export default class Tasks extends View {
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
       // The id stays `links`: it is the key this section's fold state is stored under.
       .when(resourceRows.length > 0, (el) => el.child(section("links", "Resources", resourceRows.length, [], resourceRows, true)))
-      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click, confirm]) => property(name, value, href, click, confirm)))));
+      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click, confirm, tip]) => property(name, value, href, click, confirm, tip)))));
   }
 }

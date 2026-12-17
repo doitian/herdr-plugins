@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -175,4 +175,23 @@ test("a relative path with a space is quoted too", () => {
   // The whole path keeps its space when the terminal is elsewhere.
   assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }, "/Users/me/repo"),
     "@\"/Users/me/my repo/.agents/tasks/SC-15153.md\"");
+});
+
+// The Notes row under Properties: the document's address once Linear has one, the place the notes go while that is not
+// read yet, and — while Linear has no document for the task at all — the action that makes one, which the click does
+// rather than copying the prompt. A file's notes are the line the prompt spells, and are never made by this row.
+test("the Notes row offers to make the document while Linear has none, and names it once there is one", () => {
+  const DOC = { ...NOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true }),
+    { value: "Create in Linear", makes: true });
+  // Before the document is read at all: where the notes go, not an action.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true }), { value: "Solopreneur / SOL-12", makes: false });
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, url: "https://linear.app/x/document/sol-12-d1" }),
+    { value: "https://linear.app/x/document/sol-12-d1", makes: false });
+  // A read that failed is not a document that is missing: no action, and the place the notes go, as before.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: false, url: null }),
+    { value: "Solopreneur / SOL-12", makes: false });
+  // Notes in files, and Linear's documents off: named as the prompt spells them, and copied.
+  assert.deepEqual(notesRow(NOTE, "/Users/me/repo", { missing: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
+  assert.deepEqual(notesRow(NOTE, null, { documents: false }), { value: "/Users/me/repo/.agents/tasks/SC-15153.md", makes: false });
 });

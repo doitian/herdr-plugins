@@ -120,6 +120,28 @@ test("an agent with no notes of its own is offered its space's documents, and ta
   });
 });
 
+// The Notes row while a task has no document: docread says so and makes nothing, the row's `notes` makes the one the
+// settings' hierarchy puts it in, and the row reads that document from then on. Asking again — a second click, or Open
+// in Linear — finds the document it made rather than making a second one.
+test("a task with no document yet is read as none, and the row's notes makes the one document", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, doc, linear }) => {
+    assert.deepEqual(ask("docread", doc).out, { doc: null });
+    assert.deepEqual(linear().documents, []);
+    const made = ask("notes", doc);
+    assert.equal(made.code, 0);
+    assert.equal(made.out.doc.title, "SOL-12");
+    // The document is where the hierarchy puts it: the organization's document, made for it, holds it.
+    const docs = linear().documents;
+    assert.deepEqual(docs.map((d) => d.title), ["Solopreneur", "SOL-12"]);
+    assert.equal(docs[1].parentId, docs[0].id);
+    // Once there is one, reading finds it and names its address.
+    const read = ask("docread", doc).out.doc;
+    assert.deepEqual([read.title, read.url], ["SOL-12", made.out.doc.url]);
+    assert.equal(ask("notes", doc).out.doc.id, made.out.doc.id);
+    assert.equal(linear().documents.length, 2);
+  });
+});
+
 test("docread shows the notes the task's document holds, and makes nothing", () => {
   const state = { ...TEAM, documents: [
     { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },

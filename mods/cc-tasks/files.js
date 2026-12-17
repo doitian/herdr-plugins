@@ -57,3 +57,11 @@ export const promptOf = (n, cwd, doc = null) => {
   const path = promptPath(n, cwd);
   return path.includes(" ") ? `@"${path}"` : `@${path}`;
 };
+
+// The Notes row under Properties: the document's address once Linear has one, the place the notes go while it has not
+// been read, and, while Linear has no document for the task at all, the action that makes one — `makes`, so that the
+// row's click creates the document rather than copying the prompt. Files are named as the prompt spells them, and copy
+// as they always did: a file is made by the editor that opens it, not by this row.
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && missing
+  ? { value: "Create in Linear", makes: true }
+  : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
