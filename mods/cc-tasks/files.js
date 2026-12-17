@@ -85,6 +85,10 @@ export const notesRow = (n, cwd, { documents = false, missing = false, url = nul
     ? { value: "Create in Linear", makes: true }
     : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
 
+// A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
+// checkout's basename with whatever whitespace the folder has, so both sides compare the same way.
+const parentName = (name) => String(name ?? "").trim();
+
 // What another agent is still working in, which a terminal with none of its own must not be offered to carry on with.
 // Files live in one physical space's checkout: only its agents' files are beside this terminal's. Documents live under
 // a parent titled with the space's name, which every machine's space of that name shares, so any live agent whose space
@@ -95,9 +99,10 @@ export function busyNotes(n, { agents = [], spaces = [], notes = null, documents
   const others = agents.filter((a) => a.address !== n.agent?.address);
   if (!(documents && n.doc)) return others.filter((a) => a.space === n.agent?.space)
     .map((a) => `${n.prefix}${String(a.address).split("/").pop()}.md`);
+  const parent = parentName(n.doc.parent);
   return others.flatMap((a) => {
     const space = spaces.find((s) => s.id === a.space);
-    if ((space?.name ?? "") !== n.doc.parent) return [];
+    if (parentName(space?.name) !== parent) return [];
     const terminal = String(a.address).split("/").pop(), name = nameOfMachine(notes, space?.machine ?? null);
     return name ? [`${name}/${terminal}`, terminal] : [terminal];
   });
@@ -108,7 +113,7 @@ export function busyNotes(n, { agents = [], spaces = [], notes = null, documents
 // title one no read would find. False is a picker to open again rather than a document to rename into it.
 export const pickerDocIsCurrent = (n, notes) => {
   const now = docOf({ space: n?.doc?.parent, terminal: n?.terminal, machine: n?.machine, notes });
-  return Boolean(now) && !now.problem && now.parent === n.doc?.parent && now.title === n.doc?.title;
+  return Boolean(now) && !now.problem && now.parent === parentName(n.doc?.parent) && now.title === n.doc?.title;
 };
 
 // What a `cc-task.mjs notes` answer means to the view that asked, whichever view it is: the documents of a space to pick

@@ -62,6 +62,12 @@ test("documents in use are found by parent and canonical machine, files by the p
   assert.ok(!busyNotes(n, { agents, spaces, notes, documents: true }).includes("d7l/t9"));
   // Files are the physical space's alone.
   assert.deepEqual(busyNotes(n, { agents, spaces, notes, documents: false }), ["api-t43.md"]);
+  // An unnamed space's name comes from the checkout's basename, which may carry edge whitespace; docOf trims the title
+  // it makes, so the live space is compared trimmed too. In one physical space, t7's live document stays in use.
+  const padded = [{ id: "s", name: "api ", machine: null }, { id: "r", name: " api", machine: "d7r" }];
+  const paddedAgents = [{ address: "t42", space: "s" }, { address: "t7", space: "s" }, { address: "d7r/t7", space: "r" }];
+  assert.deepEqual([...new Set(busyNotes(n, { agents: paddedAgents, spaces: padded, notes, documents: true }))].sort(),
+    ["d7l/t7", "t7"].sort());
 });
 
 // A picker's document was named when it opened: if the machine name has moved since, the title it would rename into is
