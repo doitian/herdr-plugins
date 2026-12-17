@@ -393,10 +393,16 @@ repo: on this computer, else on another one that can be reached, where they then
 in the repo, in `.agents/tasks/` (added to
 `.git/info/exclude`): `<ISSUE>.md` for a Linear or Jira issue (also once the issue is finished and no longer
 listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHub issue or review, else
-`<space>.md` with a `## <terminal>` section, the agent's terminal id (`t42`), without its machine: `hc` never hands
+`<space>-<terminal>.md`, the agent's terminal id and no machine (`api-t42.md`): `hc` never hands
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
 another agent's, and the same file read from another computer names the terminal the same. A resumed agent is a new
-terminal, so its notes start in a section of their own; the old section stays in the file. The Notes section shows
+terminal, so it starts with notes of its own: while its file is not there, Open notes offers the other note files of
+its space, the one written last first, and the one you pick is renamed for this terminal, its title with it. A file
+another agent of that space is still working in is not offered. A space's notes from before this are one file,
+`<space>.md`, with a `## <terminal>` section per terminal: the section of the terminal that asks is its notes, carried
+into its new file without a question, and the other sections stay there as they are, for the terminals they name; they
+are not offered, since a resumed agent's new terminal has none of its own. Until that file is made, the Notes section
+and Summarize read the section, so its notes are there without the editor being opened. The Notes section shows
 the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The list
 under an `<!-- resources -->` marker is not shown there: it is the task's Resources, each item a row, beside the links
 the Description names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, and none for a
@@ -413,18 +419,18 @@ given no text of its own shows the page's title, fetched in the background once.
   `uname -s`, and the argv is wrapped as its answer says (`exec` on a Unix shell, `Invoke-Expression …; exit
   $LASTEXITCODE` on PowerShell). One that doesn't answer is given the editor's argv unwrapped, so the tab stays as a
   shell but the note still opens. The editor settings name runs on that computer: it has to be installed there.
-  An agent without a task keeps a section per terminal in the file, and the editor opens at that agent's own section
-  for the editors that take a line: `vim`, `nvim` and `vi` (`+<line>`), `code`, `code-insiders` and `codium`
-  (`--goto <file>:<line>`), and `hx`, `zed` and `subl` (`<file>:<line>`). Any other editor opens at the top, as a
-  task's notes always do.
+  Every note is a file of its own, so the editor opens at the top of it. A terminal with no notes of its own yet, and
+  files of its space to carry on with, picks one first: type to search, `↑` and `↓` to move, Enter or a click to take
+  it, Escape to leave the notes unwritten. Its first row is a new file for this terminal, which is what you get when
+  none of the others is the one you want; from then on it has a file, and nothing is asked again.
 - **The Notes row in Properties** copies one line, to paste into an agent's terminal: `@<path>`, with `/` as the
   separator on every OS. The path is the one from the folder of the terminal you are in, while the notes are inside it:
   `@.agents/tasks/SC-15153.md` in `C:/Users/me/codebase/herdr-plugins`; from anywhere else, and with no terminal of a
   folder to measure from, the whole path
   (`@C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md`), and `@"<path>"` when the path it carries has a
-  space. The row shows that path, and the click says "Copied the prompt." in the Notes section. An agent without a task
-  keeps its notes under a heading in its space's file, and the line names the heading: `@<path> under heading "##
-  t42"`. The row is there exactly when **Open notes** is.
+  space. The row shows that path, and the click says "Copied the prompt." in the Notes section. A task's notes and a
+  terminal's own are both one file, `@.agents/tasks/api-t42.md` for the terminal. The row is there exactly when
+  **Open notes** is.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
   for that terminal; pi: the newest session under `~/.pi/agent/sessions` for its folder) and has Haiku (about 1–2¢,
   10–30 s) write `.agents/tasks/.summary/<key>.json`: goal, plan, decisions and assumptions, what's not done.

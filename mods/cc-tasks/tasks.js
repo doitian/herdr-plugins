@@ -135,26 +135,28 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 
 // Where a task's notes and summary live, in the repo of its first agent in one, one on this computer before one on a
 // machine that can be reached (`machine` then names it): <repo>/.agents/tasks/<ISSUE>.md for an issue or PR, else
-// <space>.md with a "## <terminal>" section, named by the terminal's own id ("t42"), not the machine it runs on,
-// which a Herdr window there would name differently: `hc` never hands an id to a second terminal, so a tab renamed,
-// or a tab closed and another opened in its place, can neither take its notes nor lend them. null without such an
-// agent. A closed agent's folder counts too: the notes are the task's, and its worktree may still be there. A branch
-// named after an issue that is no longer listed (finished, or out of the sprint) keeps that issue's file: `teams` are
-// the known key prefixes ("eng", "sc").
-function notesOf(agents, item, teams) {
+// <space>-<terminal>.md, named by the terminal's own id ("t42"), not the machine it runs on, which a Herdr window
+// there would name differently: `hc` never hands an id to a second terminal, so a tab renamed, or a tab closed and
+// another opened in its place, can neither take its notes nor lend them. null without such an agent. A closed agent's
+// folder counts too: the notes are the task's, and its worktree may still be there. A branch named after an issue that
+// is no longer listed (finished, or out of the sprint) keeps that issue's file: `teams` are the known key prefixes
+// ("eng", "sc"). `prefix` is what the files of one space share: an agent without a task may carry on with another
+// one of them, and `legacy` is the file that space's terminals shared before each had its own.
+export function notesOf(agents, item, teams) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root);
   if (!lead) return null;
   const base = { root: lead.repo.root, agent: lead, machine: lead.machine };
   if (item?.provider === "linear" || item?.provider === "jira")
-    return { ...base, key: item.identifier, file: `${item.identifier}.md`, section: null, heading: `${item.identifier}: ${item.title}` };
+    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}` };
   if (item) {
     const key = `${slug(item.repo.split("/").pop())}-${item.number}`;
-    return { ...base, key, file: `${key}.md`, section: null, heading: `${item.identifier}: ${item.title}` };
+    return { ...base, key, file: `${key}.md`, heading: `${item.identifier}: ${item.title}` };
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
-  if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, section: null, heading: id }; }
-  const terminal = String(lead.address).split("/").pop();
-  return { ...base, key: slug(terminal), file: `${slug(lead.spaceName)}.md`, section: terminal, heading: lead.spaceName };
+  if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, heading: id }; }
+  const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
+  return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
+    terminal, prefix: `${space}-`, legacy: `${space}.md` };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");

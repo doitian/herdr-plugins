@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Task notes and summaries for the Tasks panel. Files live in <repo>/.agents/tasks/ (kept out of git via info/exclude):
 //   <ISSUE>.md               your notes, for work on a Linear or Jira issue's branch
-//   <space>.md               the same without an issue: one file per space, a section per terminal ("## t42")
+//   <space>-<terminal>.md    the same without an issue: one file per terminal ("api-t42.md"), the terminal's own id
+//                            so that two agents in one space keep their notes apart
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
 //
-//   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading, on},
-//                                 and print where they are: {file, line}, the line of the section's heading from 1,
-//                                 null when the task has no section
+//   cc-task.mjs notes <json>      create the panel's notes file: {root, file, heading, on, terminal, prefix, legacy,
+//                                 pick, omit, from}, and print where it is: {file}. `pick` asks for another file of the
+//                                 same space to carry on with when this terminal has none yet, and nothing is written
+//                                 until that is answered: {file, offers: [{file, mtime}]}; `from` is the one taken.
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
-//                                 {notes: {root, key, file, section, on}, title, branch, present: [agent keys],
+//                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
 //   cc-task.mjs clear <json>      delete the stored summary and its error: {root, key, on}
 //   cc-task.mjs draft <json>      draft a ticket (title, description) for an agent's work from its transcript, and
@@ -22,10 +24,10 @@
 // one: the work there is this file's read, context and store, run by `hc exec --on` with this file's source on stdin.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 const HOME = homedir();
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
@@ -89,26 +91,85 @@ function ensureIgnored(root) {
   }
 }
 
-// The notes file, with "## <section>" in it when the task has one, and the line that heading is on: where the editor
-// opens it, found here because the file may be on another machine. Repeated headings keep the first. Lines end either
-// way: a file written here has LF, one carried between machines may have CRLF, and both name the heading the same.
-function ensureNotes({ root, file, section, heading }) {
+// The notes file, written with its title when there is none yet, and where a file of the same space goes instead when
+// this terminal has one to carry on with: found here because the file may be on another machine.
+// A terminal that has no notes file yet is offered the ones its space already has, unless another agent still works in
+// one of them. Nothing is written before that is answered, so there is no empty file for a pick to be moved over. The
+// file a pick names takes this terminal's name and title; one that appeared or went meanwhile is made afresh.
+// A space's file kept the notes of its terminals under "## <terminal>" before each had a file of its own: this
+// terminal's own section is its notes, carried into the new file as it was written and asked nothing, and that file is
+// left for the terminals it still names.
+function ensureNotes({ root, file, heading, terminal, prefix, legacy, pick, from, omit }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
+  // The notes its space's old file kept under "## <terminal>", which are this terminal's and are asked nothing.
+  const kept = terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
+  const offers = pick && !kept && terminal && !existsSync(notes)
+    ? list(dir).filter((f) => f !== file && oneTerminal(prefix, f) && !(omit ?? []).includes(f) && isFile(join(dir, f)))
+      .map((f) => ({ file: f, mtime: mtime(join(dir, f)) })).sort((a, b) => b.mtime - a.mtime)
+    : [];
+  if (offers.length) return { file: notes, offers };
   mkdirSync(dir, { recursive: true });
   ensureIgnored(root);
-  let text = existsSync(notes) ? readFileSync(notes, "utf8") : "";
-  const lines = () => text.split(/\r?\n/);
-  if (!text) {
-    text = `# ${heading}\n\n${section ? `## ${section}\n\n` : ""}`;
-    writeFileSync(notes, text);
-  } else if (section && !lines().includes(`## ${section}`)) {
-    const added = `${text.endsWith("\n") ? "" : "\n"}\n## ${section}\n\n`;
-    appendFileSync(notes, added);
-    text += added;
-  }
-  const at = section ? lines().indexOf(`## ${section}`) : -1;
-  return { file: notes, line: at < 0 ? null : at + 1 };
+  // A pick is published at this terminal's own name, and only then removed from where it was: one that appeared
+  // meanwhile is this terminal's notes already, and the file it picked is left as it was.
+  const source = from && oneTerminal(prefix, from) ? join(dir, from) : null;
+  const picked = source && isFile(source) && !existsSync(notes);
+  if (picked && publish(notes, retitle(readFileSync(source, "utf8"), heading))) rmSync(source, { force: true });
+  // No notes file yet: it gets its title, the space's old file's notes with it when it has them.
+  if (!existsSync(notes)) publish(notes, kept ? `# ${heading}\n\n${kept}\n` : `# ${heading}\n\n`);
+  // A task's file left empty is given its title, as it always has been. A terminal's is not written over at all: a file
+  // another view is publishing is nobody else's to fill in, and what it ends up holding is the terminal's own notes.
+  else if (!terminal && readFileSync(notes, "utf8") === "") writeFileSync(notes, `# ${heading}\n\n`);
+  return { file: notes };
+}
+
+// The notes of a file this terminal has taken over: the terminal's own title over what the file held, or, for a file
+// written without one, the title above its text.
+const retitle = (text, heading) => (text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`);
+
+// A terminal's own id, as `hc ls` gives it: "t" and a counter in base 36, so letters are part of it ("t42", "t19x").
+const TERMINAL = /^t[0-9a-z]+$/;
+
+// Whether a name in the notes folder is one terminal's own file of the space `prefix` names: "api-t42.md" is, and
+// "api-server-t7.md" is another space's, whose name only starts the same.
+const oneTerminal = (prefix, file) => typeof file === "string" && Boolean(prefix) && file.endsWith(".md")
+  && file.startsWith(prefix) && TERMINAL.test(file.slice(prefix.length, -3));
+
+// Whether an entry in the notes folder is a file to read or move at all: a folder named like one is neither.
+const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+
+// Publishes a file with the whole of its text at once: written aside, then linked into the name, which fails rather
+// than replace it, and leaves nothing half-written there for another view to read. False when something is at the name
+// already, its own text left as it was. A file system without hard links is written to directly, making its own file.
+// The aside file is this call's alone: a name drawn at random and made with `wx`, so no other process sharing the
+// folder (another host or container with the same pid, say) writes into it or is written into by it, and one left there
+// by somebody else is neither read nor removed. Once linked, the aside name and the notes are one file until the aside
+// name goes, which is this call's own entry.
+function publish(file, text) {
+  const aside = join(dirname(file), `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
+  writeFileSync(aside, text, { flag: "wx" });
+  try { linkSync(aside, file); return true; }
+  catch (e) { if (e.code === "EEXIST") return false; return writeNew(file, text); }
+  finally { rmSync(aside, { force: true }); }
+}
+
+// The file itself, written only when there is none: what another view of the panel writes for the same terminal at the
+// same time is never replaced. False when it was there already.
+function writeNew(file, text) {
+  try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
+}
+
+// What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own: that
+// section's text without its heading, and nothing when there is no such section. It runs to the next terminal's
+// heading rather than to the next heading, so a heading of the notes' own stays in them, and a heading of theirs that
+// is spelled like a terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
+function keptNotes(file, terminal) {
+  if (!isFile(file)) return "";
+  const lines = readFileSync(file, "utf8").split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
+  if (at < 0) return "";
+  const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && TERMINAL.test(l.trimEnd().slice(3)));
+  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
 }
 
 // Whether a process was started in that Herdr terminal, to tell apart two agents in one folder.
@@ -297,11 +358,12 @@ function read({ agent, cwd, terminal, since }) {
   return { name, transcript, lines, from, ...digest(messages.filter((m) => m.line >= from)) };
 }
 
-// What a summary is written over, where the notes are: the last one, and the developer's notes for the task.
-function context({ root, key, file, section }) {
+// What a summary is written over, where the notes are: the last one, and the developer's notes for the task. A
+// terminal that has no notes file of its own yet keeps them where its space's old one kept them, which is what is read.
+function context({ root, key, file, terminal, legacy }) {
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  let notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
-  if (section) notes = notes.split(/\n(?=## )/).find((s) => s.startsWith(`## ${section}\n`)) ?? "";
+  const notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8")
+    : terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
@@ -462,7 +524,7 @@ async function summarize(t) {
       s = compiled.out;
     }
     at(n.on, "store", { root: n.root, key: n.key, summary: { goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone,
-      title: t.title, notes: notesFile, section: n.section, branch: t.branch, agents: now.map((w) => ({ label: w.label, name: w.name })), parts,
+      title: t.title, notes: notesFile, branch: t.branch, agents: now.map((w) => ({ label: w.label, name: w.name })), parts,
       runs: (prev?.runs ?? 0) + 1, updatedAt: Date.now() } });
     if (missed.length) console.log(`Left out ${missed.join("; ")}`);
   } finally {

@@ -380,7 +380,8 @@ a summary of its agent's work.
   machine a repo or agent is on. Its `read`
   (an agent's transcript digest from given cursors), `context` (last summary and notes) and `store` run there by
   `hc exec --on <m> -i -- node --input-type=module - <cmd> <json>` with its own source on stdin; `notes` and `clear`
-  are sent there whole. Summarize reads each chosen agent (all readable ones, minus the addresses in localStorage
+  are sent there whole, as is the offer of a space's other note files and the rename of the one picked to the
+  terminal's own name, so no file is listed or moved from here. Summarize reads each chosen agent (all readable ones, minus the addresses in localStorage
   `leftOut[task key]`), each from where its own last summary stopped, and runs one AI job per agent with new work,
   in parallel (`ask` spawns without blocking), then with several agents one more that compiles their summaries.
   It stores the compiled fields plus `parts: {agent address: {…its summary, label, name, branch, transcript,
@@ -398,7 +399,7 @@ a summary of its agent's work.
   gone. Both send settings' `notes.editor`, so the editor has to be on the machine that opens it. The Properties row of
   the notes' path copies the prompt, `files.js`'s `promptOf` (tested by `node --test`) in this app's own clipboard,
   `cx.write_to_clipboard`, so nothing runs on that machine and the line is pasted where the work is: a path with `/` on
-  every OS, with the heading when the notes are a section of their space's file. The path is relative to the focused
+  every OS, and the file it names. The path is relative to the focused
   terminal's folder — the `cwd` of `panes()`' pane for the `pane` `focused()` names — while the notes are inside it, the
   test being a path prefix after both sides are spelled with `/` (`/repo/tasks-x` is not inside `/repo/tasks`) and
   without case on a Windows path; the text keeps the spelling the root has. No focused terminal, no `cwd` or notes
