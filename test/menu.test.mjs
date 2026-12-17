@@ -53,6 +53,31 @@ test("a Windows host runs it in PowerShell and exits after, quoting each argumen
     ["Invoke-Expression", "& 'claude' '--model' 'it''s a ''test'''; exit $LASTEXITCODE"]);
 });
 
+// A review made on another machine is shown only for the label its terminal has to carry, and the launcher labels it
+// once the program returns: nothing that only starts a program waits, but a review is not left to the window's timing.
+test("a launcher that has to label a review still hands the program its words as arguments, not as shell text", () => {
+  const label = { name: "annotate-t42", space: "sp1" };
+  const argv = ["plannotator-tui", "hc", "open", "--terminal", "t42"];
+  const unix = launchArgv(argv, false, ["HC_TERMINAL_ID"], label);
+  assert.deepEqual(unix.slice(0, 5), ["exec", "sh", "-c", unix[3], "sh"]);
+  assert.match(unix[3], /hc label "\$name" "\$key"/);
+  assert.deepEqual(unix.slice(5), ["annotate-t42", "herdr.space=sp1", "env", "-u", "HC_TERMINAL_ID", ...argv]);
+  const nasty = launchArgv(["plannotator-tui", "t 4; $(rm -rf ~)"], false, [], label);
+  assert.equal(nasty.at(-1), "t 4; $(rm -rf ~)");
+  // The tab still closes when the program returns: Herdr's tab shell is replaced, not left to open a login shell.
+  assert.equal(nasty[0], "exec");
+  assert.deepEqual(launchArgv(argv, true, ["HC_TERMINAL_ID"], label), ["Invoke-Expression",
+    "$env:HC_TERMINAL_ID = $null; & 'plannotator-tui' 'hc' 'open' '--terminal' 't42'; $code = $LASTEXITCODE; "
+    + "& hc label 'annotate-t42' 'herdr.space=sp1' *> $null; exit $code"]);
+});
+
+// Nothing else in the menu changes: an app, an agent or a local review starts exactly as it did.
+test("a launcher with no review to label is the one it was", () => {
+  assert.deepEqual(launchArgv(["nvim", "x"], false, ["A"]), ["exec", "env", "-u", "A", "nvim", "x"]);
+  assert.deepEqual(launchArgv(["nvim"], true, ["A"]),
+    ["Invoke-Expression", "$env:A = $null; & 'nvim'; exit $LASTEXITCODE"]);
+});
+
 test("letters must be one per app and not the menu's own keys", () => {
   assert.doesNotThrow(() => checkLetters());
   assert.throws(() => checkLetters({ one: { letter: "x" }, two: { letter: "x" } }), /needs a letter/);

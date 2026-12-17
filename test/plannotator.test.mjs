@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt } from "../mods/cc-new-menu/plannotator.js";
+import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt, reviewName, reviewAddress, tabHolding } from "../mods/cc-new-menu/plannotator.js";
 import { launchArgv } from "../mods/cc-new-menu/apps.js";
 
 test("each entry names the terminal the menu was opened from, with the flags that command takes", () => {
@@ -71,4 +71,46 @@ test("a remote space's terminal is named bare on its own machine, and a terminal
   assert.equal(onHost("t42", "d7l"), null);
   assert.equal(onHost(null, "d7l"), null);
   assert.equal(onHost("d7l/", "d7l"), null);
+  // A space's id is read by the same rule, for the label that gives a review a tab in it.
+  assert.equal(onHost("d7l/sp1", "d7l"), "sp1");
+  assert.equal(onHost("sp1", null), "sp1");
+});
+
+// plannotator-tui names the terminal it starts for the target: "annotate-" plus 23 characters of it at most, one a-z
+// 0-9 - _ each. A menu that has to hand Herdr the review it started looks for that name in hc's list.
+test("a review's terminal is named after the terminal it reviews, as hc accepts names", () => {
+  assert.equal(reviewName("t42"), "annotate-t42");
+  assert.equal(reviewName("My Agent"), "annotate-my-agent");
+  assert.equal(reviewName("T_1"), "annotate-t_1");
+  assert.equal(reviewName("x".repeat(80)), `annotate-${"x".repeat(23)}`);
+  assert.match(reviewName("x".repeat(80)), /^[a-z0-9_-]{1,32}$/);
+});
+
+// A review of another machine's terminal runs on that machine: this computer's terminal of the same name is another
+// review's, and handing Herdr that one would show something else.
+test("the review is the terminal of that name on the machine that reviews, never this computer's", () => {
+  const terminals = [
+    { address: "t9", name: "annotate-t42", state: "live" },
+    { address: "d7l/t80", name: "annotate-t42", state: "finished" },
+    { address: "d7l/t81", name: "annotate-t42", state: "live" },
+    { address: "d7l/t82", name: "annotate-t7", state: "live" },
+    { address: "d7l/t83", name: null, state: "live" },
+  ];
+  assert.equal(reviewAddress(terminals, "d7l", "annotate-t42"), "d7l/t81");
+  assert.equal(reviewAddress(terminals, null, "annotate-t42"), "t9");
+  assert.equal(reviewAddress(terminals, "d7l", "annotate-t9"), null);
+  assert.equal(reviewAddress(terminals, "d7r", "annotate-t42"), null);
+  // A review that has finished, before `--rm` takes it, is not the one that was just started.
+  assert.equal(reviewAddress([{ address: "d7l/t81", name: "annotate-t42", state: "finished" }], "d7l",
+    "annotate-t42"), null);
+  assert.equal(reviewAddress([], "d7l", "annotate-t42"), null);
+});
+
+// Herdr gives a terminal a tab when the label arrives, a moment after the terminal is made: the tab is read from where
+// the terminal has got to, not guessed at.
+test("the tab a review landed in is the one holding its terminal, or none yet", () => {
+  const panes = [{ terminal: "d7l/t80", tab: "d7l/tb1" }, { terminal: "d7l/t81", tab: "d7l/adopt:tb:t81" }];
+  assert.equal(tabHolding(panes, "d7l/t81"), "d7l/adopt:tb:t81");
+  assert.equal(tabHolding(panes, "d7l/t99"), null);
+  assert.equal(tabHolding([], "d7l/t81"), null);
 });

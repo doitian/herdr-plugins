@@ -36,10 +36,36 @@ export function terminalAt(focus) {
 // The terminal's id on `host`, the machine the menu starts its tab on, which is what --terminal takes: a pane of
 // another machine's space names it `host/tN`, and the tab runs on that machine, so the qualifier goes and the id stays
 // bare. A bare address is this computer's, so it names nothing on a machine's own core: an id from another host is
-// refused rather than run, since that host may have a terminal of the same id, another agent's.
+// refused rather than run, since that host may have a terminal of the same id, another agent's. A space's id is read
+// the same way, for the label that puts a review into it.
 export function onHost(address, host) {
   if (!address) return null;
   const cut = address.lastIndexOf("/");
   const machine = cut < 0 ? null : address.slice(0, cut), id = cut < 0 ? address : address.slice(cut + 1);
   return machine === (host ?? null) && id ? id : null;
+}
+
+// The name plannotator-tui gives the terminal it starts for `target`, which is how a menu that has to hand that
+// terminal to Herdr finds it: "annotate-" and the target in 1-32 of a-z 0-9 - _, lowercased, anything else a `-`, 23
+// of them. It is the name its own notice tells people to `hc attach`, and the one a second review of that terminal is
+// refused for, so it is what hc's list of terminals holds the review under and all this menu looks for.
+export function reviewName(target) {
+  const tail = [...String(target ?? "")].map((c) => (/^[A-Za-z0-9_]$/.test(c) ? c.toLowerCase() : "-")).join("");
+  return `annotate-${tail.slice(0, 23)}`;
+}
+
+// That review's address among hc's terminals once it is there, or null while it is not: a review of a terminal on
+// another machine runs on that machine, a terminal of this computer with that name is another review's, and one that
+// has finished is what `--rm` has not taken away yet, not the review this menu just started. hc refuses a second
+// terminal of a name, so a review of that terminal already open is the one found — the menu brings that one forward,
+// which is what plannotator-tui's own notice about it says to do.
+export function reviewAddress(terminals, machine, name) {
+  return terminals.find((t) => t.name === name && t.state === "live" && onHost(t.address, machine) !== null)?.address
+    ?? null;
+}
+
+// The tab that holds a terminal, from Herdr's panes(). A review on another machine has no tab until Herdr has read the
+// label that gives it one, and then it is this that knows which.
+export function tabHolding(panes, address) {
+  return panes.find((p) => p.terminal === address)?.tab ?? null;
 }

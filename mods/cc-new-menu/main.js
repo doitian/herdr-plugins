@@ -6,9 +6,9 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings } from "herdr";
+import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
-import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt } from "./plannotator.js";
+import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt, reviewName, reviewAddress, tabHolding } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
@@ -22,6 +22,16 @@ async function mainOf(folder) {
   const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder }).catch(() => null);
   const common = r?.code === 0 ? r.stdout.trim() : "";
   return common ? (common.endsWith("/.git") ? common.slice(0, -5) : common) : null;
+}
+
+// `find` asked again every 100 ms until it answers, or `ms` have gone by: hc's list of terminals and Herdr's of panes
+// are each a moment behind what the other side of the machine has made.
+async function until(cx, find, ms) {
+  for (let waited = 0; ; waited += 100) {
+    const found = find();
+    if (found || waited >= ms) return found ?? null;
+    await cx.sleep(100);
+  }
 }
 
 export default class NewMenu extends View {
@@ -70,6 +80,32 @@ export default class NewMenu extends View {
       run("tab.new", { space: space?.id, argv: launchArgv(argv, this.windows, unset) });
     };
     const terminal = () => { closeOverlay(props().overlay); run("tab.new", { space: space?.id }); };
+    // A review of a terminal on another machine runs on that machine, and cannot be put on screen from there: the
+    // herdr-app it asks with `terminal.peek` is the one on that machine, which has no window, so it refuses and the
+    // review stays a terminal nobody has a pane for. Herdr shows a terminal its core labels herdr.space, as a tab of
+    // that space, so the launcher labels the review with the space the menu was opened from as it returns, in a tab
+    // of its own behind this one, and here the menu waits for that tab and brings it forward: a tab of its own, the
+    // room a code review needs, in the space the person was in. The label is the launcher's, on that machine, so a
+    // window that stops waiting — the menu closed with Escape, a machine slower than the wait — leaves the review in
+    // a tab of the space all the same, where before it was left nowhere.
+    const review = (argv, cx) => {
+      const overlay = props().overlay, name = reviewName(this.terminal), label = onHost(space.id, space.machine);
+      run("tab.new", { space: space.id, focus: false,
+        argv: launchArgv(argv, this.windows, UNSET, label ? { name, space: label } : null) });
+      cx.spawn(async (cx) => {
+        const shown = await until(cx, () => {
+          const address = reviewAddress(terminals(), space.machine, name), tab = address && tabHolding(panes(), address);
+          return tab ? { address, tab } : null;
+        }, 2500);
+        closeOverlay(overlay);
+        // The space is the one the person was in; one they left while the review started keeps the review's tab where
+        // they left it, rather than being pulled back to it.
+        if (shown && spaces().find((s) => s.active)?.id === space.id) {
+          run("tab.select", { id: shown.tab });
+          run("pane.focus", { terminal: shown.address });
+        }
+      });
+    };
     // Herdr's worktree dialog makes the checkout and opens its space; a new one's first tab then sets it up, as
     // settings say and as Start's jobs do. This computer only: another machine runs its own shell from its own
     // settings, which this menu doesn't read. The checkout is read first, so the menu lingers a moment before the
@@ -100,8 +136,9 @@ export default class NewMenu extends View {
         if (action.agent !== undefined) return start(agents[action.agent].run);
         if (action.plannotator) {
           const argv = plannotatorArgv(action.plannotator, this.terminal);
-          if (argv) start(argv, UNSET);
-          return;
+          if (!argv) return;
+          if (space?.machine) return review(argv, cx);
+          return start(argv, UNSET);
         }
         if (action.worktree) return worktree(action.worktree, cx);
         if (action.space) { closeOverlay(props().overlay); return run("space.new"); }
