@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, props, closeOverlay, shared, setShared } from "herdr";
-import { HEIGHT, buildRows, arrange } from "./rows.js";
+import { buildRows, arrange, clampScroll, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "./rows.js";
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
 // agreeing on which space has which, since the value lives in shared "space.colors".
@@ -157,24 +157,10 @@ export default class Picker extends View {
     // as it takes to keep the selected row in view, so ↑ and ↓ can't run the selection off the list. Its height never
     // depends on the rows it holds, so a filtered list comes back into the same window.
     const height = 320;
-    const tops = [];
-    let y = 0;
-    for (const r of rows) { tops.push(y); y += HEIGHT[r.kind] ?? 32; }
-    const total = y;
-    const maxScroll = Math.max(0, total - height);
-    this.scroll = Math.max(0, Math.min(this.scroll, maxScroll));
-    const si = rows.indexOf(sel);
-    if (si >= 0) {
-      const rowHeight = HEIGHT[sel.kind] ?? 32;
-      if (tops[si] < this.scroll) this.scroll = tops[si];
-      if (tops[si] + rowHeight > this.scroll + height) this.scroll = tops[si] + rowHeight - height;
-    }
+    const { tops, total } = strip(rows);
+    this.scroll = scrollToSelection({ rows, tops, total, selectable: pickable, at: this.at, scroll: this.scroll, height });
     // Only the rows in view are drawn: the list is a window over the strip.
-    let first = 0;
-    while (first < rows.length && tops[first] + (HEIGHT[rows[first].kind] ?? 32) <= this.scroll) first++;
-    let last = first;
-    while (last < rows.length && tops[last] < this.scroll + height) last++;
-    const lead = Math.max(0, (tops[first] ?? total) - this.scroll);
+    const { first, last, lead } = visibleWindow({ rows, tops, total, scroll: this.scroll, height });
     const drawn = rows.slice(first, last);
 
     return v_flex()
@@ -219,7 +205,9 @@ export default class Picker extends View {
           .flex_none()
           .mb(6)
           .when(total > height, (el) => el.overflow_hidden().on_scroll_wheel((e, cx) => {
-            this.scroll = Math.max(0, Math.min(this.scroll - e.delta.y, maxScroll));
+            this.scroll = clampScroll(this.scroll - e.delta.y, total, height);
+            // The selection comes with it, or the next render would scroll straight back to where it was.
+            this.at = selectionAlongWheel({ rows, tops, selectable: pickable, at: this.at, scroll: this.scroll, height });
             cx.notify();
           }))
           .when(lead > 0, (el) => el.child(div().h(lead).flex_none()))

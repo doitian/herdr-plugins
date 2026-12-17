@@ -19,16 +19,17 @@ export function appHome(text = null) {
 }
 
 // The installer checks each mod with herdr-app. A stub that passes every check keeps its exit code the settings step's
-// own; PATH points nowhere else, so asking for `agent` or `grok` finds nothing, as on a machine without them.
-function stubHerdr(app) {
+// own; PATH points nowhere else, so asking for `agent` or `grok` finds nothing, as on a machine without them. The other
+// stub fails every check, as a mod that doesn't load does.
+function stubHerdr(app, check = "exit 0") {
   const bin = join(app, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "herdr-app"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(join(bin, "herdr-app"), `#!/bin/sh\necho "check failed" >&2\n${check}\n`, { mode: 0o755 });
   return bin;
 }
 
-function installer(app, limit, args) {
-  const env = { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app) : "" };
+function installer(app, limit, args, check = "exit 0") {
+  const env = { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app, check) : "" };
   const run = limit
     // A file-size limit makes a bigger write fail with EFBIG like a full disk does, rather than half-write it.
     ? ["/bin/sh", ["-c", 'trap "" XFSZ 2>/dev/null; ulimit -f "$1" || exit 1; shift; exec "$@"', "sh", String(limit), process.execPath, join(root, "install.mjs"), ...args]]
@@ -39,6 +40,8 @@ function installer(app, limit, args) {
 
 export const install = (app, limit = null) => installer(app, limit, []);
 export const uninstall = (app) => installer(app, null, ["--uninstall"]);
+// An install whose mod checks all fail.
+export const installFailing = (app) => installer(app, null, [], "exit 1");
 
 export const read = (app, name) => readFileSync(join(app, name), "utf8");
 export const mode = (app, name) => statSync(join(app, name)).mode & 0o777;

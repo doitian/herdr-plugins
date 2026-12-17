@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, buildRows, arrange, newRows } from "../mods/cc-picker/rows.js";
+import { HEIGHT, buildRows, arrange, clampScroll, newRows, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -202,4 +202,73 @@ test("the rows for new work name the machines they were given", () => {
   assert.deepEqual(newRows(["d7l", "vps"]).map((r) => r.label), ["new tab", "new space", "new space on d7l", "new space on vps"]);
   assert.equal(newRows(["d7l"])[2].machine, "d7l");
   assert.equal(newRows()[1].machine, null);
+});
+
+// A list taller than the window: one space with twenty tabs, then the rows for new work.
+function many() {
+  const tabs = Array.from({ length: 20 }, (_, i) => tab(`t${i}`, String(i + 1)));
+  const { rows } = arrange(buildRows({ spaces: [space("s1", "big", tabs, { status: "idle" })] }), {});
+  return { rows, selectable: rows.filter((r) => r.kind !== "head") };
+}
+const TOP = 29; // the space's heading, above its first tab
+
+test("the strip knows where every row starts, and the rows a window holds", () => {
+  const { rows } = many();
+  const { tops, total } = strip(rows);
+  assert.equal(tops[0], 0);
+  assert.equal(tops[1], TOP);
+  assert.equal(tops[2], TOP + 32);
+  assert.equal(total, TOP + 20 * 32 + HEIGHT.new + HEIGHT.space);
+  const window = visibleWindow({ rows, tops, total, scroll: 0, height: 320 });
+  assert.equal(window.first, 0);
+  assert.equal(window.lead, 0);
+  assert.ok(tops[window.last - 1] < 320 && tops[window.last] >= 320, "the window ends at the first row below it");
+  // Scrolled into the middle, nothing is hidden above the first row that is drawn.
+  assert.equal(visibleWindow({ rows, tops, total, scroll: 100, height: 320 }).lead, 0);
+  assert.equal(clampScroll(-20, total, 320), 0);
+  assert.equal(clampScroll(9999, total, 320), total - 320);
+});
+
+test("the selection is kept in the window, moving the list as little as it takes", () => {
+  const { rows, selectable } = many();
+  const { tops, total } = strip(rows);
+  const height = 320;
+  const at = selectable.length - 1;
+  const down = scrollToSelection({ rows, tops, total, selectable, at, scroll: 0, height });
+  assert.ok(down > 0);
+  assert.equal(down, tops[rows.indexOf(selectable[at])] + 32 - height);
+  // Back to the first tab, the heading above it goes out of the window, since that is all it takes to show the tab.
+  assert.equal(scrollToSelection({ rows, tops, total, selectable, at: 0, scroll: down, height }), TOP);
+  // A list that fits needs no scrolling at all.
+  assert.equal(scrollToSelection({ rows: rows.slice(0, 3), tops: tops.slice(0, 3), total: 95, selectable: selectable.slice(0, 1), at: 0, scroll: 0, height: 320 }), 0);
+});
+
+test("the wheel moves the list and takes the selection with it, so the next render keeps the wheel's offset", () => {
+  const { rows, selectable } = many();
+  const { tops, total } = strip(rows);
+  const height = 320;
+  const start = (at) => tops[rows.indexOf(selectable[at])];
+  const inView = (at, scroll) => start(at) >= scroll && start(at) + (HEIGHT[selectable[at].kind] ?? 32) <= scroll + height;
+  let at = 0, scroll = 0;
+  // Five notches towards the end: the selection must come along every time, not stay where the render would drag it back.
+  for (let i = 0; i < 5; i++) {
+    scroll = clampScroll(scroll + 100, total, height);
+    at = selectionAlongWheel({ rows, tops, selectable, at, scroll, height });
+    assert.ok(at > 0, `notch ${i}: the selection came along`);
+    assert.ok(inView(at, scroll), `notch ${i}: row ${at} is in the window`);
+    assert.equal(scrollToSelection({ rows, tops, total, selectable, at, scroll, height }), scroll, `notch ${i}: the next render keeps the offset`);
+  }
+  assert.ok(scroll > 100, "the list kept moving past the first notch");
+  // And back up from the end, to the very top.
+  at = selectable.length - 1;
+  scroll = clampScroll(total, total, height);
+  while (scroll > 0) {
+    scroll = clampScroll(scroll - 100, total, height);
+    at = selectionAlongWheel({ rows, tops, selectable, at, scroll, height });
+    assert.ok(inView(at, scroll), `row ${at} is in the window at ${scroll}`);
+    assert.equal(scrollToSelection({ rows, tops, total, selectable, at, scroll, height }), scroll);
+  }
+  // The top of the list: the selection is wherever in the first window the wheel left it, and the list stops there.
+  assert.equal(scroll, 0);
+  assert.ok(inView(at, 0));
 });

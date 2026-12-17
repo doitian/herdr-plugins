@@ -11,6 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
+import { bindPicker, pickerKey, unbindPicker } from "./mods/cc-picker/keys.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
@@ -33,14 +34,10 @@ const bindings = (keys) => ({
   global: { [keys.menu]: "mod.open:cc-new-menu" },
 });
 const KEYS = bindings(KEY), OTHER_KEYS = bindings(OTHER_KEY);
-// The picker mod opens on ⌘P, which is Herdr's own Go to… key on macOS. On Windows ⌘ means the Windows key, and Win+P is
-// the system's projection switcher; Ctrl+P is every shell's history. So there it is Ctrl+Shift+K, and Herdr's picker is
-// left on whatever key it has. Where ⌘P is taken from Herdr's picker, the picker moves to ⌘⌥P first, so replacing the
-// switcher never leaves you without one; a ⌘P bound to anything else is yours, stays, and the install says so.
-const PICKER = "mod.open:cc-picker";
-const HERDR_PICKER = "mod.open:picker";
-const PICKER_KEY = process.platform === "darwin" ? "cmd-p" : "ctrl-shift-k";
-const PICKER_ELSEWHERE = "cmd-alt-p";
+// The picker mod's key is written last, once the mod is installed and its check passed, and what that install recorded
+// writing — a fallback Herdr's picker was moved to — is kept here, so an uninstall gives back only its own.
+const KEYS_STATE = join(app, "command-center-keys.json");
+const PICKER_MOD = "cc-picker";
 // Windows and Linux first had the toggle on Alt+Shift+T and the menu on Alt+T.
 const OLD_PC_KEYS = [
   [KEY_SECTION, "alt-shift-t", "cc-tasks.toggle"],
@@ -73,42 +70,27 @@ function editKeys(add) {
   // The other platform's keys, from an install that predates them: they do nothing here.
   for (const [section, wanted] of Object.entries(OTHER_KEYS)) bindKeys(keys, section, wanted, false);
   for (const [section, wanted] of Object.entries(KEYS)) bindKeys(keys, section, wanted, add);
-  editPickerKey(keys, add);
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
 }
 
-// On macOS Herdr's picker moves to another key first, so it has one whatever ⌘P turns out to be, and then ⌘P is the
-// picker mod's if it was Herdr's picker's or nobody's. Elsewhere Ctrl+Shift+K is the picker mod's and Herdr's picker is
-// not touched. A key the other platform's install left behind is put back, and `--uninstall` undoes this one.
-function editPickerKey(keys, add) {
+// The picker mod's key: ⌘P on macOS, Ctrl+Shift+K on Windows and Linux. It takes Herdr's own Go to… key on macOS, so it
+// is written only after cc-picker is installed by this installer and its check passed — a mod that didn't load must not
+// hold a working shortcut. keys.js decides the rest, and what it wrote is recorded in KEYS_STATE.
+function editPickerKey(add) {
+  const file = join(app, "keys.json");
+  if (!add && !existsSync(file)) return;
+  const keys = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   const global = (keys.global ??= {});
-  const mac = process.platform === "darwin";
-  if (add && mac) {
-    if (global[PICKER_ELSEWHERE] === PICKER || global[PICKER_ELSEWHERE] === HERDR_PICKER) global[PICKER_ELSEWHERE] = HERDR_PICKER;
-    else if (global[PICKER_ELSEWHERE]) console.log(`  key ${PICKER_ELSEWHERE} is already bound to ${global[PICKER_ELSEWHERE]}; left it, so Herdr's picker has only ${PICKER_KEY}`);
-    else global[PICKER_ELSEWHERE] = HERDR_PICKER;
-    if (!global[PICKER_KEY] || global[PICKER_KEY] === HERDR_PICKER) {
-      global[PICKER_KEY] = PICKER;
-      console.log(`  ${PICKER_KEY} opens cc-picker, Herdr's picker is on ${PICKER_ELSEWHERE}`);
-    } else if (global[PICKER_KEY] !== PICKER) console.log(`  key ${PICKER_KEY} is already bound to ${global[PICKER_KEY]}; left it, so cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`);
-  }
-  if (add && !mac) {
-    if (!global[PICKER_KEY] || global[PICKER_KEY] === PICKER) {
-      global[PICKER_KEY] = PICKER;
-      console.log(`  ${PICKER_KEY} opens cc-picker`);
-    } else console.log(`  key ${PICKER_KEY} is already bound to ${global[PICKER_KEY]}; left it, so cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`);
-  }
-  // The keys the other platform's install writes do nothing here, so they go — one of ours, or one Herdr's picker was
-  // moved to — while an install says nothing about the key this platform's Herdr's picker has.
-  if (PICKER_KEY !== "cmd-p" && global["cmd-p"] === PICKER) global["cmd-p"] = HERDR_PICKER;
-  if (PICKER_KEY !== "ctrl-shift-k" && global["ctrl-shift-k"] === PICKER) delete global["ctrl-shift-k"];
-  if (PICKER_KEY !== "cmd-p" && global[PICKER_ELSEWHERE] === HERDR_PICKER) delete global[PICKER_ELSEWHERE];
-  if (!add && global[PICKER_KEY] === PICKER) {
-    if (mac) global[PICKER_KEY] = HERDR_PICKER;
-    else delete global[PICKER_KEY];
-  }
-  if (!add && global[PICKER_ELSEWHERE] === HERDR_PICKER) delete global[PICKER_ELSEWHERE];
+  let state = {};
+  try { state = JSON.parse(readFileSync(KEYS_STATE, "utf8")); } catch {}
+  const { said, fallback } = add
+    ? bindPicker(global, { platform: process.platform, owned: state.picker ?? null })
+    : unbindPicker(global, { owned: state.picker ?? null });
+  for (const line of said) console.log(`  keys: ${line}`);
   if (!Object.keys(global).length) delete keys.global;
+  writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
+  if (add && fallback) writeFileSync(KEYS_STATE, JSON.stringify({ picker: fallback }, null, 2) + "\n");
+  else rmSync(KEYS_STATE, { force: true });
 }
 
 function bindKeys(keys, section, wanted, add) {
@@ -308,6 +290,7 @@ if (args.has("--uninstall")) {
     const target = join(THEMES, t);
     if (existsSync(target) && readFileSync(target, "utf8") === readFileSync(join(here, "themes", t), "utf8")) rmSync(target, { force: true });
   }
+  editPickerKey(false);
   editKeys(false);
   fixCursor(false);
   editPrograms(false);
@@ -341,6 +324,7 @@ for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
     console.log(`  ${m}: removed (no longer shipped)`);
   }
 }
+const installed = new Set();
 for (const m of mods) {
   const target = join(app, "mods", m);
   if (existsSync(target) && !existsSync(join(target, MARKER))) {
@@ -351,6 +335,7 @@ for (const m of mods) {
   rmSync(target, { recursive: true, force: true });
   cpSync(join(here, "mods", m), target, { recursive: true });
   writeFileSync(join(target, MARKER), "Installed from herdr-plugins; replaced on every install.\n");
+  installed.add(m);
 }
 const tabs = CAPTIONS && !(existsSync(join(appMods, TABS_COPY)) && !existsSync(join(appMods, TABS_COPY, MARKER))) ? copySheetTabs() : null;
 if (CAPTIONS && !tabs) console.log("  sheet-tabs: couldn't make a copy without the window's buttons, so Tasks comes after them");
@@ -359,15 +344,20 @@ writeLayout(tabs);
 editKeys(true);
 editPrograms(true);
 
+const checked = new Set();
 for (const m of tabs ? [...mods, tabs] : mods) {
   try {
     herdr("check", join(app, "mods", m));
+    checked.add(m);
     console.log(`  ${m}: ok`);
   } catch (e) {
     failed = true;
     console.log(`  ${m}: FAILED\n${(e.stderr || e.stdout || e.message).trim()}`);
   }
 }
+// ⌘P is Herdr's own picker's key, and a mod that isn't here or doesn't load must not have it.
+if (installed.has(PICKER_MOD) && checked.has(PICKER_MOD)) editPickerKey(true);
+else if (mods.includes(PICKER_MOD)) console.log(`  keys: ${installed.has(PICKER_MOD) ? `${PICKER_MOD} didn't check` : `${PICKER_MOD} wasn't installed`}, so ${pickerKey(process.platform)} is left as it is`);
 
 if (args.has("--switch") && !failed) herdr("do", "layout.switch", JSON.stringify({ name: LAYOUT }));
 process.exit(failed ? 1 : 0);

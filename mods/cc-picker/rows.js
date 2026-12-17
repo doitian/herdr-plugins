@@ -7,6 +7,48 @@ import { score, words } from "./fuzzy.js";
 
 // Row heights, as Herdr's own picker draws them.
 export const HEIGHT = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
+const heightOf = (row) => HEIGHT[row.kind] ?? 32;
+
+// The list is one strip of fixed-height rows under a window: where each row starts and how long the strip is.
+export function strip(rows) {
+  const tops = [];
+  let total = 0;
+  for (const row of rows) { tops.push(total); total += heightOf(row); }
+  return { tops, total };
+}
+
+export const clampScroll = (scroll, total, height) => Math.max(0, Math.min(scroll, Math.max(0, total - height)));
+
+// The scroll offset that keeps the selected row in the window, moving as little as it takes.
+export function scrollToSelection({ rows, tops, total, selectable, at, scroll, height }) {
+  const row = selectable[at];
+  const index = row ? rows.indexOf(row) : -1;
+  if (index < 0) return clampScroll(scroll, total, height);
+  let next = clampScroll(scroll, total, height);
+  if (tops[index] < next) next = tops[index];
+  if (tops[index] + heightOf(row) > next + height) next = tops[index] + heightOf(row) - height;
+  return clampScroll(next, total, height);
+}
+
+// The wheel moves the list, and the selection follows it into the window, so the next frame doesn't scroll back to the
+// row the wheel left behind.
+export function selectionAlongWheel({ rows, tops, selectable, at, scroll, height }) {
+  const starts = selectable.map((row) => tops[rows.indexOf(row)]);
+  let next = Math.min(at, selectable.length - 1);
+  while (next < selectable.length - 1 && starts[next] < scroll) next++;
+  while (next > 0 && starts[next] + heightOf(selectable[next]) > scroll + height) next--;
+  return Math.max(0, next);
+}
+
+// The rows a window at `scroll` holds — `first` is drawn and `last` is one past the end, as `slice` takes them — and how
+// much of the strip is hidden above them.
+export function visibleWindow({ rows, tops, total, scroll, height }) {
+  let first = 0;
+  while (first < rows.length && tops[first] + heightOf(rows[first]) <= scroll) first++;
+  let last = first;
+  while (last < rows.length && tops[last] < scroll + height) last++;
+  return { first, last, lead: Math.max(0, (tops[first] ?? total) - scroll) };
+}
 
 // How much each field a row is found by counts. The tab's own name is what a match is about; where the work is (its
 // folder, its branch) and who runs in it say which checkout it is, so they count for less.
