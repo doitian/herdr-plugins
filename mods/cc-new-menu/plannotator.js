@@ -8,6 +8,10 @@ export const PROGRAM = "plannotator-tui";
 // The program's own glyph in the menu's row, as the apps carry theirs: Lucide's message-square-text, for the notes a
 // review leaves on a document. The same on all three rows, which are one program's commands.
 export const ICON = "mods/cc-new-menu/icons/plannotator.svg";
+// What the tab an entry starts must not pass on. hc gives a background terminal the terminal it was started from as
+// its parent, and that is this tab, which exits as soon as the program returns: the review would end with it. Without
+// the variable there is no parent, so the review stands on its own — as it has to, to outlive the launcher.
+export const UNSET = ["HC_TERMINAL_ID"];
 
 export const PLANNOTATOR = [
   { action: "review", letter: "v", name: "Review", args: ["review", "--pick"] },
@@ -21,10 +25,19 @@ export function plannotatorArgv(action, terminal) {
   return entry && terminal ? [PROGRAM, "hc", ...entry.args, "--terminal", terminal] : null;
 }
 
-// The terminal the menu was opened from: the focused pane's, else the one in the same tab, since a key pressed while
-// the Tasks column has the focus focuses a mod pane, which is no terminal at all. Null when that tab has none.
-export function terminalAt(panes) {
-  const focused = panes.find((p) => p.focused);
-  if (focused?.terminal) return focused.terminal;
-  return panes.find((p) => p.tab === focused?.tab && p.terminal)?.terminal ?? null;
+// The terminal the menu was opened from, as Herdr's focus names it: a shown replacement is the one the person is
+// looking at and the one that takes the commands, and a layout terminal block or an overlay's terminal has no pane at
+// all, which panes() cannot see. Nothing focused is nothing to point at: among a tab's several terminals the first
+// would be a guess.
+export function terminalAt(focus) {
+  return focus?.shown || focus?.terminal || null;
+}
+
+// The terminal's id on `host`, which is what --terminal takes: a pane of another machine's space names it `host/tN`,
+// and one of a third machine has no id on the host the menu starts its tab on, so there is nothing to run.
+export function onHost(address, host) {
+  if (!address) return null;
+  const cut = address.lastIndexOf("/");
+  if (cut < 0) return address;
+  return address.slice(0, cut) === (host ?? "") ? address.slice(cut + 1) : null;
 }

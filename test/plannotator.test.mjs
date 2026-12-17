@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PLANNOTATOR, plannotatorArgv, terminalAt } from "../mods/cc-new-menu/plannotator.js";
+import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt } from "../mods/cc-new-menu/plannotator.js";
 import { launchArgv } from "../mods/cc-new-menu/apps.js";
 
 test("each entry names the terminal the menu was opened from, with the flags that command takes", () => {
@@ -14,6 +14,7 @@ test("each entry names the terminal the menu was opened from, with the flags tha
 test("the menu's three entries are the three commands asked for", () => {
   assert.deepEqual(PLANNOTATOR.map((p) => p.action), ["review", "open", "last"]);
   for (const entry of PLANNOTATOR) assert.match(entry.letter, /^[a-z]$/);
+  assert.match(ICON, /^mods\/cc-new-menu\/icons\/.+\.svg$/);
 });
 
 test("no terminal to point at runs nothing, rather than the tab it would run in", () => {
@@ -38,12 +39,33 @@ test("an id that reads like shell text stays one argument, quoted on Windows too
     "& 'plannotator-tui' 'hc' 'review' '--pick' '--terminal' 't 4; $(rm -rf ~)'; exit $LASTEXITCODE"]);
 });
 
-// A menu key pressed while the Tasks column has the focus focuses a mod pane: the terminal beside it is the one being
-// read, and it is the one the entries name.
-test("the terminal named is the focused pane's, else the one in its tab", () => {
-  const pane = (tab, terminal, focused = false) => ({ tab, terminal, focused });
-  assert.equal(terminalAt([pane("tab1", "t1"), pane("tab2", "t2", true)]), "t2");
-  assert.equal(terminalAt([pane("tab1", "t1"), pane("tab2", "t2"), pane("tab2", null, true)]), "t2");
-  assert.equal(terminalAt([pane("tab1", "t1"), pane("tab2", null, true)]), null);
-  assert.equal(terminalAt([]), null);
+// hc parents a background terminal to the terminal it was started from, and that is the launcher tab, which exits as
+// soon as plannotator-tui returns: the review would go with it. The tab drops the variable that says where it runs.
+test("the launcher drops HC_TERMINAL_ID, so the review it starts outlives it", () => {
+  assert.deepEqual(UNSET, ["HC_TERMINAL_ID"]);
+  const argv = plannotatorArgv("open", "t42");
+  assert.deepEqual(launchArgv(argv, false, UNSET),
+    ["exec", "env", "-u", "HC_TERMINAL_ID", "plannotator-tui", "hc", "open", "--terminal", "t42"]);
+  assert.deepEqual(launchArgv(argv, true, UNSET), ["Invoke-Expression",
+    "$env:HC_TERMINAL_ID = $null; & 'plannotator-tui' 'hc' 'open' '--terminal' 't42'; exit $LASTEXITCODE"]);
+});
+
+// Herdr's focus API, not panes(): a shown replacement is what the person sees and what takes the commands, and a
+// layout terminal block or an overlay's terminal has no pane at all. No guess among a tab's several terminals.
+test("the terminal named is the focused one, and a shown replacement over it", () => {
+  assert.equal(terminalAt({ pane: "p1", terminal: "t2", shown: null }), "t2");
+  assert.equal(terminalAt({ pane: "p1", terminal: "t2", shown: "t5" }), "t5");
+  assert.equal(terminalAt({ pane: null, terminal: "t7", shown: null }), "t7");
+  assert.equal(terminalAt({ pane: "p9", terminal: null, shown: null }), null);
+  assert.equal(terminalAt({ pane: "p9", terminal: null, shown: "" }), null);
+  assert.equal(terminalAt(null), null);
+});
+
+test("a remote space's terminal is named bare on its own machine, and not at all on another", () => {
+  assert.equal(onHost("t42", null), "t42");
+  assert.equal(onHost("t42", "d7l"), "t42");
+  assert.equal(onHost("d7l/t42", "d7l"), "t42");
+  assert.equal(onHost("d7l/t42", null), null);
+  assert.equal(onHost("d7l/t42", "d7r"), null);
+  assert.equal(onHost(null, "d7l"), null);
 });

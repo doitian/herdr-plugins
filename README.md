@@ -58,9 +58,13 @@ Three entries in `mods/cc-new-menu/plannotator.js` — Review (`v`), Open (`i`) 
 glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run
 `plannotator-tui hc review --pick`, `hc open` and `hc last`, each with `--terminal <id>`, where the id is the terminal
 that was active when the menu opened: the review lands in the terminal you were reading, not in the tab the menu
-starts. The id is written into the command as the menu opens, not left as `${HC_TERMINAL_ID}`, which in that new tab
-would be the new tab's own. With no terminal active at that moment the three entries are left out, since a command run
-without `--terminal` would fall back to the id of the tab it starts in. The entries are there wherever
+starts. That terminal is the one Herdr's focus names, a `terminal.show` replacement included, so a terminal block
+focused on the layout counts and a whole tab of terminals is never guessed at. The id is written into the command as
+the menu opens, not left as `${HC_TERMINAL_ID}`, which in that new tab would be the new tab's own; a pane of another
+machine's space names its terminal bare on that machine, and a terminal on a third machine leaves the three entries
+out. They stay out too when nothing has the focus, since a command run without `--terminal` would fall back to the id
+of the tab it starts in. The tab also drops `HC_TERMINAL_ID` from its environment, so the review is no child of it:
+hc keeps a background terminal alive only as long as the terminal it was started from. The entries are there wherever
 `plannotator-tui` is, without asking first: a `plannotator-tui` the host hasn't got, or one that fails as it starts,
 is named in Herdr's own "Terminal failed to start" notice with the line it printed.
 

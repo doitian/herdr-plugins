@@ -30,11 +30,13 @@ export function menuAction(key, apps, agents) {
 }
 
 // How a program starts so quitting it closes the tab: `exec` replaces the Unix login shell. Windows' PowerShell
-// has no exec, so Invoke-Expression runs the program in the shell itself, then exits with its code.
-export function launchArgv(argv, windows) {
-  if (!windows) return ["exec", ...argv];
+// has no exec, so Invoke-Expression runs the program in the shell itself, then exits with its code. `unset`: variables
+// the program must not inherit, which a tab that came from a program hc would parent things to needs.
+export function launchArgv(argv, windows, unset = []) {
+  if (!windows) return ["exec", ...unset.flatMap((k) => ["env", "-u", k]), ...argv];
   const quote = (s) => `'${s.replace(/'/g, "''")}'`;
-  return ["Invoke-Expression", `& ${argv.map(quote).join(" ")}; exit $LASTEXITCODE`];
+  const drop = unset.map((k) => `$env:${k} = $null; `).join("");
+  return ["Invoke-Expression", `${drop}& ${argv.map(quote).join(" ")}; exit $LASTEXITCODE`];
 }
 
 // A letter starts one app; digits are the agents' and n, w, o are the menu's own, so none may repeat.

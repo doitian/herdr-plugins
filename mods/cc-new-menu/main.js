@@ -6,9 +6,9 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, window as appWindow, settings } from "herdr";
+import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
-import { ICON, PLANNOTATOR, plannotatorArgv, terminalAt } from "./plannotator.js";
+import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
@@ -29,9 +29,10 @@ export default class NewMenu extends View {
     const machine = spaces().find((s) => s.active)?.machine;
     const where = machine ?? "";
     this.known = shared(KNOWN)?.[where] ?? [];
-    // The terminal the menu was opened from, which each plannotator entry's --terminal names. Read now, at the
-    // opening: the command runs in a new tab, whose own terminal is not the one being read.
-    this.terminal = terminalAt(panes());
+    // The terminal the menu was opened from, which each plannotator entry's --terminal names: read now, at the
+    // opening and before the menu takes the keyboard, since the command runs in a new tab whose own terminal is
+    // another one. Named as the machine that tab starts on knows it.
+    this.terminal = onHost(terminalAt(focused()), machine);
     // This computer's shell is PowerShell on Windows outside WSL; a remote one is asked below.
     this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
@@ -64,9 +65,9 @@ export default class NewMenu extends View {
     const apps = installed.filter((a) => APPS[a.key]).sort((a, b) => APPS[a.key].letter.localeCompare(APPS[b.key].letter));
     const agents = installed.filter((a) => !APPS[a.key]);
     const glyph = (a) => !a.icon ? div().w(14) : a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14);
-    const start = (argv) => {
+    const start = (argv, unset) => {
       closeOverlay(props().overlay);
-      run("tab.new", { space: space?.id, argv: launchArgv(argv, this.windows) });
+      run("tab.new", { space: space?.id, argv: launchArgv(argv, this.windows, unset) });
     };
     const terminal = () => { closeOverlay(props().overlay); run("tab.new", { space: space?.id }); };
     // Herdr's worktree dialog makes the checkout and opens its space; a new one's first tab then sets it up, as
@@ -99,7 +100,7 @@ export default class NewMenu extends View {
         if (action.agent !== undefined) return start(agents[action.agent].run);
         if (action.plannotator) {
           const argv = plannotatorArgv(action.plannotator, this.terminal);
-          if (argv) start(argv);
+          if (argv) start(argv, UNSET);
           return;
         }
         if (action.worktree) return worktree(action.worktree, cx);
@@ -118,7 +119,7 @@ export default class NewMenu extends View {
       .when(Boolean(this.terminal), (el) => el
         .child(heading("PLANNOTATOR"))
         .children(PLANNOTATOR.map((p) => this.row(`plannotator-${p.action}`, svg(ICON).size(14).text_color(t.foreground),
-          p.name, p.letter, () => start(plannotatorArgv(p.action, this.terminal))))))
+          p.name, p.letter, () => start(plannotatorArgv(p.action, this.terminal), UNSET)))))
       .when(this.failed || this.known.length === 0, (el) => el.child(div().px(9).py(6).text_color(t.dim)
         .child(this.failed ? "Could not check installed programs" : "Checking installed programs\u2026")))
       .child(div().flex_1())
