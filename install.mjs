@@ -33,6 +33,14 @@ const bindings = (keys) => ({
   global: { [keys.menu]: "mod.open:cc-new-menu" },
 });
 const KEYS = bindings(KEY), OTHER_KEYS = bindings(OTHER_KEY);
+// The picker mod opens on ⌘P, which is Herdr's own Go to… key on macOS. On Windows ⌘ means the Windows key, and Win+P is
+// the system's projection switcher; Ctrl+P is every shell's history. So there it is Ctrl+Shift+K, and Herdr's picker is
+// left on whatever key it has. Where ⌘P is taken from Herdr's picker, the picker moves to ⌘⌥P first, so replacing the
+// switcher never leaves you without one; a ⌘P bound to anything else is yours, stays, and the install says so.
+const PICKER = "mod.open:cc-picker";
+const HERDR_PICKER = "mod.open:picker";
+const PICKER_KEY = process.platform === "darwin" ? "cmd-p" : "ctrl-shift-k";
+const PICKER_ELSEWHERE = "cmd-alt-p";
 // Windows and Linux first had the toggle on Alt+Shift+T and the menu on Alt+T.
 const OLD_PC_KEYS = [
   [KEY_SECTION, "alt-shift-t", "cc-tasks.toggle"],
@@ -65,7 +73,40 @@ function editKeys(add) {
   // The other platform's keys, from an install that predates them: they do nothing here.
   for (const [section, wanted] of Object.entries(OTHER_KEYS)) bindKeys(keys, section, wanted, false);
   for (const [section, wanted] of Object.entries(KEYS)) bindKeys(keys, section, wanted, add);
+  editPickerKey(keys, add);
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
+}
+
+// On macOS Herdr's picker moves to another key first, so it has one whatever ⌘P turns out to be, and then ⌘P is the
+// picker mod's if it was Herdr's picker's or nobody's. Elsewhere Ctrl+Shift+K is the picker mod's and Herdr's picker is
+// not touched. A key the other platform's install left behind is put back, and `--uninstall` undoes this one.
+function editPickerKey(keys, add) {
+  const global = (keys.global ??= {});
+  const mac = process.platform === "darwin";
+  if (add && mac) {
+    if (global[PICKER_ELSEWHERE] === PICKER || global[PICKER_ELSEWHERE] === HERDR_PICKER) global[PICKER_ELSEWHERE] = HERDR_PICKER;
+    else if (global[PICKER_ELSEWHERE]) console.log(`  key ${PICKER_ELSEWHERE} is already bound to ${global[PICKER_ELSEWHERE]}; left it, so Herdr's picker has only ${PICKER_KEY}`);
+    else global[PICKER_ELSEWHERE] = HERDR_PICKER;
+    if (!global[PICKER_KEY] || global[PICKER_KEY] === HERDR_PICKER) {
+      global[PICKER_KEY] = PICKER;
+      console.log(`  ${PICKER_KEY} opens cc-picker, Herdr's picker is on ${PICKER_ELSEWHERE}`);
+    } else if (global[PICKER_KEY] !== PICKER) console.log(`  key ${PICKER_KEY} is already bound to ${global[PICKER_KEY]}; left it, so cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`);
+  }
+  if (add && !mac) {
+    if (!global[PICKER_KEY] || global[PICKER_KEY] === PICKER) {
+      global[PICKER_KEY] = PICKER;
+      console.log(`  ${PICKER_KEY} opens cc-picker`);
+    } else console.log(`  key ${PICKER_KEY} is already bound to ${global[PICKER_KEY]}; left it, so cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`);
+  }
+  // The keys the other platform's install writes do nothing here: hers go, Herdr's picker's go back where they were.
+  if (PICKER_KEY !== "cmd-p" && global["cmd-p"] === PICKER) global["cmd-p"] = HERDR_PICKER;
+  if (PICKER_KEY !== "ctrl-shift-k" && global["ctrl-shift-k"] === PICKER) delete global["ctrl-shift-k"];
+  if (!add && global[PICKER_KEY] === PICKER) {
+    if (mac) global[PICKER_KEY] = HERDR_PICKER;
+    else delete global[PICKER_KEY];
+  }
+  if (!add && global[PICKER_ELSEWHERE] === HERDR_PICKER) delete global[PICKER_ELSEWHERE];
+  if (!Object.keys(global).length) delete keys.global;
 }
 
 function bindKeys(keys, section, wanted, add) {
