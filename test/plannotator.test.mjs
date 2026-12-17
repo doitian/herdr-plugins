@@ -61,11 +61,14 @@ test("the terminal named is the focused one, and a shown replacement over it", (
   assert.equal(terminalAt(null), null);
 });
 
-test("a remote space's terminal is named bare on its own machine, and not at all on another", () => {
+test("a remote space's terminal is named bare on its own machine, and a terminal of another machine not at all", () => {
   assert.equal(onHost("t42", null), "t42");
-  assert.equal(onHost("t42", "d7l"), "t42");
   assert.equal(onHost("d7l/t42", "d7l"), "t42");
   assert.equal(onHost("d7l/t42", null), null);
   assert.equal(onHost("d7l/t42", "d7r"), null);
+  // A bare address is this computer's: on a remote core it could name a different terminal of the same id, so a tab
+  // started there must not be handed it — a local terminal focused on a layout while a remote space is active.
+  assert.equal(onHost("t42", "d7l"), null);
   assert.equal(onHost(null, "d7l"), null);
+  assert.equal(onHost("d7l/", "d7l"), null);
 });

@@ -33,11 +33,13 @@ export function terminalAt(focus) {
   return focus?.shown || focus?.terminal || null;
 }
 
-// The terminal's id on `host`, which is what --terminal takes: a pane of another machine's space names it `host/tN`,
-// and one of a third machine has no id on the host the menu starts its tab on, so there is nothing to run.
+// The terminal's id on `host`, the machine the menu starts its tab on, which is what --terminal takes: a pane of
+// another machine's space names it `host/tN`, and the tab runs on that machine, so the qualifier goes and the id stays
+// bare. A bare address is this computer's, so it names nothing on a machine's own core: an id from another host is
+// refused rather than run, since that host may have a terminal of the same id, another agent's.
 export function onHost(address, host) {
   if (!address) return null;
   const cut = address.lastIndexOf("/");
-  if (cut < 0) return address;
-  return address.slice(0, cut) === (host ?? "") ? address.slice(cut + 1) : null;
+  const machine = cut < 0 ? null : address.slice(0, cut), id = cut < 0 ? address : address.slice(cut + 1);
+  return machine === (host ?? null) && id ? id : null;
 }
