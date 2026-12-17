@@ -48,10 +48,13 @@ export function launchArgv(argv, windows, unset = [], label = null) {
       "sh", label.name, `herdr.space=${label.space}`, ...words];
   }
   const drop = unset.map((k) => `$env:${k} = $null; `).join("");
-  const command = () => `${drop}& ${argv.map(quote).join(" ")}`;
-  if (!label) return ["Invoke-Expression", `${command()}; exit $LASTEXITCODE`];
-  return ["Invoke-Expression", `${command()}; $code = $LASTEXITCODE; if ($code -eq 0) { `
-    + `& hc label ${quote(label.name)} ${quote(`herdr.space=${label.space}`)} *> $null }; exit $code`];
+  const quoted = argv.map(quote).join(" ");
+  if (!label) return ["Invoke-Expression", `${drop}& ${quoted}; exit $LASTEXITCODE`];
+  // `$LASTEXITCODE` starts at a failure, not at whatever this shell last saw: a program PowerShell cannot find sets no
+  // exit code at all, so a profile that has run something successful would leave 0 here and this would label by name
+  // after a launch that never happened.
+  return ["Invoke-Expression", `${drop}$LASTEXITCODE = 1; & ${quoted}; $code = $LASTEXITCODE; `
+    + `if ($code -eq 0) { & hc label ${quote(label.name)} ${quote(`herdr.space=${label.space}`)} *> $null }; exit $code`];
 }
 
 // A letter starts one app; digits are the agents' and n, w, o are the menu's own, so none may repeat.

@@ -70,9 +70,15 @@ test("a launcher that has to label a review still hands the program its words as
   assert.equal(nasty.at(-1), "t 4; $(rm -rf ~)");
   // The tab still closes when the program returns: Herdr's tab shell is replaced, not left to open a login shell.
   assert.equal(nasty[0], "exec");
-  assert.deepEqual(launchArgv(argv, true, ["HC_TERMINAL_ID"], label), ["Invoke-Expression",
-    "$env:HC_TERMINAL_ID = $null; & 'plannotator-tui' 'hc' 'open' '--terminal' 't42'; $code = $LASTEXITCODE; "
-    + "if ($code -eq 0) { & hc label 'annotate-t42' 'herdr.space=sp1' *> $null }; exit $code"]);
+  const windows = launchArgv(argv, true, ["HC_TERMINAL_ID"], label);
+  assert.deepEqual(windows, ["Invoke-Expression",
+    "$env:HC_TERMINAL_ID = $null; $LASTEXITCODE = 1; & 'plannotator-tui' 'hc' 'open' '--terminal' 't42'; "
+    + "$code = $LASTEXITCODE; if ($code -eq 0) { & hc label 'annotate-t42' 'herdr.space=sp1' *> $null }; exit $code"]);
+  // PowerShell sets no exit code for a program it cannot find, so the wrapper must not start from the shell's last one:
+  // a profile whose last native command succeeded would leave 0 and the label would go on by name anyway.
+  assert.match(windows[1], /\$LASTEXITCODE = 1; & /);
+  assert.ok(windows[1].indexOf("$LASTEXITCODE = 1") < windows[1].indexOf("& 'plannotator-tui'"));
+  assert.ok(windows[1].indexOf("$code = $LASTEXITCODE") < windows[1].indexOf("hc label"));
 });
 
 // Nothing else in the menu changes: an app, an agent or a local review starts exactly as it did.
