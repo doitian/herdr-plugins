@@ -67,6 +67,14 @@ test("an agent on no task has its space's document and its machine's terminal's 
   assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "d7r"), "d7l");
   assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "d7l"), "d7l");
   assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "d9z"), "d9z");
+  // Only a name of the map's own that is a string is one: a value of another type, an empty one, or a key the object
+  // merely inherits falls back to the hc name.
+  assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: 42, d9z: "  ", d10: null } }, "d7r"), "d7r");
+  assert.equal(nameOfMachine({ machine: "d7l", machines: { d7r: "d7l" } }, "constructor"), "constructor");
+  // A name that would not read back as this machine's part of a title names no document either, and says which setting
+  // to fix, where the notes are.
+  assert.match(docOf({ space: "api", terminal: "t42", notes: { machine: "a/b" } }).problem, /cannot contain a \/ or a line break/);
+  assert.match(docOf({ space: "api", terminal: "t42", notes: { machine: "a\nb" } }).problem, /cannot title a notes document/);
   // An issue the branch names, with no item to say which tracker it is in: the key's prefix is its team or project —
   // and when the listed tasks say the prefix is Linear's, the issue's own document, so that a listed issue and a gone
   // one are the same notes.
@@ -92,9 +100,11 @@ test("an agent on no task with no notes.machine says what to set, and asks Linea
 });
 
 test("a document is a terminal's own by its title, with its machine or, before machines named them, without", () => {
-  assert.deepEqual(["t42", "t1b1", "t0", "d7l/t42", "api/d7r/t0"].filter(isTerminalTitle),
-    ["t42", "t1b1", "t0", "d7l/t42", "api/d7r/t0"]);
-  assert.deepEqual(["SOL-12", "api-t42", "t", "T42", "d7l/", "nervosnetwork/fiber#931", "", null].filter(isTerminalTitle), []);
+  assert.deepEqual(["t42", "t1b1", "t0", "d7l/t42", "work laptop/t0"].filter(isTerminalTitle),
+    ["t42", "t1b1", "t0", "d7l/t42", "work laptop/t0"]);
+  // A word that merely starts with a t is no terminal's, and a title with two machine parts is no terminal's either.
+  assert.deepEqual(["SOL-12", "api-t42", "t", "T42", "todo", "tasks", "d7l/", "d7l/todo", "a/b/t1",
+    "nervosnetwork/fiber#931", "", null].filter(isTerminalTitle), []);
   assert.deepEqual(terminalOf("d7l/t42"), { machine: "d7l", terminal: "t42" });
   assert.deepEqual(terminalOf("t42"), { machine: null, terminal: "t42" });
   assert.equal(terminalOf("d7l/SOL-12"), null);

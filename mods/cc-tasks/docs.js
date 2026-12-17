@@ -50,8 +50,11 @@ export function docOf({ item, key, provider, space, terminal, machine = null, no
   if (at) {
     const name = nameOfMachine(notes, machine);
     // No name to put before the terminal's id: the document is not named, and every path that would find or make one
-    // says what to set instead of writing a title two machines' terminals can share.
-    return name ? { parent: at, title: `${name}/${own}` } : { parent: at, title: own, problem: NO_MACHINE };
+    // says what to set instead of writing a title two machines' terminals can share. A name with a `/` in it cannot be
+    // the title's first part either: it would not read back as this machine's document.
+    if (!name) return { parent: at, title: own, problem: NO_MACHINE };
+    if (/[\u0000-\u001f/]/.test(name)) return { parent: at, title: own, problem: badMachine(name) };
+    return { parent: at, title: `${name}/${own}` };
   }
   return null;
 }
@@ -60,15 +63,20 @@ export function docOf({ item, key, provider, space, terminal, machine = null, no
 // title is for. It is said where the notes are, not guessed from a hostname or an hc name this computer has none of.
 export const NO_MACHINE = "An agent on no task names its notes document after its machine (d7l/t42), and notes.machine in command-center.json names no machine: set it to the name this computer goes by.";
 
+// A machine name is a document title's first part, so one that holds the `/` the terminal's id follows, or a line
+// break, cannot name a document: what set it says which, where the notes are.
+const badMachine = (name) => `The machine name "${name}" cannot title a notes document: notes.machine, or the canonical name notes.machines gives a machine, is the part before the terminal's id and cannot contain a / or a line break.`;
+
 // The name a machine goes by in its terminals' notes documents: this computer's, as settings' notes.machine gives it,
 // and another machine's, as settings' notes.machines renames the hc name it is seen by into its canonical one — two
 // names can be one machine, as d7l and d7r both presented as d7l — or else the hc name itself. The map is one way: a
-// name it gives is the title's, and is not looked up again. Empty when this computer has no name, which is no name to
-// put before a terminal's id.
+// name it gives is the title's, and is not looked up again, and only a name of its own that is a string counts. Empty
+// when this computer has no name, which is no name to put before a terminal's id.
 export function nameOfMachine(notes, machine = null) {
   const seen = String(machine ?? "").trim();
   if (!seen) return String(notes?.machine ?? "").trim();
-  return String(notes?.machines?.[seen] ?? "").trim() || seen;
+  const map = notes?.machines, named = map && typeof map === "object" && Object.hasOwn(map, seen) ? map[seen] : null;
+  return (typeof named === "string" ? named.trim() : "") || seen;
 }
 
 // The organization a task's notes are under. Jira's is the ticket's project name, which is what a Jira project is
@@ -94,10 +102,11 @@ const place = (doc) => {
 };
 
 // A terminal's own document title: its machine and its id, as `hc ls` gives the id from here ("d7l/t42"), or the bare
-// id of a document made before machines named them ("t42"). The picker offers only those, since a child named "SOL-12"
-// is a ticket's notes and not a terminal's to take. A GitHub issue's title has no `t...` after its last `/` in this
-// shape, so it is no terminal's either.
-const TERMINAL_TITLE = /^(?:(.+)\/)?(t[0-9a-z]+)$/;
+// id of a document made before machines named them ("t42"). The id starts with a digit after the "t" — `todo` is no
+// terminal — and the machine is one part of the title, with no `/` of its own. The picker offers only those, since a
+// child named "SOL-12" is a ticket's notes and not a terminal's to take. A GitHub issue's title has no `t...` after its
+// last `/` in this shape, so it is no terminal's either.
+const TERMINAL_TITLE = /^(?:([^/]+)\/)?(t[0-9][0-9a-z]*)$/;
 export function terminalOf(title) {
   const m = typeof title === "string" ? TERMINAL_TITLE.exec(title) : null;
   return m ? { machine: m[1] ?? null, terminal: m[2] } : null;

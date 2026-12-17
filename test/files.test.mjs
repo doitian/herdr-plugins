@@ -38,6 +38,9 @@ test("notes kept in a Linear document are the document's, with no file and no ma
   // Off, the file is the notes as it always was.
   assert.deepEqual(notesArgs(DOC, {}), notesArgs(REMOTE));
   assert.deepEqual(notesArgs(own, {}), notesArgs(SPACE));
+  // A document that cannot be named travels to the click with what it lacks, so the command says it where the click is.
+  const unnamed = { ...SPACE, doc: { parent: "api", title: "t42", problem: "notes.machine names no machine" } };
+  assert.equal(notesArgs(unnamed, {}, true).doc.problem, "notes.machine names no machine");
 });
 
 // A pick is answered with the title its row showed and the notes in use now: a document another agent has taken since
