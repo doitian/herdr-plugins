@@ -117,6 +117,10 @@ test("an agent with no notes of its own is offered its space's documents, and ta
     const taken = ask("notes", { ...space, from: "d2" });
     assert.equal(taken.out.doc.title, "t42");
     assert.deepEqual(linear().documents.map((d) => d.title), ["api", "t42", "t19"]);
+    // The pick is the notes from then on: what the panel reads next is that document, with its address — the answer
+    // the picker's completion leaves for the row is no different from one the row made itself.
+    const read = ask("docread", { doc: { parent: "api", title: "t42" } }).out.doc;
+    assert.deepEqual([read.title, read.url, read.text], ["t42", taken.out.doc.url, "earlier\n"]);
   });
 });
 

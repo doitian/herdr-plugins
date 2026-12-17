@@ -65,3 +65,16 @@ export const promptOf = (n, cwd, doc = null) => {
 export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && missing
   ? { value: "Create in Linear", makes: true }
   : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+
+// What a `cc-task.mjs notes` answer means to the view that asked, whichever view it is: the documents of a space to pick
+// from (`offers`), the document to open (`open`), the file the editor opens (`file`), what went wrong (`error`), or —
+// when the Notes row asked for the document rather than for it to be opened — the document the row now has and the
+// words it says about it (`made`, `text`). The picker completes an answer in its own popup and the panel completes one
+// at the row, so the meaning is decided here, once.
+export const notesAnswer = ({ answer = null, error = null, create = false } = {}) => {
+  if (answer?.offers?.length) return { offers: answer.offers };
+  if (error) return { error };
+  if (!answer?.doc) return { file: true };
+  // Neutral words: the document may be the one that was there all along, found rather than made.
+  return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
+};

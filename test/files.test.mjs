@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -194,4 +194,22 @@ test("the Notes row offers to make the document while Linear has none, and names
   // Notes in files, and Linear's documents off: named as the prompt spells them, and copied.
   assert.deepEqual(notesRow(NOTE, "/Users/me/repo", { missing: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
   assert.deepEqual(notesRow(NOTE, null, { documents: false }), { value: "/Users/me/repo/.agents/tasks/SC-15153.md", makes: false });
+});
+
+// What a `notes` answer means, decided once for the two views that complete one: the panel at the Properties row, and
+// the notes picker in its popup. The row that asked for the document (`create`) is told what it made and says it; every
+// other asker is handed the document to open. Offers come first, a failure is the error, and a success with no document
+// is the file the editor opens.
+test("a notes answer is offers, a document to open or make, a file, or the failure", () => {
+  const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
+  assert.deepEqual(notesAnswer({ answer: { offers: [{ id: "d2", title: "t7" }] }, create: true }),
+    { offers: [{ id: "d2", title: "t7" }] });
+  assert.deepEqual(notesAnswer({ answer: { doc: DOC } }), { open: DOC });
+  // The row's own create: the document, and the words the row says — which are the same whether Linear made it or found
+  // one that appeared meanwhile.
+  assert.deepEqual(notesAnswer({ answer: { doc: DOC }, create: true }), { made: DOC, text: "The notes are in Linear." });
+  assert.deepEqual(notesAnswer({ answer: null, error: "no team with the key \"SOL\"", create: true }),
+    { error: "no team with the key \"SOL\"" });
+  assert.deepEqual(notesAnswer({ answer: null }), { file: true });
+  assert.deepEqual(notesAnswer(), { file: true });
 });
