@@ -54,14 +54,31 @@ export function reviewName(target) {
   return `annotate-${tail.slice(0, 23)}`;
 }
 
+// Whether a terminal is one plannotator-tui started: a review runs its own `hc pane --held`, so the program is in the
+// argv whatever name the terminal was given — a name alone is a name any `hc run --name` may take.
+export function runsReview(terminal) {
+  return (terminal?.argv ?? []).some((w) => /(^|[\\/])plannotator-tui(\.exe)?$/.test(w));
+}
+
 // That review's address among hc's terminals once it is there, or null while it is not: a review of a terminal on
-// another machine runs on that machine, a terminal of this computer with that name is another review's, and one that
-// has finished is what `--rm` has not taken away yet, not the review this menu just started. hc refuses a second
-// terminal of a name, so a review of that terminal already open is the one found — the menu brings that one forward,
-// which is what plannotator-tui's own notice about it says to do.
+// another machine runs on that machine, a terminal of this computer with that name is another review's, a terminal
+// that only borrowed the name is not one at all, and one that has finished is what `--rm` has not taken away yet.
+// hc refuses a second terminal of a name, so a review of that terminal already open is the one found — bringing that
+// one forward is what plannotator-tui's own notice about it says to do.
 export function reviewAddress(terminals, machine, name) {
-  return terminals.find((t) => t.name === name && t.state === "live" && onHost(t.address, machine) !== null)?.address
-    ?? null;
+  return terminals.find((t) => t.name === name && t.state === "live" && runsReview(t)
+    && onHost(t.address, machine) !== null)?.address ?? null;
+}
+
+// What one plannotator entry does where the menu was opened: the command to run, and the `{name, space}` label the
+// launcher has to give the review when it is made on another machine. A review there cannot be shown from that
+// machine — its herdr-app has no window — so it is made visible by that label, in a tab of the space the menu was
+// opened from. On this computer there is nothing to label: plannotator-tui peeks its review over the tab itself.
+// One answer for the letter and the click both, so the entries cannot come to differ by how they were picked.
+export function plannotatorLaunch(action, target, machine, space) {
+  const argv = plannotatorArgv(action, target), label = machine ? onHost(space, machine) : null;
+  if (!argv) return null;
+  return { argv, label: label ? { name: reviewName(target), space: label } : null };
 }
 
 // The tab that holds a terminal, from Herdr's panes(). A review on another machine has no tab until Herdr has read the

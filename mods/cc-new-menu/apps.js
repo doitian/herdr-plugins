@@ -32,9 +32,10 @@ export function menuAction(key, apps, agents) {
 // How a program starts so quitting it closes the tab: `exec` replaces the Unix login shell. Windows' PowerShell
 // has no exec, so Invoke-Expression runs the program in the shell itself, then exits with its code. `unset`: variables
 // the program must not inherit, which a tab that came from a program hc would parent things to needs. `label`:
-// `{name, space}`, a terminal the program starts that Herdr has to be given, labelled with that space once the
-// program returns — the one thing that outlives the review's start, so a review is not left invisible when the window
-// stops waiting for it. The words are still handed over as arguments, never as text a shell would read.
+// `{name, space}`, a terminal the program starts that Herdr has to be given, labelled with that space — the one thing
+// that outlives the review's start, so a review is not left invisible when the window stops waiting for it. Only when
+// the program succeeds: one that failed started no review, and hc would label any other terminal of that name.
+// The words are still handed over as arguments, never as text a shell would read.
 export function launchArgv(argv, windows, unset = [], label = null) {
   const words = unset.flatMap((k) => ["env", "-u", k]).concat(argv);
   const quote = (s) => `'${s.replace(/'/g, "''")}'`;
@@ -43,14 +44,14 @@ export function launchArgv(argv, windows, unset = [], label = null) {
     // `exec`, or the tab outlives the program: Herdr runs a tab's words in its shell and opens a login shell once they
     // return, which only a word that execs the program itself keeps from happening.
     return ["exec", "sh", "-c",
-      'name=$1; key=$2; shift 2; "$@"; code=$?; hc label "$name" "$key" >/dev/null 2>&1; exit $code',
+      'name=$1; key=$2; shift 2; "$@"; code=$?; [ "$code" = 0 ] && hc label "$name" "$key" >/dev/null 2>&1; exit $code',
       "sh", label.name, `herdr.space=${label.space}`, ...words];
   }
   const drop = unset.map((k) => `$env:${k} = $null; `).join("");
   const command = () => `${drop}& ${argv.map(quote).join(" ")}`;
   if (!label) return ["Invoke-Expression", `${command()}; exit $LASTEXITCODE`];
-  return ["Invoke-Expression", `${command()}; $code = $LASTEXITCODE; `
-    + `& hc label ${quote(label.name)} ${quote(`herdr.space=${label.space}`)} *> $null; exit $code`];
+  return ["Invoke-Expression", `${command()}; $code = $LASTEXITCODE; if ($code -eq 0) { `
+    + `& hc label ${quote(label.name)} ${quote(`herdr.space=${label.space}`)} *> $null }; exit $code`];
 }
 
 // A letter starts one app; digits are the agents' and n, w, o are the menu's own, so none may repeat.

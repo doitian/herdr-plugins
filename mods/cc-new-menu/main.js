@@ -8,7 +8,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
-import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, onHost, terminalAt, reviewName, reviewAddress, tabHolding } from "./plannotator.js";
+import { ICON, PLANNOTATOR, UNSET, plannotatorLaunch, onHost, terminalAt, reviewAddress, tabHolding } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
@@ -89,23 +89,31 @@ export default class NewMenu extends View {
     // program that fails says why where people can read it; the label is the launcher's, on that machine, so a window
     // that stops waiting — the menu closed with Escape, a machine slower than the wait — leaves the review in a tab of
     // the space all the same, where before it was left nowhere.
-    const review = (argv, cx) => {
-      const overlay = props().overlay, name = reviewName(this.terminal), label = onHost(space.id, space.machine);
-      run("tab.new", { space: space.id,
-        argv: launchArgv(argv, this.windows, UNSET, label ? { name, space: label } : null) });
+    const review = (argv, label, cx) => {
+      const overlay = props().overlay, name = label.name;
+      run("tab.new", { space: space.id, argv: launchArgv(argv, this.windows, UNSET, label) });
       cx.spawn(async (cx) => {
         const shown = await until(cx, () => {
           const address = reviewAddress(terminals(), space.machine, name), tab = address && tabHolding(panes(), address);
           return tab ? { address, tab } : null;
         }, 2500);
         closeOverlay(overlay);
-        // The space is the one the person was in; one they left while the review started keeps the review's tab where
-        // they left it, rather than being pulled back to it.
-        if (shown && spaces().find((s) => s.active)?.id === space.id) {
+        // Only the tab this space holds, and only while the person is still in it: a review of that terminal already
+        // open in another space stays where they left it rather than pulling them across.
+        const here = spaces().find((s) => s.id === space.id);
+        if (shown && here?.active && here.tabs.some((t) => t.id === shown.tab)) {
           run("tab.select", { id: shown.tab });
           run("pane.focus", { terminal: shown.address });
         }
       });
+    };
+    // What a plannotator entry does, whether it was picked by its letter or clicked: one way in, so the rows cannot
+    // come to differ by how they were reached. Answering null is nothing to point at.
+    const launch = (action, cx) => {
+      const plan = plannotatorLaunch(action, this.terminal, space?.machine, space?.id);
+      if (!plan) return;
+      if (plan.label) return review(plan.argv, plan.label, cx);
+      return start(plan.argv, UNSET);
     };
     // Herdr's worktree dialog makes the checkout and opens its space; a new one's first tab then sets it up, as
     // settings say and as Start's jobs do. This computer only: another machine runs its own shell from its own
@@ -135,12 +143,7 @@ export default class NewMenu extends View {
         if (!action) return;
         if (action.app !== undefined) return start(apps[action.app].run);
         if (action.agent !== undefined) return start(agents[action.agent].run);
-        if (action.plannotator) {
-          const argv = plannotatorArgv(action.plannotator, this.terminal);
-          if (!argv) return;
-          if (space?.machine) return review(argv, cx);
-          return start(argv, UNSET);
-        }
+        if (action.plannotator) return launch(action.plannotator, cx);
         if (action.worktree) return worktree(action.worktree, cx);
         if (action.space) { closeOverlay(props().overlay); return run("space.new"); }
         return terminal();
@@ -157,7 +160,7 @@ export default class NewMenu extends View {
       .when(Boolean(this.terminal), (el) => el
         .child(heading("PLANNOTATOR"))
         .children(PLANNOTATOR.map((p) => this.row(`plannotator-${p.action}`, svg(ICON).size(14).text_color(t.foreground),
-          p.name, p.letter, () => start(plannotatorArgv(p.action, this.terminal), UNSET)))))
+          p.name, p.letter, (cx) => launch(p.action, cx)))))
       .when(this.failed || this.known.length === 0, (el) => el.child(div().px(9).py(6).text_color(t.dim)
         .child(this.failed ? "Could not check installed programs" : "Checking installed programs\u2026")))
       .child(div().flex_1())
