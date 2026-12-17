@@ -1,7 +1,8 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
+  busyNotes, pickerDocIsCurrent } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -41,6 +42,41 @@ test("notes kept in a Linear document are the document's, with no file and no ma
   // A document that cannot be named travels to the click with what it lacks, so the command says it where the click is.
   const unnamed = { ...SPACE, doc: { parent: "api", title: "t42", problem: "notes.machine names no machine" } };
   assert.equal(notesArgs(unnamed, {}, true).doc.problem, "notes.machine names no machine");
+});
+
+// A document in use is one under the same Linear parent, which every machine's space of that name shares, whose
+// canonical machine is this one: a remote agent's live document is not offered to a local terminal just because its
+// physical space is another. Files stay in the physical space's checkout.
+test("documents in use are found by parent and canonical machine, files by the physical space", () => {
+  const n = { ...SPACE, machine: null, doc: { parent: "api", title: "d7l/t42" }, agent: { address: "t42", space: "s", spaceName: "api" } };
+  const notes = { machine: "d7l", machines: { d7r: "d7l" } };
+  const spaces = [{ id: "s", name: "api", machine: null }, { id: "r", name: "api", machine: "d7r" },
+    { id: "q", name: "api", machine: "d9z" }, { id: "x", name: "box", machine: "d7r" }];
+  const agents = [{ address: "t42", space: "s" }, { address: "t43", space: "s" },
+    { address: "d7r/t7", space: "r" }, { address: "d9z/t8", space: "q" }, { address: "d7r/t9", space: "x" }];
+  // The asking terminal is the one left out; the same physical space's terminal, the remote space of the same name
+  // (mapped to d7l or not), and both of each one's titles are in use.
+  assert.deepEqual(busyNotes(n, { agents, spaces, notes, documents: true }).sort(),
+    ["d7l/t43", "d7l/t7", "d9z/t8", "t43", "t7", "t8"].sort());
+  // A space of another name is another document, however near its machine.
+  assert.ok(!busyNotes(n, { agents, spaces, notes, documents: true }).includes("d7l/t9"));
+  // Files are the physical space's alone.
+  assert.deepEqual(busyNotes(n, { agents, spaces, notes, documents: false }), ["api-t43.md"]);
+});
+
+// A picker's document was named when it opened: if the machine name has moved since, the title it would rename into is
+// one nothing reads, so the pick answers no.
+test("a picker's document is current only under the machine name the settings give now", () => {
+  const n = { ...SPACE, machine: null, doc: { parent: "api", title: "d7l/t42" } };
+  assert.equal(pickerDocIsCurrent(n, { machine: "d7l" }), true);
+  assert.equal(pickerDocIsCurrent(n, { machine: "d7r" }), false);
+  assert.equal(pickerDocIsCurrent(n, {}), false);
+  assert.equal(pickerDocIsCurrent({ ...n, doc: { parent: "api", title: "t42", problem: "no machine" } }, { machine: "d7l" }), false);
+  // A remote machine's title is the one the map gives it now, not the one it gave when the picker opened.
+  const far = { ...n, machine: "d7r", doc: { parent: "api", title: "d7l/t42" } };
+  assert.equal(pickerDocIsCurrent(far, { machine: "d7l", machines: { d7r: "d7l" } }), true);
+  assert.equal(pickerDocIsCurrent(far, { machine: "d7l", machines: { d7r: "d7r" } }), false);
+  assert.equal(pickerDocIsCurrent(far, { machine: "d7l" }), false);
 });
 
 // A pick is answered with the title its row showed and the notes in use now: a document another agent has taken since
