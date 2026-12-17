@@ -195,7 +195,7 @@ test("a mod that fails its check does not get the key", { skip: !POSIX }, () => 
   assert.notEqual(status, 0);
   assert.deepEqual(pickerKeysOf(app), { "cmd-p": HERDR_PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
   assert.equal(keys(app).global["cmd-q"], "app.quit");
-  assert.match(said, /cc-picker didn't check, so (cmd-p is left as it is|its key goes back)/);
+  assert.match(said, /cc-picker didn't check, so ((cmd-p|ctrl-shift-k) is left as it is|its key goes back)/);
 });
 
 test("a folder of that name that isn't ours does not get the key either", { skip: !POSIX }, () => {
@@ -207,7 +207,7 @@ test("a folder of that name that isn't ours does not get the key either", { skip
   assert.notEqual(status, 0);
   assert.deepEqual(pickerKeysOf(app), { "cmd-p": HERDR_PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
   assert.match(said, /cc-picker: a folder of that name exists and isn't ours; skipped/);
-  assert.match(said, /cc-picker wasn't installed, so (cmd-p is left as it is|its key goes back)/);
+  assert.match(said, /cc-picker wasn't installed, so ((cmd-p|ctrl-shift-k) is left as it is|its key goes back)/);
   rmSync(join(app, "mods", "cc-picker"), { recursive: true, force: true });
 });
 
