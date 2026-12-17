@@ -399,8 +399,9 @@ another agent's, and the same file read from another computer names the terminal
 terminal, so it starts with notes of its own: while its file is not there, Open notes offers the other note files of
 its space, the one written last first, and the one you pick is renamed for this terminal, its title with it. A file
 another agent of that space is still working in is not offered. A space's notes from before this are one file,
-`<space>.md`, with a `## <terminal>` section per terminal: its other sections stay there as they are, and the section
-of the terminal that asks is carried into its new file. The Notes section shows
+`<space>.md`, with a `## <terminal>` section per terminal: the section of the terminal that asks is its notes, carried
+into its new file without a question, and the other sections stay there as they are, for the terminals they name; they
+are not offered, since a resumed agent's new terminal has none of its own. The Notes section shows
 the file's Markdown, and Description the issue's, as rich text: headings, lists, checkboxes, code and links. The list
 under an `<!-- resources -->` marker is not shown there: it is the task's Resources, each item a row, beside the links
 the Description names, with the icon of its site (GitHub, Slack, Linear, Jira, Notion, Figma, Claude, and none for a

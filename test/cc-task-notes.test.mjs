@@ -106,14 +106,25 @@ test("a pick that is not a note file of the space, or is gone, writes a new file
 });
 
 // The space's file kept the terminals' notes under "## <terminal>" before each had a file of its own: this terminal's
-// own section comes into its new file, and the file stays for the terminals it still names.
-test("the notes a space's file kept for a terminal are carried into the terminal's own file", () => {
+// own section comes into its new file, and the file stays for the terminals it still names. They are its notes, so no
+// other file is offered first.
+test("the notes a space's file kept for a terminal are carried into the terminal's own file, and nothing is asked", () => {
   inRepo((root) => {
     const before = "# api\n\n## t41\n\nanother agent's\n\n## t42\n\nmine\n\nmore of it\n";
-    put(root, [["api.md", before]]);
-    notes({ root, ...SPACE, on: null });
+    put(root, [["api.md", before], ["api-t7.md", "# api · t7\n\nfirst\n"]]);
+    assert.deepEqual(notes({ root, ...SPACE, on: null }), { file: join(root, ".agents", "tasks", "api-t42.md") });
     assert.equal(read(root, "api-t42.md"), "# api · t42\n\nmine\n\nmore of it\n");
     assert.equal(read(root, "api.md"), before);
+  });
+});
+
+// The notes of a section are its own until the next terminal's heading: a heading of theirs is part of them, and lines
+// that end the other way are read the same.
+test("a terminal's section ends at the next terminal's, not at any heading", () => {
+  inRepo((root) => {
+    put(root, [["api.md", "# api\r\n\r\n## t42\r\n\r\n## Decisions\r\n\r\none\r\n\r\n## t43\r\n\r\nnot mine\r\n"]]);
+    notes({ root, ...SPACE, on: null });
+    assert.equal(read(root, "api-t42.md"), "# api · t42\n\n## Decisions\n\none\n");
   });
 });
 

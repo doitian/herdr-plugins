@@ -97,13 +97,16 @@ function ensureIgnored(root) {
 // one of them. Nothing is written before that is answered, so there is no empty file for a pick to be moved over. The
 // file a pick names takes this terminal's name and title; one that appeared or went meanwhile is made afresh.
 // A space's file kept the notes of its terminals under "## <terminal>" before each had a file of its own: this
-// terminal's own section is carried into the new file, as it was written, and that file is left for the others.
+// terminal's own section is its notes, carried into the new file as it was written and asked nothing, and that file is
+// left for the terminals it still names.
 function ensureNotes({ root, file, heading, prefix, legacy, pick, from, omit }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
-  // The terminal a file belongs to, when it is one terminal's own file and not an issue's.
+  // The terminal a file belongs to, when it is one terminal's own file and not an issue's, and the notes its space's
+  // file kept for it under "## <terminal>" before each terminal had one: those are its notes, and it is asked nothing.
   const terminal = oneTerminal(prefix, file) ? file.slice(prefix.length, -3) : null;
-  const offers = pick && terminal && !existsSync(notes)
+  const kept = legacy && terminal && existsSync(join(dir, legacy)) ? sectionOf(readFileSync(join(dir, legacy), "utf8"), terminal) : "";
+  const offers = pick && !kept && terminal && !existsSync(notes)
     ? list(dir).filter((f) => f !== file && oneTerminal(prefix, f) && !(omit ?? []).includes(f))
       .map((f) => ({ file: f, mtime: mtime(join(dir, f)) })).sort((a, b) => b.mtime - a.mtime)
     : [];
@@ -116,8 +119,7 @@ function ensureNotes({ root, file, heading, prefix, legacy, pick, from, omit }) 
     const text = readFileSync(notes, "utf8");
     writeFileSync(notes, text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`);
   } else if (!existsSync(notes)) {
-    const before = legacy && terminal && existsSync(join(dir, legacy)) ? sectionOf(readFileSync(join(dir, legacy), "utf8"), terminal) : "";
-    writeFileSync(notes, before ? `# ${heading}\n\n${before}\n` : `# ${heading}\n\n`);
+    writeFileSync(notes, kept ? `# ${heading}\n\n${kept}\n` : `# ${heading}\n\n`);
   }
   return { file: notes };
 }
@@ -127,11 +129,13 @@ function ensureNotes({ root, file, heading, prefix, legacy, pick, from, omit }) 
 const oneTerminal = (prefix, file) => typeof file === "string" && Boolean(prefix) && file.startsWith(prefix) && /^t\d+\.md$/.test(file.slice(prefix.length));
 
 // What a file kept under "## <terminal>" for that terminal, before each terminal had a file of its own: the first such
-// section's text, without its heading, and nothing when there is no such section.
+// section's text without its heading, and nothing when there is no such section. It runs to the next terminal's
+// heading, so a heading of the notes' own stays in them; lines end either way, and a copy written here has LF.
 function sectionOf(text, terminal) {
-  const part = text.split(/\n(?=## )/).find((p) => new RegExp(`^## ${ESC(terminal)}(?:\\r?\n|\\r?$)`).test(p));
-  const at = part ? part.indexOf("\n") : -1;
-  return at < 0 ? "" : part.slice(at + 1).trim();
+  const lines = text.split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
+  if (at < 0) return "";
+  const next = lines.findIndex((l, i) => i > at && /^## t\d+$/.test(l.trimEnd()));
+  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
 }
 
 // Whether a process was started in that Herdr terminal, to tell apart two agents in one folder.

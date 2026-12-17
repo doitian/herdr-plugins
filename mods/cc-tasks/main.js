@@ -571,14 +571,17 @@ export default class Tasks extends View {
   }
 
   // The file picked takes this terminal's name, and the editor opens on it: the `notes` the panel asks for, run from
-  // the popup, which has no panel under it to report in. "Start a new file" writes one for this terminal.
+  // the popup, which has no panel under it to report in. "Start a new file" writes one for this terminal. The popup is
+  // kept until the file is there, as the others are while what they asked for is under way.
   takeNotes(cx, choice) {
-    if (!choice) return;
+    if (!choice || this.busy) return;
     const { n } = props().notes;
-    closeOverlay(props().overlay);
+    this.busy = true;
+    cx.notify();
     cx.spawn(async () => {
       const r = await taskScript("notes", notesArgs(n, { pick: false, from: choice.fresh ? null : choice.file }))
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      closeOverlay(props().overlay);
       if (r.code !== 0) {
         notify({ title: "The notes didn't open", body: (r.stderr || r.stdout || "notes failed").trim().split("\n").pop(), level: "error", timeout: 20_000 });
         return;
@@ -1048,7 +1051,8 @@ export default class Tasks extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(div().px(2).text_size(11.5).text_color(t.dim).truncate().child(this.busy ? "Linking…" : notes ? `Notes for ${notes.n.file}` : of ? `Parent of ${of.title}` : `Link ${name} to`))
+      .child(div().px(2).text_size(11.5).text_color(t.dim).truncate().child(this.busy ? (notes ? "Opening the notes…" : "Linking…")
+        : notes ? `Notes for ${notes.n.file}` : of ? `Parent of ${of.title}` : `Link ${name} to`))
       .when(Boolean(of), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child("Set in Linear or Jira too when both are issues there and it allows it.")))
       .when(Boolean(notes), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child("Carry on with a file of this space's: it takes this terminal's name.")))
       .child(Input.new(this.search).flex_none().h(30).px(9).rounded(7).border_1().border_color(t.accent).bg(t.background).text_size(12.5))
