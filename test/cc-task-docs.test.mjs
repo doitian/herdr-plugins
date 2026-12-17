@@ -739,6 +739,28 @@ const wrote = (root, name, text) => {
   writeFileSync(join(root, ".agents", "tasks", name), text);
 };
 
+// A GitHub task's file gained its owner, so a file from before that (`api-1.md`, which two owners' `api` repositories
+// used to share) is not this task's: it is left exactly as it is, and neither read for the section nor offered to
+// Upload — the owner-qualified file is the one made from the document.
+test("a file from before the owner-qualified name is left alone, and not used", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "the document's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root }) => {
+    wrote(root, "api-1.md", "# api#1\n\nold notes from before\n");
+    const old = readFileSync(join(root, ".agents", "tasks", "api-1.md"), "utf8");
+    const read = ask("docread", { doc: { parent: "alice", title: "api#1" }, id: "SOL:document:alice/api#1",
+      root, file: "alice-api-1.md", heading: "alice/api#1: t", on: null });
+    const named = "# alice/api#1: t\n\nthe document's notes\n";
+    assert.equal(read.out.text, named);
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "alice-api-1.md"), "utf8"), named);
+    // The file the change renamed away from is not read for the section, nor offered to Upload: it is where it was.
+    assert.equal(ask("docfile", { root, file: "alice-api-1.md" }).out.text, named);
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "api-1.md"), "utf8"), old);
+  });
+});
+
 // The Notes section's Upload, run from here as the click runs it: the task's own notes file, read where it is, written
 // into the document as Linear has it now. A document the task has is appended to; one it doesn't is made holding the
 // notes, where the hierarchy puts it.

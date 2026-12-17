@@ -392,7 +392,9 @@ They are in a task's details, in the Notes and Summary sections. A task has them
 repo: on this computer, else on another one that can be reached, where they then live. They live
 in the repo, in `.agents/tasks/` (added to
 `.git/info/exclude`): `<ISSUE>.md` for a Linear or Jira issue (also once the issue is finished and no longer
-listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHub issue or review, else
+listed, as long as the branch carries its key), `<owner>-<repo>-<number>.md` for a GitHub issue or review
+(`alice/api#1` is `alice-api-1.md`, so two owners' same-named repositories keep their notes apart; a name the owner
+and a dash in the repository can still make the same, `alice/foo-bar#1` and `alice-foo/bar#1`, is a known limit), else
 `<space>-<terminal>.md`, the agent's terminal id and no machine (`api-t42.md`): `hc` never hands
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
 another agent's, and the same file read from another computer names the terminal the same. The file keeps the machine
