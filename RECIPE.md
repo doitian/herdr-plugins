@@ -435,7 +435,8 @@ a summary of its agent's work.
   else the file's. A GitHub file's name carries its owner (`alice-api-1.md`); a file an older rule left at that exact
   path is told by its generated title line (`# alice/api#1: …`): another identifier's is left alone and unused — including
   in file mode, where `ensureNotes` refuses to open it, the panel does not show it, `context` reads no summary notes
-  from it and the Notes row offers no prompt for it — this task's is its own (and is
+  from it and the Notes row offers no prompt for it (the row waits for the file's read, and Copy checks the file again
+  before writing anything) — this task's is its own (and is
   painted from disk before Linear answers, `files.js`'s `firstPaintFile`), and one without a GitHub title line is claimed
   only by the user (`docclaim`, a mark and nothing else) before it is shown or uploaded, bound to the text the read
   inspected so a file written since, or another task's recognizable file, is never claimed. The summary is kept apart, under `summaryCacheId`: it is written in the checkout of the lead agent

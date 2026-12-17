@@ -548,7 +548,9 @@ export default class Tasks extends View {
     const read = opened(this.reads, id);
     // Where the local file is read from can move under the document's identity: what was read there says nothing of what
     // this place holds, so it is dropped until the read below answers rather than offering an upload of another file.
-    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src,
+    // Nothing is known of the place until the read answers: a file's notes and whether the file is this task's at all
+    // wait for it, and the row that copies the prompt is not offered until then.
+    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src, reading: true,
       ...(doc && had?.src !== src ? { local: null } : {}) };
     cx.spawn(async (cx) => {
       let next;
@@ -667,12 +669,30 @@ export default class Tasks extends View {
   // this app's own: pasting happens there, not through a shell here or on another computer. Notes kept in a Linear
   // document are pasted as the document's address, or its name until there is an address to paste.
   copyPrompt(n, cx) {
-    // A file the panel will not open as this task's — the old naming rule's file for another task at the same
-    // owner-qualified path — is not a prompt to hand an agent.
-    if (!docOn() && this.files[filesId(n)]?.legacy) {
-      this.say(cx, n, "The file at this path was made for another task by the naming rule this change replaces: there is no prompt to copy from it.", { error: true, command: "prompt" });
-      return;
-    }
+    // A GitHub task's file is classified now, not from what the panel last read: the row may be drawn before the disk
+    // read answered, or from a file replaced since, and an old naming rule's file for another task is no prompt.
+    if (!docOn() && n.github) return this.copiedPrompt(n, cx, true);
+    this.copiedPrompt(n, cx, false);
+  }
+
+  copiedPrompt(n, cx, check) {
+    if (!check) return this.writePrompt(n, cx);
+    cx.spawn(async (cx) => {
+      const where = { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null };
+      const r = await taskScript("docfile", where, { timeout: 15_000 })
+        .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "the notes file could not be read").trim().split("\n").pop();
+      let held = null;
+      try { held = r.code === 0 ? JSON.parse(said) : null; } catch { held = null; }
+      // Fail closed: a file that cannot be read now is not vouched for, and another task's is never copied.
+      if (!held) return this.say(cx, n, `The notes file could not be checked: ${said}`, { error: true, command: "prompt" });
+      if (held.text !== null && unmarkedKind(held.text, n.github) === "foreign")
+        return this.say(cx, n, "The file at this path was made for another task by the naming rule this change replaces: there is no prompt to copy from it.", { error: true, command: "prompt" });
+      this.writePrompt(n, cx);
+    });
+  }
+
+  writePrompt(n, cx) {
     const doc = docOn() && n.doc ? { ...n.doc, url: this.files[filesId(n)]?.url ?? null } : null;
     cx.write_to_clipboard(promptOf(n, focusedCwd(), doc));
     this.say(cx, n, "Copied the prompt.", { command: "prompt" });
@@ -1798,6 +1818,8 @@ export default class Tasks extends View {
     // copy either.
     const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null,
       foreign: Boolean(files?.legacy) }) : null;
+    // A file's notes row is not a prompt to copy until the disk read has said whether the file is this task's at all.
+    const unchecked = !docs && Boolean(n?.github) && Boolean(files?.reading);
     const making = busy === "create", uploading = busy === "docupload", keeping = busy === "docclaim";
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
     const canSum = Boolean(n?.root);
@@ -1971,7 +1993,7 @@ export default class Tasks extends View {
       // The notes: the document's own address, or — while Linear has no document for them — the action that makes one.
       // A file's notes are the line the prompt spells, from this terminal's folder while it is inside it.
       n && ["Notes", making ? "Creating in Linear…" : row.value, null,
-        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : row.foreign ? null : (cx) => this.copyPrompt(n, cx),
+        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : row.foreign || unchecked ? null : (cx) => this.copyPrompt(n, cx),
         rowSaid, row.makes ? "Create the notes document in Linear" : "Copy the prompt"],
     ].filter(Boolean);
 
