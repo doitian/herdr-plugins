@@ -678,8 +678,9 @@ export default class Tasks extends View {
   copiedPrompt(n, cx, check) {
     if (!check) return this.writePrompt(n, cx);
     cx.spawn(async (cx) => {
+      // Read where the notes are: the check runs on the machine the panel's own read came from, another one included.
       const where = { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null };
-      const r = await taskScript("docfile", where, { timeout: 15_000 })
+      const r = await taskScript("doccheck", where, { timeout: 15_000 })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "the notes file could not be read").trim().split("\n").pop();
       let held = null;

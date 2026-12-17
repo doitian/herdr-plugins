@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { unmarkedKind } from "../mods/cc-tasks/files.js";
 
 const SCRIPT = fileURLToPath(new URL("../mods/cc-tasks/cc-task.mjs", import.meta.url));
 const FAKE = pathToFileURL(fileURLToPath(new URL("./fake-linear.mjs", import.meta.url))).href;
@@ -787,6 +788,41 @@ test("file mode does not open the old naming rule's file for another task", () =
     assert.deepEqual(ask("notes", { root, file: "bob-alice-api-1.md", heading: "bob/alice-api#1: t", github: "bob/alice-api#1", on: null }).out,
       { file: join(root, ".agents", "tasks", "bob-alice-api-1.md") });
   });
+});
+
+// The prompt's check has to read the notes where they are: a task whose file is on another machine must have that
+// machine's file classified, not an own file that happens to sit at the same path here, and not nothing because the
+// path is not here. A stub hc answers as `hc exec --on` does, reading the machine's checkout.
+const STUB_HC = `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const { readFileSync, writeFileSync } = require("node:fs");
+const argv = process.argv.slice(2), at = argv.indexOf("--");
+const [node, flag, dash, cmd, json] = argv.slice(at + 1);
+const arg = JSON.parse(json);
+if (arg.root) arg.root = process.env.REMOTE_ROOT;
+writeFileSync(process.env.HC_MARK, cmd);
+const out = spawnSync(node, [flag, dash, cmd, JSON.stringify(arg)], { input: readFileSync(0, "utf8"), encoding: "utf8" });
+process.stdout.write(out.stdout || "");
+process.stderr.write(out.stderr || "");
+process.exit(out.status ?? 0);
+`;
+
+test("the prompt's check reads the notes file on its own machine", { skip: process.platform === "win32" ? "a shell hc stub" : false }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-remote-"));
+  try {
+    const here = join(dir, "here"), there = join(dir, "there"), hc = join(dir, "hc"), mark = join(dir, "hc-called");
+    // Here is this task's own file; the machine's checkout holds the old rule's file for another task, same name.
+    wrote(here, "alice-api-1.md", "# alice/api#1: t\n\nmine\n");
+    wrote(there, "alice-api-1.md", "# bob/alice-api#1: Bob's thing\n\nbob's draft\n");
+    writeFileSync(hc, STUB_HC, { mode: 0o755 });
+    withApp(LIN_DOCS, TEAM, ({ ask }) => {
+      const read = ask("doccheck", { root: here, file: "alice-api-1.md", terminal: null, legacy: null, on: "vps" }).out;
+      // The machine's file is the one read — and it is the other task's.
+      assert.match(read.text, /bob\/alice-api#1/);
+      assert.equal(unmarkedKind(read.text, "alice/api#1"), "foreign");
+      assert.equal(readFileSync(mark, "utf8"), "docfile");
+    }, { HC_BIN: hc, REMOTE_ROOT: there, HC_MARK: mark });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // The Notes section's Upload, run from here as the click runs it: the task's own notes file, read where it is, written

@@ -17,11 +17,13 @@
 //                                 root, file, heading, terminal, legacy, github, on}, {doc, text, conflict, gone, missing,
 //                                 wrote, cacheError, legacy, unknown, cacheText}. `github` is a GitHub task's identifier,
 //                                 whose generated title line tells an old naming rule's file for another task from this
-//                                 one's; `cacheText` is the file the read looked at.''
+//                                 one's; `cacheText` is the file the read looked at. No document is made here; the file
+//                                 is, from the document, at the path a file-backed task's notes use.
 //   cc-task.mjs docclaim <json>   the user's word that an unmarked file at a GitHub task's path is its own: {root, file,
 //                                 id, github, expect, on}, {claimed}, or why not (`legacy` for the old rule's file for
-//                                 another task, `changed` for a file not the one inspected). The file is not changed. No document is made here; the file is, from the document, at the path a
-//                                 file-backed task's notes use.
+//                                 another task, `changed` for a file not the one inspected). The file is not changed.
+//   cc-task.mjs doccheck <json>   a notes file as it reads on the machine it is on: {root, file, terminal, legacy, on},
+//                                 {text, cache, kept} — read where the notes are, for the prompt's own check.
 //   cc-task.mjs docupload <json>  the Notes section's Upload: the local notes file's text, read where the file is
 //                                 ({doc, id, root, file, heading, terminal, legacy, github, on, team}), written into the task's
 //                                 document — appended to what it holds, and into a new document when it has none: {doc,
@@ -287,6 +289,13 @@ function lockCache(dir, file) {
     }
   }
   return null;
+}
+
+// The notes file as it reads on the machine it is on, for a panel that checks a GitHub task's file before copying its
+// prompt: the file is read where the notes are (`at`, through `docfile`), which is the machine the panel's own read
+// came from.
+async function docCheck(t) {
+  console.log(JSON.stringify(at(t.on ?? null, "docfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy })));
 }
 
 // What a GitHub task's unmarked file is claimed to be (`docclaimfile` in DATA, asked with `at`): its notes, not a cache beside the document. The mark keeps the
@@ -1001,7 +1010,7 @@ async function docClaim(t) {
     { root: t.root, file: t.file, id: t.id ?? null, github: t.github ?? "", expect: t.expect ?? null })));
 }
 
-const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, docclaim: docClaim };
+const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, docclaim: docClaim, doccheck: docCheck };
 // notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
 // machine's file, so `notes` runs here — Linear is reached from this computer, with its own key — and `docread` and
 // `docupload` read and write the cache file where it is (`docfile`, `docwrite`, through `at`) rather than running there.
