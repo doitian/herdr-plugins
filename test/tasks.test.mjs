@@ -138,6 +138,9 @@ test("a GitHub issue's or review's notes file carries its owner", () => {
   // The Linear document title is the identifier, and the key is the repository's: neither changes with the owner prefix.
   assert.deepEqual([of("alice/api#1", "alice/api").doc, of("alice/api#1", "alice/api").heading],
     [{ parent: "alice", title: "alice/api#1" }, "alice/api#1: t"]);
+  // The identifier its generated title line names is kept, so a file another task made under the old name can be told.
+  assert.equal(of("alice/api#1", "alice/api").github, "alice/api#1");
+  assert.equal(notesOf([agent], linear("SOL-43"), []).github, undefined);
   // A Linear or Jira issue's file, and a terminal's, are named as they were.
   assert.equal(notesOf([agent], linear("SOL-43"), []).file, "SOL-43.md");
   assert.equal(notesOf([agent], null, []).file, "api-t1.md");

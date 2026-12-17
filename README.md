@@ -399,7 +399,10 @@ and a dash in the repository can still make the same, `alice/foo-bar#1` and `ali
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
 another agent's, and the same file read from another computer names the terminal the same. The file keeps the machine
 out of its name: it is in one machine's checkout, and a file made before is still found by the terminal that made it;
-the document's title, which the machines share, is where the machine goes (below). A resumed agent is a new
+the document's title, which the machines share, is where the machine goes (below). A file an older GitHub naming rule
+made (`api-1.md` for both owners, which can be exactly a new owner-qualified name) is left where it is: its generated
+title line says whose it is, so one naming another task is not shown or uploaded here, one naming this task is its own,
+and one that says neither is not used until you **Keep this file** as this task's own. A resumed agent is a new
 terminal, so it starts with notes of its own: while its file is not there, Open notes offers the other note files of
 its space, the one written last first, and the one you pick is renamed for this terminal, its title with it. A file
 another agent of that space is still working in is not offered. A space's notes from before this are one file,

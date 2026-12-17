@@ -166,7 +166,10 @@ export function notesOf(agents, item, teams, { documents = false, sources = {}, 
     // `<repo>-<number>.md` gave them one file. A name the owner and a dash in the repository can still make the same
     // (`alice/foo-bar#1` and `alice-foo/bar#1`) is a known limit, not a thing another rule is built for.
     const owner = item.repo.split("/")[0], key = `${slug(item.repo.split("/").pop())}-${item.number}`;
-    return { ...base, key, file: `${slug(owner)}-${key}.md`, heading: `${item.identifier}: ${item.title}`, doc: docOf({ item, key }) };
+    // `github` is the identifier its generated file's title line names, which tells a file the naming rule this change
+    // replaces made for another task from one of this task's own, at a path the two rules can share.
+    return { ...base, key, file: `${slug(owner)}-${key}.md`, heading: `${item.identifier}: ${item.title}`,
+      github: item.identifier, doc: docOf({ item, key }) };
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
   if (m) {

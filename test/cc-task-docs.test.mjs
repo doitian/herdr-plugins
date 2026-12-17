@@ -655,6 +655,75 @@ test("a file from before the owner-qualified name is left alone, and not used", 
   });
 });
 
+// A file the naming rule this change replaces made for another task can already be at a GitHub task's new path
+// (`bob/alice-api#1` was `alice-api-1.md`, which is now `alice/api#1`'s). Its generated title line says whose it is, so
+// it is left where it is and is neither shown as this task's notes nor uploaded.
+test("an old naming rule's file at the new path is not this task's draft", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = join(root, ".agents", "tasks", "alice-api-1.md");
+    const old = "# bob/alice-api#1: Bob's thing\n\nbob's draft\n";
+    wrote(root, "alice-api-1.md", old);
+    const args = { doc: { parent: "alice", title: "api#1" }, github: "alice/api#1", id: "SOL:document:alice/api#1",
+      root, file: "alice-api-1.md", heading: "alice/api#1: t", on: null };
+    const read = ask("docread", args);
+    assert.deepEqual([read.out.legacy, read.out.unknown, read.out.text, read.out.wrote],
+      [true, false, "# alice/api#1: t\n\nalice's notes\n", false]);
+    // Nothing is written at the path, and nothing of it goes up.
+    assert.equal(readFileSync(file, "utf8"), old);
+    assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "legacy" });
+    assert.equal(linear().documents[1].content, "alice's notes\n");
+  });
+});
+
+// A GitHub task's own file, made in file mode before documents were turned on, has this task's title line: it is this
+// task's draft, shown and offered to Upload as any unmarked file is.
+test("an unmarked file with this task's own title line is still its draft", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "their notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const mine = "# alice/api#1: t\n\nmine\n";
+    wrote(root, "alice-api-1.md", mine);
+    const args = { doc: { parent: "alice", title: "api#1" }, github: "alice/api#1", id: "SOL:document:alice/api#1",
+      root, file: "alice-api-1.md", heading: "alice/api#1: t", on: null };
+    const read = ask("docread", args);
+    assert.deepEqual([read.out.text, read.out.legacy, read.out.unknown], [mine, false, false]);
+    assert.equal(ask("docupload", args).out.added, true);
+    assert.equal(linear().documents[1].content, "their notes\n\nmine\n");
+  });
+});
+
+// An unmarked file at a GitHub task's path with no title line the naming rule could have made cannot be told from
+// another task's, so nothing is shown or uploaded until the user says it is this task's own; the file itself is never
+// changed by that.
+test("an unmarked file that cannot be told is kept only by the user's word", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = join(root, ".agents", "tasks", "alice-api-1.md"), mine = "# my own notes\n\nprivate\n";
+    wrote(root, "alice-api-1.md", mine);
+    const args = { doc: { parent: "alice", title: "api#1" }, github: "alice/api#1", id: "SOL:document:alice/api#1",
+      root, file: "alice-api-1.md", heading: "alice/api#1: t", on: null };
+    const read = ask("docread", args);
+    assert.deepEqual([read.out.unknown, read.out.text], [true, "# alice/api#1: t\n\nalice's notes\n"]);
+    assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "unknown" });
+    // The user's word: the file is this task's own from now on, unchanged, and Upload sends it.
+    assert.deepEqual(ask("docclaim", { root, file: "alice-api-1.md", id: "SOL:document:alice/api#1", on: null }).out, { claimed: true });
+    assert.equal(readFileSync(file, "utf8"), mine);
+    const now = ask("docread", args);
+    assert.deepEqual([now.out.unknown, now.out.text], [false, mine]);
+    assert.equal(ask("docupload", args).out.added, true);
+    assert.equal(linear().documents[1].content, "alice's notes\n\nprivate\n");
+  });
+});
+
 // The Notes section's Upload, run from here as the click runs it: the task's own notes file, read where it is, written
 // into the document as Linear has it now. A document the task has is appended to; one it doesn't is made holding the
 // notes, where the hierarchy puts it.

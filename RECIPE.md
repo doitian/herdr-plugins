@@ -432,7 +432,10 @@ a summary of its agent's work.
   written in meanwhile), and an untouched cache is not uploaded again. A cache that cannot be written is the answer's
   `cacheError`, not a failed read. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
   identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —
-  else the file's. The summary is kept apart, under `summaryCacheId`: it is written in the checkout of the lead agent
+  else the file's. A GitHub file's name carries its owner (`alice-api-1.md`); a file an older rule left at that exact
+  path is told by its generated title line (`# alice/api#1: …`): another identifier's is left alone and unused, this
+  task's is its own, and one without a GitHub title line is claimed only by the user (`docclaim`, a mark and nothing else)
+  before it is shown or uploaded. The summary is kept apart, under `summaryCacheId`: it is written in the checkout of the lead agent
   (`.agents/tasks/.summary/<key>.json`), so it is the checkout's, not the notes' — a lead that moves to another
   checkout, or has none, shows no summary at all rather than the one left behind, and Clear always names the checkout
   the summary shown came from. A repo whose notes are documents is not watched: its notes are the file the document

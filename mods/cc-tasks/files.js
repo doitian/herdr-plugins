@@ -144,6 +144,8 @@ export const uploadAnswer = ({ answer = null, error = null } = {}) => {
     text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload."
       : answer?.why === "cached" ? "This file is the document's own cache, with no notes of yours in it since: nothing to upload."
       : answer?.why === "foreign" ? "This file is the cache of another task's notes, whose file name it shares: nothing to upload."
+      : answer?.why === "legacy" ? "This file was made for another task by the naming rule this change replaces: nothing to upload."
+      : answer?.why === "unknown" ? "This unmarked file cannot be told from another task's: keep it as this task's own notes first."
       : "Nothing to upload: the notes file is empty." };
 };
 
