@@ -584,10 +584,12 @@ export default class Tasks extends View {
   }
 
   // What the details panel says after an action it took there, kept with when it was said: a confirmation is taken
-  // away once its moment has passed, a failure stays until another action on that task replaces it (notice.js).
+  // away once its moment has passed, a failure stays until another action on that task replaces it (notice.js). Storing
+  // it does not redraw the view, so it is invalidated here for the notice to show, and again when the moment passes.
   say(cx, n, text, { error = false, command }) {
     const id = filesId(n), at = Date.now();
     this.message[id] = { text, error, command, at };
+    cx.notify();
     if (error) return;
     cx.spawn(async (cx) => {
       await cx.sleep(CONFIRM_MS);
