@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -32,7 +32,9 @@ test("notes kept in a Linear document are the document's, with no file and no ma
   // An agent on no task may carry on with another document of its space, as it may with another file.
   const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
   assert.deepEqual(notesArgs(own, { omit: ["t7"] }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t7"] });
-  assert.deepEqual(notesArgs(own, { pick: false, from: "d2" }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: [], from: "d2" });
+  // A picker's answer names the document it chose: the offers were the space's documents, and this is the one of them,
+  // or "Start a new document", which asks for none of them.
+  assert.deepEqual(notesArgs(own, { pick: false, from: "d2" }, true), { doc: { parent: "api", title: "t42" }, pick: false, omit: [], from: "d2" });
   // Off, the file is the notes as it always was.
   assert.deepEqual(notesArgs(DOC, {}), notesArgs(REMOTE));
   assert.deepEqual(notesArgs(own, {}), notesArgs(SPACE));
@@ -43,7 +45,10 @@ test("notes kept in a Linear document are the document's, with no file and no ma
 test("a document picked is answered with its shown title and the notes in use now", () => {
   const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
   assert.deepEqual(notesArgs(own, { pick: false, from: "d2", fromTitle: "t7", omit: ["t19"] }, true),
-    { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t19"], from: "d2", fromTitle: "t7" });
+    { doc: { parent: "api", title: "t42" }, pick: false, omit: ["t19"], from: "d2", fromTitle: "t7" });
+  // "Start a new document" is the same answer with nothing named: this terminal's own document is made, and the
+  // space's other documents, still there to carry on with, are not asked for again.
+  assert.deepEqual(notesArgs(own, { pick: false }, true), { doc: { parent: "api", title: "t42" }, pick: false, omit: [] });
 });
 
 // The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
@@ -175,4 +180,75 @@ test("a relative path with a space is quoted too", () => {
   // The whole path keeps its space when the terminal is elsewhere.
   assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }, "/Users/me/repo"),
     "@\"/Users/me/my repo/.agents/tasks/SC-15153.md\"");
+});
+
+// The Notes row under Properties: the document's address once Linear has one, the place the notes go while that is not
+// read yet, and — while Linear has no document for the task at all — the action that makes one, which the click does
+// rather than copying the prompt. A file's notes are the line the prompt spells, and are never made by this row.
+test("the Notes row offers to make the document while Linear has none, and names it once there is one", () => {
+  const DOC = { ...NOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true }),
+    { value: "Create in Linear", makes: true });
+  // Before the document is read at all: where the notes go, not an action.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true }), { value: "Solopreneur / SOL-12", makes: false });
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, url: "https://linear.app/x/document/sol-12-d1" }),
+    { value: "https://linear.app/x/document/sol-12-d1", makes: false });
+  // A read that failed is not a document that is missing: no action, and the place the notes go, as before.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: false, url: null }),
+    { value: "Solopreneur / SOL-12", makes: false });
+  // Notes in files, and Linear's documents off: named as the prompt spells them, and copied.
+  assert.deepEqual(notesRow(NOTE, "/Users/me/repo", { missing: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
+  assert.deepEqual(notesRow(NOTE, null, { documents: false }), { value: "/Users/me/repo/.agents/tasks/SC-15153.md", makes: false });
+});
+
+// What a `notes` answer means, decided once for the two views that complete one: the panel at the Properties row, and
+// the notes picker in its popup. The row that asked for the document (`create`) is told what it made and says it; every
+// other asker is handed the document to open. Offers come first, a failure is the error, and a success with no document
+// is the file the editor opens.
+test("a notes answer is offers, a document to open or make, a file, or the failure", () => {
+  const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
+  assert.deepEqual(notesAnswer({ answer: { offers: [{ id: "d2", title: "t7" }] }, create: true }),
+    { offers: [{ id: "d2", title: "t7" }] });
+  assert.deepEqual(notesAnswer({ answer: { doc: DOC } }), { open: DOC });
+  // The row's own create: the document, and the words the row says — which are the same whether Linear made it or found
+  // one that appeared meanwhile.
+  assert.deepEqual(notesAnswer({ answer: { doc: DOC }, create: true }), { made: DOC, text: "The notes are in Linear." });
+  assert.deepEqual(notesAnswer({ answer: null, error: "no team with the key \"SOL\"", create: true }),
+    { error: "no team with the key \"SOL\"" });
+  assert.deepEqual(notesAnswer({ answer: null }), { file: true });
+  assert.deepEqual(notesAnswer(), { file: true });
+});
+
+// The Notes row's Create asks for a document and only a document: a picker still open when notes.documents is turned off
+// sends the document's args, so cc-task.mjs refuses with the setting's own words instead of writing files nobody asked
+// for. Open's picker keeps following the settings, as it always did.
+test("a create asks for the document whatever the settings now say", () => {
+  const DOC = { ...REMOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
+  assert.deepEqual(notesArgs(DOC, { omit: [], create: true }, false), { doc: DOC.doc, pick: false, omit: [] });
+  assert.deepEqual(notesArgs(DOC, { omit: [], create: true }, true), notesArgs(DOC, { omit: [] }, true));
+  // An agent on no task carries on with another document of its space, and its own document is the one it asks for.
+  const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
+  assert.deepEqual(notesArgs(own, { omit: ["t7"], create: true }, false), { doc: own.doc, pick: true, omit: ["t7"] });
+  // A create names the team it asks in, and the answer to its picker asks for no other document: the offers were its
+  // own answer, and cc-task.mjs refuses a team that has changed since before it makes anything.
+  assert.deepEqual(notesArgs(own, { omit: [], create: true, team: "SOL", pick: false }, false),
+    { doc: own.doc, pick: false, omit: [], team: "SOL" });
+  assert.deepEqual(notesArgs(DOC, { create: true, team: "SOL" }, true), { doc: DOC.doc, pick: false, omit: [], team: "SOL" });
+  // Without the intent, off is files — the Open flow is unchanged.
+  assert.equal(notesArgs(DOC, { omit: [] }, false).root, REMOTE.root);
+});
+
+// A completion is said under the notes it belongs to, not under settings that moved while the request was in the air: a
+// document made for another team is not said over this row, and a failure is said here, where the user is looking.
+test("a completion of a create is said at the row it belongs to, and a failure where the user is", () => {
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: "SOL:document:Solopreneur/SOL-12" }),
+    "SOL:document:Solopreneur/SOL-12");
+  // The team moved from SOL to ENG under the request: nothing made for SOL is said over the ENG row.
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: "ENG:document:Solopreneur/SOL-12" }),
+    "SOL:document:Solopreneur/SOL-12");
+  // A failure is true of the row you are looking at too, and goes there.
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: "ENG:document:Solopreneur/SOL-12", error: true }),
+    "ENG:document:Solopreneur/SOL-12");
+  // Documents turned off under it: the file notes' row says why the document was not made.
+  assert.equal(saidAt({ id: "SOL:document:Solopreneur/SOL-12", live: ":", error: true }), ":");
 });

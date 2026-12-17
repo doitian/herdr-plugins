@@ -5,15 +5,23 @@
 // working in. A task's notes are one file, and nothing is asked.
 // Notes kept in Linear documents are not files: their document is named instead (`doc`, from docs.js), and there is
 // nothing `on` a machine to do — Linear is reached from here, with this computer's key. `documents` is whether the
-// settings keep the notes in documents; off, the notes are the files they always were.
+// settings keep the notes in documents; off, the notes are the files they always were. `create` is the Notes row asking
+// for a document and only a document: a picker still open when notes.documents is turned off sends the document's args
+// anyway, so that cc-task.mjs refuses and says why rather than writing the files of a provider that was not asked for.
+// `team` is the team the ask was made for, which a create names: the command refuses one whose team has changed since,
+// before making anything, so a document is never made for another team than the notes it will be kept under.
+// `pick` is whether an agent's own notes may be another document of its space's, which an answer — a picker's choice —
+// turns off: it is the space's documents that were already offered and answered.
 import { docLabel } from "./docs.js";
 
-export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [] } = {}, documents = false) => documents && n.doc
-  ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
-  : n.prefix
-    ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
-      ...(from ? { from } : {}), on: n.machine ?? null }
-    : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [], create = false, team = "" } = {}, documents = false) =>
+  (documents || create) && n.doc
+    ? { doc: n.doc, pick: Boolean(n.prefix) && pick, omit, ...(team ? { team } : {}),
+      ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
+    : n.prefix
+      ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
+        ...(from ? { from } : {}), on: n.machine ?? null }
+      : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
 
 // The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
 // the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
@@ -57,3 +65,30 @@ export const promptOf = (n, cwd, doc = null) => {
   const path = promptPath(n, cwd);
   return path.includes(" ") ? `@"${path}"` : `@${path}`;
 };
+
+// The Notes row under Properties: the document's address once Linear has one, the place the notes go while it has not
+// been read, and, while Linear has no document for the task at all, the action that makes one — `makes`, so that the
+// row's click creates the document rather than copying the prompt. Files are named as the prompt spells them, and copy
+// as they always did: a file is made by the editor that opens it, not by this row.
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && missing
+  ? { value: "Create in Linear", makes: true }
+  : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+
+// What a `cc-task.mjs notes` answer means to the view that asked, whichever view it is: the documents of a space to pick
+// from (`offers`), the document to open (`open`), the file the editor opens (`file`), what went wrong (`error`), or —
+// when the Notes row asked for the document rather than for it to be opened — the document the row now has and the
+// words it says about it (`made`, `text`). The picker completes an answer in its own popup and the panel completes one
+// at the row, so the meaning is decided here, once.
+export const notesAnswer = ({ answer = null, error = null, create = false } = {}) => {
+  if (answer?.offers?.length) return { offers: answer.offers };
+  if (error) return { error };
+  if (!answer?.doc) return { file: true };
+  // Neutral words: the document may be the one that was there all along, found rather than made.
+  return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
+};
+
+// Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are
+// when the answer arrives: a team or a provider changed under a request is another identity and another row. A success is
+// said under the notes it was made for, which is this row only while the settings have not moved; a failure is said
+// here, where the user is looking, since something that did not happen is true of this row too and is what they need.
+export const saidAt = ({ id, live, error = false }) => (error ? live : id);

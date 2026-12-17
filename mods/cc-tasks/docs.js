@@ -243,9 +243,11 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
 
 // What the panel keeps after reading a document: `raw` is the document's Markdown, or null for the notes it last had
 // (a read that failed), `url` its address, and `gone` says the document the panel knew is no longer in Linear. A
-// document cleared in Linear reads as no notes at all, which is not a document that went.
+// document cleared in Linear reads as no notes at all, which is not a document that went. `missing` says Linear has no
+// document for these notes now — none was ever made, or the one that was is gone — which is what the Notes row offers
+// to make; a read that failed says nothing of whether there is one, so it is not missing.
 export function readState(had, read) {
-  if (read?.error) return { raw: had?.raw ?? null, url: had?.url ?? null, error: read.error, gone: false };
-  if (!read) return { raw: "", url: null, error: null, gone: Boolean(had?.url) };
-  return { raw: read.text ?? "", url: read.url ?? null, error: null, gone: false };
+  if (read?.error) return { raw: had?.raw ?? null, url: had?.url ?? null, error: read.error, gone: false, missing: false };
+  if (!read) return { raw: "", url: null, error: null, gone: Boolean(had?.url), missing: true };
+  return { raw: read.text ?? "", url: read.url ?? null, error: null, gone: false, missing: false };
 }

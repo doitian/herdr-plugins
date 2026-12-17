@@ -213,15 +213,17 @@ test("a team Linear doesn't have, or an issue it doesn't, says which, and names 
 });
 
 // What the panel shows after a read: a failure keeps the notes and the link it had, a document cleared in Linear is no
-// notes at all, and one that left Linear is no notes and no link, said.
+// notes at all, and one that left Linear is no notes and no link, said. A read that found no document is what the Notes
+// row offers to make one from, where a read that failed says nothing of whether there is one.
 test("a failed read keeps what it had; a cleared document is empty, and one that left Linear is gone", () => {
   const had = { raw: "the notes\n", url: "https://linear.app/x/document/notes-1" };
-  assert.deepEqual(readState(had, { error: "Linear answered 502" }), { raw: had.raw, url: had.url, error: "Linear answered 502", gone: false });
-  assert.deepEqual(readState(had, { text: "", url: had.url }), { raw: "", url: had.url, error: null, gone: false });
+  assert.deepEqual(readState(had, { error: "Linear answered 502" }),
+    { raw: had.raw, url: had.url, error: "Linear answered 502", gone: false, missing: false });
+  assert.deepEqual(readState(had, { text: "", url: had.url }), { raw: "", url: had.url, error: null, gone: false, missing: false });
   assert.deepEqual(readState(had, { text: "new notes\n", url: "https://linear.app/x/document/notes-2" }),
-    { raw: "new notes\n", url: "https://linear.app/x/document/notes-2", error: null, gone: false });
-  // A document deleted in Linear, once the panel knew one: no address to open, and the reason said.
-  assert.deepEqual(readState(had, null), { raw: "", url: null, error: null, gone: true });
-  // A task whose document was never made has nothing that went.
-  assert.deepEqual(readState({}, null), { raw: "", url: null, error: null, gone: false });
+    { raw: "new notes\n", url: "https://linear.app/x/document/notes-2", error: null, gone: false, missing: false });
+  // A document deleted in Linear, once the panel knew one: no address to open, the reason said, and one to make again.
+  assert.deepEqual(readState(had, null), { raw: "", url: null, error: null, gone: true, missing: true });
+  // A task whose document was never made has nothing that went, and one to make.
+  assert.deepEqual(readState({}, null), { raw: "", url: null, error: null, gone: false, missing: true });
 });
