@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,6 +114,33 @@ test("a pick never replaces a file that is there already", () => {
     notes({ root, ...SPACE, pick: false, from: "api-t41.md", on: null });
     assert.equal(read(root, "api-t42.md"), "# api · t42\n\nnew\n");
     assert.equal(read(root, "api-t41.md"), "# api · t41\n\nold\n");
+  });
+});
+
+// Another view publishing a pick has the file's name before its notes are in it: a terminal's file is never filled in
+// by anyone else, so what that view publishes stays, and the file it picked is still there for it to remove.
+test("a terminal's file is never written into, and a pick of one is left alone", () => {
+  inRepo((root) => {
+    const dir = put(root, [["api-t41.md", "# api · t41\n\nold\n"], ["api-t42.md", ""]]);
+    notes({ root, ...SPACE, pick: false, from: "api-t41.md", on: null });
+    assert.equal(read(root, "api-t42.md"), "");
+    assert.equal(read(root, "api-t41.md"), "# api · t41\n\nold\n");
+    assert.deepEqual(readdirSync(dir).sort(), ["api-t41.md", "api-t42.md"]);
+  });
+});
+
+// Notes are published whole: nothing half-written is left at the name, and the file written aside to do it is gone.
+test("a notes file is published whole, with nothing left beside it", () => {
+  inRepo((root) => {
+    const dir = put(root, []);
+    notes({ root, ...SPACE, pick: false, on: null });
+    assert.deepEqual(readdirSync(dir).sort(), ["api-t42.md"]);
+    assert.equal(read(root, "api-t42.md"), "# api · t42\n\n");
+    put(root, [["api-t7.md", "# api · t7\n\nfirst\n"]]);
+    rmSync(join(dir, "api-t42.md"));
+    notes({ root, ...SPACE, pick: false, from: "api-t7.md", on: null });
+    assert.deepEqual(readdirSync(dir).sort(), ["api-t42.md"]);
+    assert.equal(read(root, "api-t42.md"), "# api · t42\n\nfirst\n");
   });
 });
 

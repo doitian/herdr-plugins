@@ -25,7 +25,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
@@ -111,20 +111,22 @@ function ensureNotes({ root, file, heading, terminal, prefix, legacy, pick, from
   if (offers.length) return { file: notes, offers };
   mkdirSync(dir, { recursive: true });
   ensureIgnored(root);
-  // A pick is copied to this terminal's own name, and only then removed from where it was: one that appeared meanwhile
-  // is this terminal's notes already, and the file it picked is left as it was. Both writes make their own file, so a
-  // second view of the panel asking at the same time writes nothing over the first's.
+  // A pick is published at this terminal's own name, and only then removed from where it was: one that appeared
+  // meanwhile is this terminal's notes already, and the file it picked is left as it was.
   const source = from && oneTerminal(prefix, from) ? join(dir, from) : null;
-  if (source && isFile(source) && !existsSync(notes)) {
-    const text = readFileSync(source, "utf8");
-    if (writeNew(notes, text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`)) rmSync(source, { force: true });
-  }
-  // No notes file, or one left empty by an editor: it gets its title, the space's old file's notes with it when it has
-  // them.
-  if (!existsSync(notes)) writeNew(notes, kept ? `# ${heading}\n\n${kept}\n` : `# ${heading}\n\n`);
-  else if (readFileSync(notes, "utf8") === "") writeFileSync(notes, `# ${heading}\n\n`);
+  const picked = source && isFile(source) && !existsSync(notes);
+  if (picked && publish(notes, retitle(readFileSync(source, "utf8"), heading))) rmSync(source, { force: true });
+  // No notes file yet: it gets its title, the space's old file's notes with it when it has them.
+  if (!existsSync(notes)) publish(notes, kept ? `# ${heading}\n\n${kept}\n` : `# ${heading}\n\n`);
+  // A task's file left empty is given its title, as it always has been. A terminal's is not written over at all: a file
+  // another view is publishing is nobody else's to fill in, and what it ends up holding is the terminal's own notes.
+  else if (!terminal && readFileSync(notes, "utf8") === "") writeFileSync(notes, `# ${heading}\n\n`);
   return { file: notes };
 }
+
+// The notes of a file this terminal has taken over: the terminal's own title over what the file held, or, for a file
+// written without one, the title above its text.
+const retitle = (text, heading) => (text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`);
 
 // A terminal's own id, as `hc ls` gives it: "t" and a counter in base 36, so letters are part of it ("t42", "t19x").
 const TERMINAL = /^t[0-9a-z]+$/;
@@ -137,8 +139,19 @@ const oneTerminal = (prefix, file) => typeof file === "string" && Boolean(prefix
 // Whether an entry in the notes folder is a file to read or move at all: a folder named like one is neither.
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 
-// Writes the file only when there is none: what another view of the panel writes for the same terminal at the same
-// time is never replaced. False when it was there already, its own text left as it was.
+// Publishes a file with the whole of its text at once: written aside, then linked into the name, which fails rather
+// than replace it, and leaves nothing half-written there for another view to read. False when something is at the name
+// already, its own text left as it was. A file system without hard links is written to directly, making its own file.
+function publish(file, text) {
+  const aside = `${file}.${process.pid}.tmp`;
+  writeFileSync(aside, text);
+  try { linkSync(aside, file); return true; }
+  catch (e) { if (e.code === "EEXIST") return false; return writeNew(file, text); }
+  finally { rmSync(aside, { force: true }); }
+}
+
+// The file itself, written only when there is none: what another view of the panel writes for the same terminal at the
+// same time is never replaced. False when it was there already.
 function writeNew(file, text) {
   try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
 }
