@@ -8,6 +8,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, window as appWindow, settings } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
+import { PLANNOTATOR, PROGRAM, plannotatorArgv, presenceArgv, terminalAt } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
@@ -15,6 +16,8 @@ const KNOWN = "cc-new-menu.known";
 // Whether each remote machine's launcher shell is Windows' PowerShell, asked once with uname -s; a machine that
 // doesn't answer is taken as Unix, like Herdr's own remote checks.
 const OS = "cc-new-menu.os";
+// Whether each machine has plannotator-tui, so its entries show at once while the check runs again.
+const AVAILABLE = "cc-new-menu.plannotator";
 
 // The repo's main checkout, which a linked worktree's setup copies from; null outside git.
 async function mainOf(folder) {
@@ -28,6 +31,10 @@ export default class NewMenu extends View {
     const machine = spaces().find((s) => s.active)?.machine;
     const where = machine ?? "";
     this.known = shared(KNOWN)?.[where] ?? [];
+    this.plannotator = shared(AVAILABLE)?.[where] === true;
+    // The terminal the menu was opened from, which each plannotator entry's --terminal names. Read now, at the
+    // opening: the command runs in a new tab, whose own terminal is not the one being read.
+    this.terminal = terminalAt(panes());
     // This computer's shell is PowerShell on Windows outside WSL; a remote one is asked below.
     this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
@@ -42,6 +49,11 @@ export default class NewMenu extends View {
         this.windows = r?.code === 0 && !/^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/.test(r.stdout.trim());
         setShared(OS, { ...shared(OS), [machine]: this.windows });
       }
+      cx.notify();
+      // The list is up by now; the plannotator entries follow their own check, as an app's first one does.
+      const [probe, args] = presenceArgv(PROGRAM, this.windows);
+      this.plannotator = (await exec(probe, args, { on: machine, timeout: 10_000 }).catch(() => null))?.code === 0;
+      setShared(AVAILABLE, { ...shared(AVAILABLE), [where]: this.plannotator });
       cx.notify();
     });
   }
@@ -84,6 +96,9 @@ export default class NewMenu extends View {
       });
     };
     const heading = (text) => div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child(text);
+    // As the menu opened: the terminal it was opened from, and whether that space's host has the program. Without
+    // either, the entries stay away rather than run the command blind, which would point at the tab's own terminal.
+    const plannotator = Boolean(this.plannotator && this.terminal);
 
     return v_flex().id("cc-new-menu").size_full().min_h(0).bg(t.popover).p(5).text_size(12.8)
       .track_focus(this.handle)
@@ -93,6 +108,11 @@ export default class NewMenu extends View {
         if (!action) return;
         if (action.app !== undefined) return start(apps[action.app].run);
         if (action.agent !== undefined) return start(agents[action.agent].run);
+        if (action.plannotator) {
+          const argv = plannotator && plannotatorArgv(action.plannotator, this.terminal);
+          if (argv) start(argv);
+          return;
+        }
         if (action.worktree) return worktree(action.worktree, cx);
         if (action.space) { closeOverlay(props().overlay); return run("space.new"); }
         return terminal();
@@ -104,6 +124,10 @@ export default class NewMenu extends View {
       .when(agents.length > 0, (el) => el
         .child(heading("START AN AGENT"))
         .children(agents.map((a, i) => this.row(a.key, glyph(a), a.name, i < 9 ? String(i + 1) : "", () => start(a.run)))))
+      .when(plannotator, (el) => el
+        .child(heading("PLANNOTATOR"))
+        .children(PLANNOTATOR.map((p) => this.row(`plannotator-${p.action}`, div().w(14), p.name, p.letter,
+          () => start(plannotatorArgv(p.action, this.terminal))))))
       .when(this.failed || this.known.length === 0, (el) => el.child(div().px(9).py(6).text_color(t.dim)
         .child(this.failed ? "Could not check installed programs" : "Checking installed programs\u2026")))
       .child(div().flex_1())

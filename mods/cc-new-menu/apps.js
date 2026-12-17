@@ -1,8 +1,10 @@
 // The apps in the new-tab menu, in the order they show, by the letter that starts them. `run` is the program the
 // menu launches (so quitting it closes its tab); the rest is the program table entry install.mjs adds to
 // programs.json. knownAgents() checks each host's own shell, so a menu shows an app only where its host has it.
-// n, w and o are the menu's own keys.
-export const RESERVED_KEYS = ["n", "w", "o"];
+// n, w and o are the menu's own keys, and the plannotator entries bring theirs.
+import { PLANNOTATOR } from "./plannotator.js";
+
+export const RESERVED_KEYS = ["n", "w", "o", ...PLANNOTATOR.map((p) => p.letter)];
 
 export const APPS = {
   fa: { letter: "a", name: "FZF Agent", icon: "icons/agent.svg", tint: true, tile: "#7c3aed", color: "#ffffff", run: ["fa"] },
@@ -11,13 +13,15 @@ export const APPS = {
   lazygit: { letter: "g", name: "Lazygit", run: ["lazygit"] },
   yazi: { letter: "y", name: "Yazi", icon: "mods/cc-new-menu/icons/yazi.svg", tint: true, tile: "#d99a2b", color: "#ffffff", run: ["yazi"] },
 };
-// What a plain key does in the menu: an index into the apps shown, an agent's index (a digit), "terminal", "space",
-// "worktree-new", "worktree-open", or null for a key the menu ignores.
+// What a plain key does in the menu: an index into the apps shown, an agent's index (a digit), a plannotator
+// entry's action, "terminal", "space", "worktree-new", "worktree-open", or null for a key the menu ignores.
 export function menuAction(key, apps, agents) {
   const lower = key.length === 1 ? key.toLowerCase() : key;
   const app = apps.findIndex((a) => APPS[a.key]?.letter === lower);
   if (app >= 0) return { app };
   if (/^[1-9]$/.test(lower) && Number(lower) <= agents) return { agent: Number(lower) - 1 };
+  const plannotator = PLANNOTATOR.find((p) => p.letter === lower);
+  if (plannotator) return { plannotator: plannotator.action };
   if (lower === "enter" || lower === "return") return { terminal: true };
   if (lower === "n") return { space: true };
   if (lower === "w") return { worktree: "new" };
