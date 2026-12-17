@@ -14,6 +14,11 @@
 //                                 With the notes in Linear ({doc, pick, omit, from}) it makes the documents it needs and
 //                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from.
 //   cc-task.mjs docread <json>    the notes as Linear has them, making nothing: {doc}, {doc: null} while there is none.
+//   cc-task.mjs docupload <json>  the Notes section's Upload: the local notes file's text, read where the file is
+//                                 ({doc, root, file, terminal, legacy, on, team}), written into the task's document —
+//                                 appended to what it holds, and into a new document when it has none: {doc, added, why},
+//                                 `why` saying there was nothing to upload ("empty") or that the document already
+//                                 ends with it ("already").
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
 //                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
@@ -171,16 +176,33 @@ function writeNew(file, text) {
   try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
 }
 
-// What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own: that
-// section's text without its heading, and nothing when there is no such section. It runs to the next terminal's
-// heading rather than to the next heading, so a heading of the notes' own stays in them, and a heading of theirs that
-// is spelled like a terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
-function keptNotes(file, terminal) {
+// A task's local notes file as it reads now, and whether it is the whole file (`title`: its first line is the title the
+// document already has) or the section a space's old file kept for the terminal, whose headings are the notes' own.
+// Nothing while there is neither. Its data are readable on another machine (`notesfile` in DATA, asked with `at`), since
+// the file is that machine's: the Notes section's Upload reads it where it is rather than carrying its text here.
+function notesText({ root, file, terminal, legacy }) {
+  if (!root) return { text: "", title: true };
+  const dir = join(root, ".agents", "tasks"), path = join(dir, file);
+  if (isFile(path)) return { text: readFileSync(path, "utf8"), title: true };
+  return { text: terminal && legacy ? keptSection(join(dir, legacy), terminal) : "", title: false };
+}
+
+// What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own, exactly
+// as it was written: the section's text without its heading, its blank lines and its own leading spaces included, and
+// nothing when there is no such section. An upload sends this as it is, and trims only the blank lines at its ends,
+// where the copy of a file's notes and a summary's text take it trimmed. It runs to the next terminal's heading rather
+// than to the next heading, so a heading of the notes' own stays in them, and a heading of theirs that is spelled like a
+// terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
+function keptSection(file, terminal) {
   if (!isFile(file)) return "";
   const lines = readFileSync(file, "utf8").split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
   if (at < 0) return "";
   const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && TERMINAL.test(l.trimEnd().slice(3)));
-  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
+  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n");
+}
+
+function keptNotes(file, terminal) {
+  return keptSection(file, terminal).trim();
 }
 
 // Whether a process was started in that Herdr terminal, to tell apart two agents in one folder.
@@ -456,7 +478,7 @@ function activity({ since, until = Date.now() }) {
   return { sessions, commits };
 }
 
-const DATA = { read, context, store, activity };
+const DATA = { read, context, store, activity, notesfile: notesText };
 
 const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
 const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
@@ -738,10 +760,25 @@ async function docRead(t) {
   console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url, text: found.content ?? "" } : null }));
 }
 
-const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead };
+// The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document
+// holds and into a new one when Linear has none. The file is read where it is — here, or on the machine the notes are on
+// (`at`), as a summary's notes are — so its text never rides on a command line; the document is read by `uploadNotes`
+// right before it is written. The team is the one the action was drawn under: one changed since is refused, before
+// anything is written, rather than appended in a team the click was not about.
+async function docUpload(t) {
+  const linear = await documentsHere();
+  if (t.team && t.team !== linear.team)
+    throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to upload it there.`);
+  const local = t.on ? at(t.on, "notesfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy }) : notesText(t);
+  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text: local?.text ?? "", title: local?.title !== false, team: linear.team });
+  const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
+  console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
+}
+
+const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload };
 // notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
-// machine's file, so `notes` is run here — Linear is reached from this computer, with its own key — and `docread` is
-// never sent anywhere.
+// machine's file, so `notes` is run here — Linear is reached from this computer, with its own key — and `docread` and
+// `docupload` are never sent anywhere.
 const FORWARD = new Set(["notes", "clear"]);
 
 const [cmd, arg] = process.argv.slice(2);
@@ -753,7 +790,7 @@ try {
     if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
   } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
   else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
-  else console.log("usage: cc-task.mjs notes <json> | docread <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
+  else console.log("usage: cc-task.mjs notes <json> | docread <json> | docupload <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;

@@ -23,6 +23,14 @@ export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit 
         ...(from ? { from } : {}), on: n.machine ?? null }
       : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
 
+// Whether the notes the panel kept are the ones a read would show, so that the read can be skipped: the same provider — a
+// file's notes read while the settings moved them into documents are not the document's — read from the same place. The
+// place is the document's alone (`src`, the machine and path its local file would be at, main.js's localSrc): a lead
+// agent that moves to another checkout or machine, or arrives on an issue that had none, is another place to look, while
+// a file's notes are where the task's key says they are.
+export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had) && !had.stale
+  && Boolean(had.doc) === Boolean(doc) && (!doc || had.src === src);
+
 // The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
 // the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
 // different documents — else the file's, as it always was.
@@ -85,6 +93,16 @@ export const notesAnswer = ({ answer = null, error = null, create = false } = {}
   if (!answer?.doc) return { file: true };
   // Neutral words: the document may be the one that was there all along, found rather than made.
   return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
+};
+
+// What a `cc-task.mjs docupload` answer means to the Notes section that asked: the document the notes are in now, and
+// the words to say about them where the Upload was — what went into Linear, that there was nothing to upload, or that
+// the settings moved under the click.
+export const uploadAnswer = ({ answer = null, error = null } = {}) => {
+  if (error) return { doc: answer?.doc ?? null, text: error, error };
+  if (answer?.added) return { doc: answer.doc ?? null, text: "Uploaded into Linear.", error: null };
+  return { doc: answer?.doc ?? null, error: null,
+    text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload." : "Nothing to upload: the notes file is empty." };
 };
 
 // Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are

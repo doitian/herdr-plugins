@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -217,6 +217,37 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
     { error: "no team with the key \"SOL\"" });
   assert.deepEqual(notesAnswer({ answer: null }), { file: true });
   assert.deepEqual(notesAnswer(), { file: true });
+});
+
+// What an upload says where it was clicked in the Notes section: what went into Linear, that there was nothing to
+// upload — the file holding only its title, or notes the document already ends with — or that Linear got it wrong.
+test("an upload's answer is the document and what became of the notes, or the failure", () => {
+  const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true } }), { doc: DOC, text: "Uploaded into Linear.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already" } }),
+    { doc: DOC, text: "The document already ends with these notes: nothing to upload.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: null, added: false, why: "empty" } }),
+    { doc: null, text: "Nothing to upload: the notes file is empty.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: null, error: "Linear answered 502" }), { doc: null, text: "Linear answered 502", error: "Linear answered 502" });
+});
+
+// What the panel keeps of a task's notes is read again only when the read would show something else: a file's notes
+// have no place to move to, so a cached one is taken as it is, where a document's is read again when the checkout its
+// local file would be in moves — another lead agent, or the first one on an issue.
+test("what the panel kept is used until the notes or the place they are read from change", () => {
+  const file = { dir: "/Users/me/repo/.agents/tasks", on: null, src: "", notes: "the notes" };
+  assert.ok(notesCached(file, { doc: false }));
+  // Files first: the Settings not having loaded yet says nothing of where a file's notes are.
+  assert.ok(notesCached(file, { doc: false, src: "/Users/me/repo/.agents/tasks/A-1.md" }));
+  assert.ok(!notesCached(file, { doc: true, src: "me:/Users/me/repo/.agents/tasks/A-1.md:" }));
+  assert.ok(!notesCached({ ...file, stale: true }, { doc: false }));
+  assert.ok(!notesCached(null, { doc: false }));
+  const doc = { dir: "/Users/me/repo/.agents/tasks", on: null, doc: true, src: "me:/Users/me/repo/.agents/tasks/A-1.md:", url: "https://linear.app/x/document/a-1" };
+  assert.ok(notesCached(doc, { doc: true, src: doc.src }));
+  // A lead agent that moved to another checkout or machine, or a first one on an issue, is another place to look.
+  assert.ok(!notesCached(doc, { doc: true, src: "me:/Users/me/other/.agents/tasks/A-1.md:" }));
+  assert.ok(!notesCached(doc, { doc: true, src: "d9l:/Users/me/repo/.agents/tasks/A-1.md:" }));
+  assert.ok(!notesCached(doc, { doc: false }));
 });
 
 // The Notes row's Create asks for a document and only a document: a picker still open when notes.documents is turned off

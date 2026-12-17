@@ -238,3 +238,104 @@ test("docread with the notes in files says so, and a team Linear can't see says 
     assert.match(read.said, /no team with the key "SOL"/);
   });
 });
+
+// The file a task's notes were kept in, as the panel finds it: `.agents/tasks/<name>` of the repo it is on.
+const wrote = (root, name, text) => {
+  mkdirSync(join(root, ".agents", "tasks"), { recursive: true });
+  writeFileSync(join(root, ".agents", "tasks", name), text);
+};
+
+// The Notes section's Upload, run from here as the click runs it: the task's own notes file, read where it is, written
+// into the document as Linear has it now. A document the task has is appended to; one it doesn't is made holding the
+// notes, where the hierarchy puts it.
+test("an upload appends the local notes to the document the task has, and makes one holding them when it has none", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "what I wrote in Linear\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, doc, linear }) => {
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\r\n\r\nfrom the file\r\n");
+    const uploaded = { doc: doc.doc, root, file: "SOL-12.md", on: null };
+    const appended = ask("docupload", uploaded);
+    assert.equal(appended.code, 0);
+    assert.deepEqual(appended.out, { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2" }, added: true, why: null });
+    assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n");
+    // The same file again is already at the end of the document: nothing is written, and the answer says so.
+    assert.deepEqual(ask("docupload", uploaded).out,
+      { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2" }, added: false, why: "already" });
+    assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n");
+    // The file as it reads now is what goes up: edited since, its new notes follow the ones already there.
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n\nand more\n");
+    assert.equal(ask("docupload", uploaded).out.added, true);
+    assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n\nfrom the file\n\nand more\n");
+    // A task whose document was never made is given one holding the notes, under its organization's.
+    wrote(root, "SOL-13.md", "# SOL-13: Another thing\n\nnotes of SOL-13\n");
+    const made = ask("docupload", { doc: { parent: "Solopreneur", title: "SOL-13" }, root, file: "SOL-13.md", on: null });
+    assert.equal(made.code, 0);
+    assert.deepEqual([made.out.added, made.out.doc.title], [true, "SOL-13"]);
+    const docs = linear().documents;
+    assert.deepEqual(docs.map((d) => d.title), ["Solopreneur", "SOL-12", "SOL-13"]);
+    assert.equal(docs[2].parentId, "d1");
+    assert.equal(docs[2].content, "notes of SOL-13\n");
+  });
+});
+
+// A terminal whose notes were still a section of its space's old file has them there, as a file-backed task's notes are
+// read: the section comes up, and no file of its own is made for it here. What it opens with is the notes' own heading,
+// not a title the file gave it — the heading that named the section was cut off with the wrapper — so it is uploaded.
+test("an upload reads the notes a space's old file kept for the terminal", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
+    wrote(root, "api.md", "# api\r\n\r\n## t42\r\n\r\nmine\r\n\r\n## t7\r\n\r\nnot mine\r\n"
+      + "\r\n## t8\r\n\r\n# Release caveat\r\n\r\nBody\r\n\r\n## t9\r\n\r\n# Only a heading\r\n");
+    const section = (title, terminal) => ask("docupload", { doc: { parent: "api", title }, root, file: `api-${terminal}.md`, terminal, legacy: "api.md", on: null });
+    assert.equal(section("t42", "t42").out.doc.title, "t42");
+    let content = (title) => linear().documents.find((d) => d.title === title)?.content;
+    assert.equal(content("t42"), "mine\n");
+    // The section's own first heading is part of its notes, and one that is only a heading is notes all the same.
+    assert.equal(section("t8", "t8").out.added, true);
+    assert.equal(content("t8"), "# Release caveat\n\nBody\n");
+    assert.equal(section("t9", "t9").out.added, true);
+    assert.equal(content("t9"), "# Only a heading\n");
+    // A section is sent as it was written, not trimmed first: an indented code block keeps its four spaces and the hard
+    // break its last line ends with.
+    wrote(root, "pages.md", "## t42\n\n    exact code  \n\n## t7\n\nnot mine\n");
+    assert.equal(ask("docupload", { doc: { parent: "api", title: "t10" }, root, file: "api-t10.md", terminal: "t42", legacy: "pages.md", on: null }).out.added, true);
+    assert.equal(content("t10"), "    exact code  \n");
+    assert.ok(!existsSync(join(root, ".agents", "tasks", "api-t42.md")));
+  });
+});
+
+// No local file is nothing to upload, and neither is one holding only its title: nothing is made or written, and the
+// answer says why. With the notes in files there is no document to upload into at all, and the setting says which.
+test("an upload with no local notes writes nothing, and the notes in files upload nothing at all", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
+    const nothing = { doc: doc.doc, root, file: "SOL-12.md", on: null };
+    assert.deepEqual(ask("docupload", nothing).out, { doc: null, added: false, why: "empty" });
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\n");
+    assert.deepEqual(ask("docupload", nothing).out, { doc: null, added: false, why: "empty" });
+    // A repo that was never there at all is no notes either.
+    assert.deepEqual(ask("docupload", { ...nothing, root: join(root, "gone") }).out, { doc: null, added: false, why: "empty" });
+    // A task whose notes were a Linear issue's keeps no file, and has nothing to upload.
+    assert.deepEqual(ask("docupload", { doc: doc.doc, root: null, file: "SOL-12.md", on: null }).out, { doc: null, added: false, why: "empty" });
+    assert.deepEqual(linear().documents, []);
+  });
+  withApp(SETTINGS, TEAM, ({ ask, root, doc }) => {
+    wrote(root, "SOL-12.md", "from the file\n");
+    const said = ask("docupload", { doc: doc.doc, root, file: "SOL-12.md", on: null });
+    assert.equal(said.code, 1);
+    assert.match(said.said, /notes\.documents is off/);
+  });
+});
+
+// An upload names the team it was drawn under: one changed since is refused before anything is written, as a create is,
+// rather than appending to a document in another team than the click was about.
+test("an upload asked for in another team than the configured one is refused, and writes nothing", () => {
+  const state = { ...TEAM, teams: [{ id: "t1", key: "SOL", name: "Solopreneur" }, { id: "t2", key: "ENG", name: "Engineering" }] };
+  withApp(LIN_DOCS, state, ({ ask, root, doc, linear }) => {
+    wrote(root, "SOL-12.md", "from the file\n");
+    const said = ask("docupload", { doc: doc.doc, root, file: "SOL-12.md", team: "ENG", on: null });
+    assert.equal(said.code, 1);
+    assert.match(said.said, /asked for in the team "ENG", and notes\.documents\.team names "SOL"/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
