@@ -98,9 +98,11 @@ function editPickerKey(keys, add) {
       console.log(`  ${PICKER_KEY} opens cc-picker`);
     } else console.log(`  key ${PICKER_KEY} is already bound to ${global[PICKER_KEY]}; left it, so cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`);
   }
-  // The keys the other platform's install writes do nothing here: hers go, Herdr's picker's go back where they were.
+  // The keys the other platform's install writes do nothing here, so they go — one of ours, or one Herdr's picker was
+  // moved to — while an install says nothing about the key this platform's Herdr's picker has.
   if (PICKER_KEY !== "cmd-p" && global["cmd-p"] === PICKER) global["cmd-p"] = HERDR_PICKER;
   if (PICKER_KEY !== "ctrl-shift-k" && global["ctrl-shift-k"] === PICKER) delete global["ctrl-shift-k"];
+  if (PICKER_KEY !== "cmd-p" && global[PICKER_ELSEWHERE] === HERDR_PICKER) delete global[PICKER_ELSEWHERE];
   if (!add && global[PICKER_KEY] === PICKER) {
     if (mac) global[PICKER_KEY] = HERDR_PICKER;
     else delete global[PICKER_KEY];
