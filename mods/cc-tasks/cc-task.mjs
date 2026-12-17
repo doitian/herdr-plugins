@@ -24,10 +24,10 @@
 // one: the work there is this file's read, context and store, run by `hc exec --on` with this file's source on stdin.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 const HOME = homedir();
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
@@ -142,9 +142,13 @@ const isFile = (path) => { try { return statSync(path).isFile(); } catch { retur
 // Publishes a file with the whole of its text at once: written aside, then linked into the name, which fails rather
 // than replace it, and leaves nothing half-written there for another view to read. False when something is at the name
 // already, its own text left as it was. A file system without hard links is written to directly, making its own file.
+// The aside file is this call's alone: a name drawn at random and made with `wx`, so no other process sharing the
+// folder (another host or container with the same pid, say) writes into it or is written into by it, and one left there
+// by somebody else is neither read nor removed. Once linked, the aside name and the notes are one file until the aside
+// name goes, which is this call's own entry.
 function publish(file, text) {
-  const aside = `${file}.${process.pid}.tmp`;
-  writeFileSync(aside, text);
+  const aside = join(dirname(file), `.${basename(file)}.${randomBytes(8).toString("hex")}.tmp`);
+  writeFileSync(aside, text, { flag: "wx" });
   try { linkSync(aside, file); return true; }
   catch (e) { if (e.code === "EEXIST") return false; return writeNew(file, text); }
   finally { rmSync(aside, { force: true }); }

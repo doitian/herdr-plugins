@@ -144,6 +144,19 @@ test("a notes file is published whole, with nothing left beside it", () => {
   });
 });
 
+// A file being written beside the notes is that writer's own, named at random so no two writers share it: one left
+// here by somebody else is neither written into nor removed.
+test("a file left beside the notes by another writer is left exactly as it is", () => {
+  inRepo((root) => {
+    const other = `.api-t42.md.${process.pid}.tmp`;
+    const dir = put(root, [[other, "another host's half-written notes\n"]]);
+    notes({ root, ...SPACE, on: null });
+    assert.equal(read(root, "api-t42.md"), "# api · t42\n\n");
+    assert.equal(read(root, other), "another host's half-written notes\n");
+    assert.deepEqual(readdirSync(dir).sort(), ["api-t42.md", other].sort());
+  });
+});
+
 // What the picker showed may be gone by the time it is answered, and a name it never showed is nobody's to move: the
 // terminal gets a file of its own instead.
 test("a pick that is not a note file of the space, or is gone, writes a new file", () => {
