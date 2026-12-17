@@ -87,6 +87,16 @@ export const notesAnswer = ({ answer = null, error = null, create = false } = {}
   return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
 };
 
+// What a `cc-task.mjs docupload` answer means to the Notes section that asked: the document the notes are in now, and
+// the words to say about them where the Upload was — what went into Linear, that there was nothing to upload, or that
+// the settings moved under the click.
+export const uploadAnswer = ({ answer = null, error = null } = {}) => {
+  if (error) return { doc: answer?.doc ?? null, text: error, error };
+  if (answer?.added) return { doc: answer.doc ?? null, text: "Uploaded into Linear.", error: null };
+  return { doc: answer?.doc ?? null, error: null,
+    text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload." : "Nothing to upload: the notes file is empty." };
+};
+
 // Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are
 // when the answer arrives: a team or a provider changed under a request is another identity and another row. A success is
 // said under the notes it was made for, which is this row only while the settings have not moved; a failure is said

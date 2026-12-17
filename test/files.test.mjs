@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, saidAt, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -217,6 +217,18 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
     { error: "no team with the key \"SOL\"" });
   assert.deepEqual(notesAnswer({ answer: null }), { file: true });
   assert.deepEqual(notesAnswer(), { file: true });
+});
+
+// What an upload says where it was clicked in the Notes section: what went into Linear, that there was nothing to
+// upload — the file holding only its title, or notes the document already ends with — or that Linear got it wrong.
+test("an upload's answer is the document and what became of the notes, or the failure", () => {
+  const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true } }), { doc: DOC, text: "Uploaded into Linear.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already" } }),
+    { doc: DOC, text: "The document already ends with these notes: nothing to upload.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: null, added: false, why: "empty" } }),
+    { doc: null, text: "Nothing to upload: the notes file is empty.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: null, error: "Linear answered 502" }), { doc: null, text: "Linear answered 502", error: "Linear answered 502" });
 });
 
 // The Notes row's Create asks for a document and only a document: a picker still open when notes.documents is turned off
