@@ -1,0 +1,177 @@
+// node --test
+// cc-task.mjs's notes with settings that keep them in Linear documents: the file it makes otherwise, the error when the
+// team the documents live in is not set, and the documents themselves — through a Linear that `--import` stands in for,
+// so that nothing here reaches the real one.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SCRIPT = fileURLToPath(new URL("../mods/cc-tasks/cc-task.mjs", import.meta.url));
+const FAKE = pathToFileURL(fileURLToPath(new URL("./fake-linear.mjs", import.meta.url))).href;
+const TEAM = { teams: [{ id: "t1", key: "SOL", name: "Solopreneur" }], issues: ["SOL-43"], documents: [] };
+const SETTINGS = { linear: { apiKey: "key" }, notes: { editor: "nvim" } };
+const LIN_DOCS = { ...SETTINGS, notes: { ...SETTINGS.notes, documents: { enabled: true, team: "SOL" } } };
+
+// An app home with a settings file and a Linear with the state the test gives it, and the `notes` a panel asks for: one
+// file, or the document the settings keep them in. `ask` runs cc-task.mjs with that Linear standing in for the API.
+function withApp(settings, state, fn) {
+  const dir = mkdtempSync(join(tmpdir(), "cc-docs-"));
+  try {
+    mkdirSync(join(dir, "app"));
+    writeFileSync(join(dir, "app", "command-center.json"), JSON.stringify(settings));
+    writeFileSync(join(dir, "linear.json"), JSON.stringify(state));
+    const env = { ...process.env, HERDR_APP_HOME: join(dir, "app"), FAKE_LINEAR: join(dir, "linear.json") };
+    const ask = (command, arg) => {
+      try {
+        const out = execFileSync(process.execPath, ["--import", FAKE, SCRIPT, command, JSON.stringify(arg)],
+          { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+        return { code: 0, out: JSON.parse(out.trim().split("\n").pop()) };
+      } catch (e) { return { code: e.status, said: `${e.stderr ?? ""}${e.stdout ?? ""}`.trim() }; }
+    };
+    const root = join(dir, "repo"), file = { root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    const doc = { doc: { parent: "Solopreneur", title: "SOL-12" }, pick: false, omit: [] };
+    return fn({ ask, root, file, doc, linear: () => JSON.parse(readFileSync(join(dir, "linear.json"), "utf8")) });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// A command sent to another machine runs this file's source through `node --input-type=module -` in a folder that has no
+// mod in it: every module cc-task.mjs itself imports statically has to be there, so the Linear documents module is
+// loaded only where documents are used. This is that loader, with file notes selected.
+test("a command forwarded to another machine runs from its own source, with no mod folder beside it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-forward-"));
+  try {
+    const root = join(dir, "repo");
+    mkdirSync(join(root, ".agents", "tasks"), { recursive: true });
+    writeFileSync(join(root, ".agents", "tasks", "A-1.md"), "# A-1: one\n\nthe notes\n");
+    const source = readFileSync(SCRIPT, "utf8");
+    const ask = (command, arg) => spawnSync(process.execPath, ["--input-type=module", "-", command, JSON.stringify(arg)],
+      { input: source, cwd: dir, encoding: "utf8", env: { ...process.env, HERDR_APP_HOME: join(dir, "app") } });
+    // The data commands Summarize and Standup run on the machine the repo is on, and `notes` and `clear` as it takes
+    // them with `on: null`: all of them are this source on stdin, and none may need the mod's folder.
+    const read = ask("context", { root, key: "A-1", file: "A-1.md" });
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(JSON.parse(read.stdout.trim().split("\n").pop()).notes, "# A-1: one\n\nthe notes\n");
+    const notes = ask("notes", { root, file: "A-2.md", heading: "A-2: two", on: null });
+    assert.equal(notes.status, 0, notes.stderr);
+    assert.equal(JSON.parse(notes.stdout.trim().split("\n").pop()).file, join(root, ".agents", "tasks", "A-2.md"));
+    const cleared = ask("clear", { root, key: "A-1", on: null });
+    assert.equal(cleared.status, 0, cleared.stderr);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Nothing is asked of Linear while the notes are files: the file is made, as it always was.
+test("notes are files, and Linear is not asked, until the settings keep them in documents", () => {
+  withApp(SETTINGS, TEAM, ({ ask, root, file, doc, linear }) => {
+    assert.deepEqual(ask("notes", file), { code: 0, out: { file: join(root, ".agents", "tasks", "SOL-12.md") } });
+    assert.ok(existsSync(join(root, ".agents", "tasks", "SOL-12.md")));
+    // A document named while the notes are files says which setting decides it, rather than making a file of it.
+    const named = ask("notes", doc);
+    assert.equal(named.code, 1);
+    assert.match(named.said, /notes\.documents is off/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
+// On, and without the team the documents of Jira and GitHub tasks live in: an error where the notes are, saying which
+// setting is missing, rather than notes made nowhere.
+test("documents on without a team says so, and makes nothing", () => {
+  withApp({ ...SETTINGS, notes: { documents: { enabled: true } } }, TEAM, ({ ask, doc, linear }) => {
+    const said = ask("notes", doc);
+    assert.equal(said.code, 1);
+    assert.match(said.said, /notes\.documents\.team names no team/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
+test("a Jira ticket's notes are a document under its project's, made as they are needed", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, doc, linear }) => {
+    // A document is no machine's file: one asked for with a machine named is still made from here, not sent there.
+    const made = ask("notes", { ...doc, on: "d9l" });
+    assert.equal(made.code, 0);
+    assert.equal(made.out.doc.title, "SOL-12");
+    assert.match(made.out.doc.url, /^https:\/\/linear\.app\//);
+    const docs = linear().documents;
+    assert.deepEqual(docs.map((d) => d.title), ["Solopreneur", "SOL-12"]);
+    assert.equal(docs[1].parentId, docs[0].id);
+    // The same task again is the same document, not a second one.
+    assert.equal(ask("notes", doc).out.doc.id, made.out.doc.id);
+    assert.equal(linear().documents.length, 2);
+  });
+});
+
+test("an agent with no notes of its own is offered its space's documents, and takes the one it picks", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "api", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "t7", content: "earlier\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "t19", content: "other\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:03.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, linear }) => {
+    const space = { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t19"] };
+    assert.deepEqual(ask("notes", space).out, { offers: [{ id: "d2", title: "t7", updatedAt: "2026-01-01T00:00:02.000Z" }] });
+    // Nothing was made while it was being asked.
+    assert.deepEqual(linear().documents.map((d) => d.title), ["api", "t7", "t19"]);
+    const taken = ask("notes", { ...space, from: "d2" });
+    assert.equal(taken.out.doc.title, "t42");
+    assert.deepEqual(linear().documents.map((d) => d.title), ["api", "t42", "t19"]);
+  });
+});
+
+test("docread shows the notes the task's document holds, and makes nothing", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "# the notes\n\nwhat I wrote\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, linear }) => {
+    const read = ask("docread", { doc: { parent: "Solopreneur", title: "SOL-12" } });
+    assert.equal(read.code, 0);
+    assert.deepEqual([read.out.doc.text, read.out.doc.title], ["# the notes\n\nwhat I wrote\n", "SOL-12"]);
+    // A task whose organization's document was never made has no notes, and nothing is made to read nothing.
+    assert.deepEqual(ask("docread", { doc: { parent: "Tickets", title: "SOL-12" } }).out, { doc: null });
+    assert.equal(linear().documents.length, 2);
+  });
+});
+
+// Summarize reads the document as it runs, not what the panel last showed: a document it can't read stops it before any
+// AI run, with Linear's words, rather than summarizing against no notes.
+test("summarize reads the task's document itself, and a read that fails stops it", () => {
+  withApp(LIN_DOCS, { ...TEAM, teams: [] }, ({ ask, root }) => {
+    const said = ask("summarize", { notes: { root, key: "SOL-12", file: "SOL-12.md", doc: { parent: "Solopreneur", title: "SOL-12" } },
+      title: "SOL-12", present: ["t1"], agents: [{ key: "t1", label: "one", agent: "claude-code", cwd: root, on: null }] });
+    assert.equal(said.code, 1);
+    assert.match(said.said, /no team with the key "SOL"/);
+  });
+});
+
+// A task whose document was never made has no notes yet, which is not a read failure: the summary is written over the
+// work without them, and only what Linear or the setting gets wrong stops it.
+test("summarize with no notes document yet summarizes without notes", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    const said = ask("summarize", { notes: { root, key: "SOL-12", file: "SOL-12.md", doc: { parent: "Solopreneur", title: "SOL-12" } },
+      title: "SOL-12", present: ["t1"], agents: [{ key: "t1", label: "one", agent: "claude-code", cwd: root, on: null }] });
+    // It got past the notes and stopped where the transcript should have been.
+    assert.equal(said.code, 1);
+    assert.doesNotMatch(said.said, /notes document/);
+    assert.match(said.said, /transcript/);
+  });
+});
+
+test("docread with the notes in files says so, and a team Linear can't see says which", () => {
+  withApp(SETTINGS, TEAM, ({ ask, doc }) => {
+    const said = ask("docread", doc);
+    assert.equal(said.code, 1);
+    assert.match(said.said, /notes\.documents is off/);
+  });
+  // A team Linear can't see says which, when the notes are made and when they are only read.
+  withApp(LIN_DOCS, { ...TEAM, teams: [] }, ({ ask, doc }) => {
+    const said = ask("notes", doc);
+    assert.equal(said.code, 1);
+    assert.match(said.said, /no team with the key "SOL"/);
+    const read = ask("docread", doc);
+    assert.equal(read.code, 1);
+    assert.match(read.said, /no team with the key "SOL"/);
+  });
+});

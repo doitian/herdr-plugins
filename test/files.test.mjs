@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -22,6 +22,64 @@ test("a terminal's notes ask for its space's files, and say which one was picked
     heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md", pick: false, omit: [], from: "api-t41.md", on: "d9l" });
   // A task's file is one file: nothing to pick, no other file to name.
   assert.deepEqual(notesArgs(REMOTE, { pick: false, from: "A-2.md" }), notesArgs(REMOTE));
+});
+
+// Notes kept in a Linear document name the document, and nothing on any machine: Linear is reached from here, with
+// this computer's key. The setting that keeps them there is what picks the form, not the task.
+test("notes kept in a Linear document are the document's, with no file and no machine", () => {
+  const DOC = { ...REMOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
+  assert.deepEqual(notesArgs(DOC, {}, true), { doc: { parent: "Solopreneur", title: "SOL-12" }, pick: false, omit: [] });
+  // An agent on no task may carry on with another document of its space, as it may with another file.
+  const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
+  assert.deepEqual(notesArgs(own, { omit: ["t7"] }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t7"] });
+  assert.deepEqual(notesArgs(own, { pick: false, from: "d2" }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: [], from: "d2" });
+  // Off, the file is the notes as it always was.
+  assert.deepEqual(notesArgs(DOC, {}), notesArgs(REMOTE));
+  assert.deepEqual(notesArgs(own, {}), notesArgs(SPACE));
+});
+
+// A pick is answered with the title its row showed and the notes in use now: a document another agent has taken since
+// the popup opened is not renamed again, and one renamed since is not the one the row named.
+test("a document picked is answered with its shown title and the notes in use now", () => {
+  const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
+  assert.deepEqual(notesArgs(own, { pick: false, from: "d2", fromTitle: "t7", omit: ["t19"] }, true),
+    { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t19"], from: "d2", fromTitle: "t7" });
+});
+
+// The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
+// files would share a name (`alice/api#1` and `bob/api#1` both `api-1`) are different documents — else the file's.
+test("notes are cached under the document's own identity, and the file's otherwise", () => {
+  const alice = { ...SPACE, key: "api-1", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1" } };
+  const bob = { ...alice, doc: { parent: "bob", title: "bob/api#1" } };
+  assert.equal(notesCacheId(alice, true, "SOL"), "SOL:document:alice/alice/api#1");
+  assert.notEqual(notesCacheId(alice, true, "SOL"), notesCacheId(bob, true, "SOL"));
+  // An issue's notes are the issue's, and the team they are kept in is part of it: the same issue in another team is
+  // another place, and no repo is needed to name it.
+  const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes" } };
+  assert.equal(notesCacheId(issue, true, "SOL"), "SOL:document:issue:SOL-43");
+  assert.notEqual(notesCacheId(issue, true, "SOL"), notesCacheId(issue, true, "ENG"));
+  // Off, the file's own key, as before.
+  assert.equal(notesCacheId(alice, false, "SOL"), "d9l:/code/repo/.agents/tasks/api-1");
+  assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/api-1");
+});
+
+// A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead
+// agent works in. The notes of one document stay the same document whichever checkout that is; the summary is that
+// checkout's, and a lead with none has none — so the pane never shows, or offers Clear for, a summary left behind.
+test("a summary is keyed by its checkout, apart from the notes it goes with", () => {
+  const doc = { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" };
+  const at = (root, machine = null) => ({ ...REMOTE, root, machine, key: "fiber-931", doc });
+  const a = at("/code/a"), b = at("/code/b"), none = at(null);
+  assert.equal(notesCacheId(a, true, "SOL"), notesCacheId(b, true, "SOL"));
+  assert.equal(notesCacheId(none, true, "SOL"), notesCacheId(a, true, "SOL"));
+  assert.notEqual(summaryCacheId(a), summaryCacheId(b));
+  assert.equal(summaryCacheId(none), null);
+  assert.equal(summaryCacheId(a), ":/code/a/.agents/tasks/.summary/fiber-931");
+  // The same folder on another computer is another checkout of another summary.
+  assert.notEqual(summaryCacheId(a), summaryCacheId(at("/code/a", "d9l")));
+  // Notes in files keep the file's own key, machine and all, as they always had.
+  assert.equal(notesCacheId(a), ":/code/a/.agents/tasks/fiber-931");
+  assert.equal(notesCacheId(at("/code/a", "d9l")), "d9l:/code/a/.agents/tasks/fiber-931");
 });
 
 test("a summary is cleared on the machine it is on", () => {
@@ -97,6 +155,16 @@ test("a UNC root's server and folders are read without case too", () => {
   assert.equal(promptOf(unc, "\\\\server\\share"), "@Repo/.agents/tasks/SC-15153.md");
   assert.equal(promptPath(unc, "//SERVER/SHARE/Repo/"), ".agents/tasks/SC-15153.md");
   assert.equal(promptPath(unc, "//server/share/Repo-old"), "//Server/Share/Repo/.agents/tasks/SC-15153.md");
+});
+
+// Notes kept in a document are no file an agent can open: the line is the document's own address, or its name while it
+// has not been read yet, so that what is copied is never a path to a file that does not exist.
+test("a document is pasted as its address or its name, and a file as the @ reference it always was", () => {
+  assert.equal(promptOf(NOTE, null, { url: "https://linear.app/doitian/document/notes-1", parent: "api", title: "t42" }),
+    "https://linear.app/doitian/document/notes-1");
+  assert.equal(promptOf(NOTE, null, { parent: "api", title: "t42" }), "api / t42");
+  assert.equal(promptOf(NOTE, null, { issue: "SOL-43", title: "notes" }), "SOL-43 · notes");
+  assert.equal(promptOf(NOTE, "/Users/me/repo", null), "@.agents/tasks/SC-15153.md");
 });
 
 // A relative path is a path like any other: a space in it takes the quotes, and the `@` stays outside them.

@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
+import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -84,6 +84,50 @@ test("an agent with no task keeps its notes in its own file, named by its termin
   // A terminal on another computer is named no differently there: the machine is no part of its file.
   assert.deepEqual([there.notes.file, there.notes.key, there.notes.heading], ["box-t9.md", "t9", "box · t9"]);
   assert.deepEqual([there.notes.terminal, there.notes.prefix, there.notes.legacy], ["t9", "box-", "box.md"]);
+});
+
+// Where the notes go when the settings keep them in Linear documents: the organization the task belongs to and the
+// notes' own document under it, or, for a Linear issue, the document titled notes in the issue itself.
+test("a task's notes name the Linear document they are kept in, by organization", () => {
+  const agent = { address: "t1", space: "s", spaceName: "api", pane: "p", tab: "tab", status: "idle", repo: { root: "/code/0" } };
+  const doc = (item, extra = {}) => notesOf([{ ...agent, ...extra }], item, []).doc;
+  assert.deepEqual(doc(linear("SOL-43")), { issue: "SOL-43", title: "notes" });
+  assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "Solopreneur", title: "SOL-12" });
+  assert.deepEqual(doc({ provider: "github", identifier: "nervosnetwork/fiber#931", number: 931, repo: "nervosnetwork/fiber", title: "i" }),
+    { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" });
+  // An agent on no task: its space's document, and its own document under it named by its terminal.
+  assert.deepEqual(notesOf([agent], null, []).doc, { parent: "api", title: "t1" });
+  // An issue its branch names, with no item to say which tracker it is in: its key's prefix is the team or project.
+  assert.deepEqual(notesOf([{ ...agent, branch: "sol-7-x" }], null, ["sol"]).doc, { parent: "SOL", title: "SOL-7" });
+});
+
+// Notes kept in Linear documents need no git repo — an agent outside one has notes, where its file had none — and no
+// document needs a file: `root` is where a file or a summary would go, and null when there is nowhere.
+test("an agent in no git repo has document notes, and file notes only in one", () => {
+  const agent = { address: "t1", space: "s", spaceName: "api", tab: "tab", status: "idle", repo: null, branch: "main" };
+  const item = { provider: "linear", identifier: "SOL-43", title: "t", labels: [] };
+  assert.equal(notesOf([agent], item, []), null);
+  assert.deepEqual(notesOf([agent], item, [], { documents: true }).doc, { issue: "SOL-43", title: "notes" });
+  const own = notesOf([agent], null, [], { documents: true });
+  assert.deepEqual([own.root, own.doc, own.key], [null, { parent: "api", title: "t1" }, "t1"]);
+  // A listed issue keeps its notes with no agent on it at all: the document is the issue's. One of an agent's own
+  // needs the agent.
+  assert.equal(notesOf([], item, []), null);
+  const idle = notesOf([], item, [], { documents: true });
+  assert.deepEqual([idle.root, idle.agent, idle.doc, idle.file], [null, null, { issue: "SOL-43", title: "notes" }, "SOL-43.md"]);
+  assert.equal(notesOf([], null, [], { documents: true }), null);
+});
+
+// A branch naming a ticket whose own item went from the list still reads the document it had while it was listed, as
+// long as another listed task says its key's prefix is Linear's: the notes keep one identity across that, as the file
+// did. A prefix two trackers both use says nothing, and the notes stay under the prefix's own document.
+test("a branch naming a Linear ticket no longer listed keeps the issue's document", () => {
+  const of = (issues, branch) => buildTasks({ linear: { issues }, repos: repos(1), documents: true }, live(["idle", branch]))
+    .find((t) => t.notes)?.notes.doc;
+  assert.deepEqual(of([linear("SOL-43")], "sol-43-x"), { issue: "SOL-43", title: "notes" });
+  assert.deepEqual(of([linear("SOL-1")], "sol-43-x"), { issue: "SOL-43", title: "notes" });
+  assert.deepEqual(of([linear("SOL-1"), { provider: "jira", identifier: "SOL-2", project: "Solopreneur" }], "sol-43-x"),
+    { parent: "SOL", title: "SOL-43" });
 });
 
 // A space's name is a slug in the file, and the terminal is kept as it is: none of what the two spell is ambiguous.

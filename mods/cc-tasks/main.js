@@ -20,7 +20,8 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, promptPath } from "./files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId, summaryCacheId } from "./files.js";
+import { docLabel, readState } from "./docs.js";
 import { resourcesIn, rowLead } from "./links.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -31,7 +32,9 @@ const TITLE = () => `${appHome()}/mods/cc-tasks/title.mjs`;
 const taskScript = (command, arg, opts) => exec("node", [SCRIPT(), command, JSON.stringify(arg)], opts);
 // HC_TERMINAL_ID as the agent's own computer sets it: d9l/t42 from here is t42 there.
 const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : agent.address);
-const filesId = (n) => `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.key}`;
+// An agent outside a git repo has no folder to keep a file or a summary in: its notes can still be a Linear document,
+// and are cached under the document's own identity (files.js), not under a file name two tasks can share.
+const filesId = (n) => notesCacheId(n, docOn(), docTeam());
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
 // The one column a Resources row's text stands after, and the row's own padding. One thing fills it: a check box's mark,
@@ -155,6 +158,11 @@ function cycleTasks(cx) {
 
 // A task's notes without their title: what the Notes section shows.
 const notesBody = (text) => (text ? text.replace(/^# .*\n?/, "").trim() : "");
+
+// Whether settings keep a task's notes in Linear documents (notes.documents) instead of the files in the repo, and the
+// team those documents live in.
+const docOn = () => Boolean(shared("cc.settings")?.notes?.documents?.enabled);
+const docTeam = () => String(shared("cc.settings")?.notes?.documents?.team ?? "").trim();
 
 // The notes a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own:
 // the cut `cc-task.mjs` makes (`keptNotes`), which the panel reads for itself so that a terminal's notes show before
@@ -287,7 +295,9 @@ export default class Tasks extends View {
       this.query = "";
       this.at = 0;
       this.scroll = ScrollHandle.new();
-      this.search = InputState.new({ placeholder: props()?.notes ? "Search notes · api-t42.md" : "Search tasks · SC-123 or text" });
+      const picking = props()?.notes;
+      this.search = InputState.new({ placeholder: picking ? (picking.n.doc && docOn() ? `Search documents · ${picking.n.doc.title}` : "Search notes · api-t42.md")
+        : "Search tasks · SC-123 or text" });
       this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); this.at = 0; cx.notify(); });
       this.search.on("submit", (_e, cx) => (props().notes ? this.takeNotes(cx, this.offers()[this.at]) : this.choose(cx, this.choices()[this.at])));
       this.search.focus();
@@ -320,6 +330,8 @@ export default class Tasks extends View {
     this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); cx.notify(); });
     this.scroll = ScrollHandle.new();
     this.files = {};
+    // A task's summary is its checkout's, so it is kept apart from its notes (files.js's summaryCacheId).
+    this.summaries = {};
     this.watching = new Set();
     // A bare link's page title, by URL: "" for a page that has none. Fetched once, four at a time.
     this.titles = {};
@@ -329,7 +341,8 @@ export default class Tasks extends View {
     this.running = {};
     this.message = {};
     cx.timer.every(60_000, (cx) => {
-      for (const k of Object.keys(this.files)) if (this.files[k].on) this.files[k].stale = true;
+      for (const k of Object.keys(this.files)) if (this.files[k].on || this.files[k].doc) this.files[k].stale = true;
+      for (const k of Object.keys(this.summaries)) if (this.summaries[k].on || this.summaries[k].doc) this.summaries[k].stale = true;
       cx.notify();
     });
     // A parent change the list has yet to show, while one waits: once it does, both parents' stages follow it.
@@ -360,7 +373,8 @@ export default class Tasks extends View {
       : { closed: [], kept: this.known };
     const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
-      ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours },
+      ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
+      documents: Boolean(settings.notes?.documents?.enabled) },
       { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
     this.remember(tasks, kept);
     return tasks;
@@ -478,60 +492,110 @@ export default class Tasks extends View {
     }
   }
 
-  // Notes and summary of a task, read once and again whenever its folder changes. Another computer's folder can't be
-  // watched: it is read again each minute and after each job run on it from here.
+  // Notes of a task, read once and again whenever its folder changes. Another computer's folder can't be watched: it
+  // is read again each minute and after each job run on it from here. Notes kept in a Linear document have no folder to
+  // watch, and are read from Linear again each minute and after each action. The summary is read apart from them: it
+  // belongs to the checkout, not to the notes.
   load(cx, n) {
-    const dir = `${n.root}/.agents/tasks`;
-    if (!n.machine && !this.watching.has(dir)) {
+    const dir = n.root ? `${n.root}/.agents/tasks` : null, doc = docOn() && n.doc ? n.doc : null;
+    this.summaryOf(cx, n);
+    // A repo with the notes in files is watched for them; one whose notes are documents is watched for nothing, and its
+    // summary is read again a minute after the last read instead (the timer), so that no `.agents/tasks/` is made in a
+    // repo that never had one.
+    if (!doc && dir && !n.machine && !this.watching.has(dir)) {
       this.watching.add(dir);
       cx.spawn(async (cx) => {
         for (;;) {
           // A repo with no notes folder yet can't be watched: look again in a while rather than at once.
           if (!(await watchFolder(dir).then(() => true, () => false))) await cx.sleep(30_000);
-          for (const k of Object.keys(this.files)) if (this.files[k].dir === dir && !this.files[k].on) delete this.files[k];
+          for (const k of Object.keys(this.files)) if (this.files[k].dir === dir && !this.files[k].on && !this.files[k].doc) delete this.files[k];
+          for (const k of Object.keys(this.summaries)) if (this.summaries[k].dir === dir && !this.summaries[k].on) delete this.summaries[k];
           cx.notify();
         }
       });
     }
-    // A stale entry is shown until it has been read again.
+    // A stale entry is shown until it has been read again, and one read as a file while the settings have moved the
+    // notes into documents is stale too.
     const id = filesId(n), on = n.machine ?? null, had = this.files[id];
-    if (had && !had.stale) return had;
-    this.files[id] = { ...had, dir, on, stale: false };
+    if (had && !had.stale && Boolean(had.doc) === Boolean(doc)) return had;
+    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false };
     cx.spawn(async (cx) => {
-      const [json, md] = await Promise.all([
-        readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null),
-        readTextFile(`${dir}/${n.file}`, { on }).catch(() => null),
-      ]);
-      // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
-      const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-      let summary = null;
-      try { summary = json ? JSON.parse(json) : null; } catch {}
-      this.files[id] = { dir, on, summary, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
+      const docRead = doc ? await this.readDoc(doc) : null;
+      // A read that failed keeps the notes it last had, with what went wrong beside them; a document cleared in Linear
+      // is no notes at all, and one that left Linear says so.
+      if (doc) {
+        const state = readState(had, docRead), raw = state.raw === null ? had?.raw ?? "" : state.raw;
+        this.files[id] = { ...this.files[id], dir, on, doc: true, raw, notes: notesBody(raw),
+          url: state.url, error: state.error, gone: state.gone };
+      } else if (dir) {
+        const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
+        // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
+        const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
+        this.files[id] = { dir, on, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
+      } else {
+        this.files[id] = { dir, on, notes: "" };
+      }
       cx.notify();
     });
     return this.files[id];
   }
 
+  // The summary the task has in its checkout, read from `<root>/.agents/tasks/.summary/<key>.json` of the machine the
+  // lead agent is on, and kept under that file (files.js's summaryCacheId): a lead that moves to another checkout has
+  // another summary, and a task with no repo has none. What it last had is shown until the read is done.
+  summaryOf(cx, n) {
+    const id = summaryCacheId(n);
+    if (!id) return null;
+    const dir = `${n.root}/.agents/tasks`, on = n.machine ?? null, had = this.summaries[id];
+    if (had && !had.stale) return had.summary;
+    if (!had?.reading) {
+      this.summaries[id] = { ...had, dir, on, doc: Boolean(docOn() && n.doc), reading: true, stale: false };
+      cx.spawn(async (cx) => {
+        const json = await readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null);
+        let summary = null;
+        try { summary = json ? JSON.parse(json) : null; } catch {}
+        this.summaries[id] = { dir, on, doc: Boolean(docOn() && n.doc), summary, stale: false };
+        cx.notify();
+      });
+    }
+    return had?.summary ?? null;
+  }
+
+  // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here: the document is Linear's own, so
+  // there is no folder to watch, and no editor to open it in (Open notes opens it in Linear).
+  async readDoc(doc) {
+    const r = await taskScript("docread", { doc }, { timeout: 60_000 })
+      .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+    const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "Notes failed").trim().split("\n").pop();
+    if (r.code !== 0) return { error: said };
+    let made = null;
+    try { made = JSON.parse(said); } catch { return { error: said }; }
+    return made?.doc ? { text: made.doc.text ?? "", url: made.doc.url ?? null } : null;
+  }
+
   // The notes as a line to paste into an agent's terminal, which is where the task's work is done. The clipboard is
-  // this app's own: pasting happens there, not through a shell here or on another computer.
+  // this app's own: pasting happens there, not through a shell here or on another computer. Notes kept in a Linear
+  // document are pasted as the document's address, or its name until there is an address to paste.
   copyPrompt(n, cx) {
-    cx.write_to_clipboard(promptOf(n, focusedCwd()));
-    this.message[n.key] = { text: "Copied the prompt.", command: "prompt" };
+    const doc = docOn() && n.doc ? { ...n.doc, url: this.files[filesId(n)]?.url ?? null } : null;
+    cx.write_to_clipboard(promptOf(n, focusedCwd(), doc));
+    this.message[filesId(n)] = { text: "Copied the prompt.", command: "prompt" };
     cx.notify();
   }
 
   // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file before the editor
   // opens it, `summarize` is one Haiku run over the agent's transcript since the last summary, `clear` deletes the
-  // summary.
+  // summary. Notes kept in a Linear document open there instead: Linear's own editor is where a document is written.
   script(cx, n, command, arg, timeout) {
-    if (this.running[n.key]) return;
-    this.running[n.key] = command;
-    delete this.message[n.key];
+    const id = filesId(n);
+    if (this.running[id]) return;
+    this.running[id] = command;
+    delete this.message[id];
     cx.notify();
     cx.spawn(async (cx) => {
       const r = await taskScript(command, arg, { timeout })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
-      delete this.running[n.key];
+      delete this.running[id];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
         // An agent without a task may have none of its own yet, and files of its space to carry on with: the popup
@@ -540,10 +604,12 @@ export default class Tasks extends View {
         let made = null;
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no file to open */ }
         if (made?.offers?.length) this.offerNotes(n, made.offers);
+        else if (r.code === 0 && made?.doc) this.openDoc(n, made.doc);
         else if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
-        else if (said) this.message[n.key] = { text: said, error: true, command };
-      } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
-      delete this.files[filesId(n)];
+        else if (said) this.message[id] = { text: said, error: true, command };
+      } else if (said) this.message[id] = { text: said, error: r.code !== 0, command };
+      delete this.files[id];
+      delete this.summaries[summaryCacheId(n)];
       cx.notify();
     });
   }
@@ -570,36 +636,55 @@ export default class Tasks extends View {
     else run("space.new", { machine, folder, argv: wrapped, tab: name });
   }
 
-  // The notes files another agent of the same space is still working in: not ones a terminal with none of its own is
-  // offered to carry on with. An agent's notes are named by its terminal, whose id is the address after its last `/`.
-  notesInUse(n) {
-    if (!n.prefix) return [];
-    return agents().filter((a) => a.space === n.agent.space).map((a) => `${n.prefix}${String(a.address).split("/").pop()}.md`);
+  // Opens a Linear document in the browser, which is where one is written: a document's own address, and nothing else.
+  openDoc(n, doc) {
+    const url = /^https?:\/\//i.test(String(doc?.url ?? "")) ? doc.url : null;
+    if (url) return browse(url);
+    this.message[filesId(n)] = { text: "Linear gave the notes document no address to open.", error: true, command: "notes" };
+    return null;
   }
 
-  // An agent without a task whose own notes file is not there yet, and whose space has some: the popup picks one to
-  // carry on with, and it takes this terminal's name where it lives (`cc-task.mjs` does it, here or on its machine).
+  // The notes files another agent of the same space is still working in: not ones a terminal with none of its own is
+  // offered to carry on with. An agent's notes are named by its terminal, whose id is the address after its last `/`:
+  // a file `api-t42.md`, or a document titled `t42` under its space's.
+  notesInUse(n) {
+    if (!n.prefix) return [];
+    const terminals = agents().filter((a) => a.space === n.agent.space).map((a) => String(a.address).split("/").pop());
+    return docOn() && n.doc ? terminals : terminals.map((t) => `${n.prefix}${t}.md`);
+  }
+
+  // An agent without a task whose own notes are not there yet, and whose space has some: the popup picks one to carry
+  // on with, and it takes this terminal's name where it lives (`cc-task.mjs` does it, here or on its machine).
   offerNotes(n, files) {
     openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { notes: { n, files } } });
   }
 
   // The file picked takes this terminal's name, and the editor opens on it: the `notes` the panel asks for, run from
   // the popup, which has no panel under it to report in. "Start a new file" writes one for this terminal. The popup is
-  // kept until the file is there, as the others are while what they asked for is under way.
+  // kept until the file is there, as the others are while what they asked for is under way. A document picked is
+  // renamed the same way, and opens in Linear, which is where a document is written.
   takeNotes(cx, choice) {
     if (!choice || this.busy) return;
     const { n } = props().notes;
     this.busy = true;
     cx.notify();
     cx.spawn(async () => {
-      const r = await taskScript("notes", notesArgs(n, { pick: false, from: choice.fresh ? null : choice.file }))
+      // The offer is answered with the space as it is now, not as it was when the popup opened: a document another agent
+      // has taken since is no longer this terminal's to take, and one renamed since is not the one this row named.
+      const r = await taskScript("notes", notesArgs(n, {
+        pick: false, omit: this.notesInUse(n),
+        from: choice.fresh ? null : (choice.id ?? choice.file), fromTitle: choice.fresh ? null : (choice.title ?? choice.label),
+      }, docOn()))
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       closeOverlay(props().overlay);
       if (r.code !== 0) {
         notify({ title: "The notes didn't open", body: (r.stderr || r.stdout || "notes failed").trim().split("\n").pop(), level: "error", timeout: 20_000 });
         return;
       }
-      await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
+      let made = null;
+      try { made = JSON.parse(r.stdout.trim().split("\n").pop()); } catch { /* not JSON: a file was made */ }
+      if (made?.doc) this.openDoc(n, made.doc);
+      else await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
     });
   }
 
@@ -1052,6 +1137,8 @@ export default class Tasks extends View {
   // type to search, ↑ ↓ and Enter or a click to choose.
   picker(t) {
     const notes = props().notes, of = props().parent, { name } = of ?? props().link ?? {};
+    // A terminal with no notes of its own yet picks one of its space's, as a file or as a document, by the settings.
+    const documents = Boolean(notes?.n.doc) && docOn();
     const choices = notes ? this.offers() : this.choices();
     this.at = Math.max(0, Math.min(this.at, choices.length - 1));
     return v_flex().id("cc-link").size_full().p(8).gap(6).bg(t.popover).text_color(t.foreground).text_size(12.5)
@@ -1065,13 +1152,14 @@ export default class Tasks extends View {
         cx.notify();
       })
       .child(div().px(2).text_size(11.5).text_color(t.dim).truncate().child(this.busy ? (notes ? "Opening the notes…" : "Linking…")
-        : notes ? `Notes for ${notes.n.file}` : of ? `Parent of ${of.title}` : `Link ${name} to`))
+        : notes ? `Notes for ${documents ? docLabel(notes.n.doc) : notes.n.file}` : of ? `Parent of ${of.title}` : `Link ${name} to`))
       .when(Boolean(of), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child("Set in Linear or Jira too when both are issues there and it allows it.")))
-      .when(Boolean(notes), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child("Carry on with a file of this space's: it takes this terminal's name.")))
+      .when(Boolean(notes), (el) => el.child(div().px(2).text_size(11).text_color(t.dim)
+        .child(documents ? "Carry on with a document of this space's: it takes this terminal's name." : "Carry on with a file of this space's: it takes this terminal's name.")))
       .child(Input.new(this.search).flex_none().h(30).px(9).rounded(7).border_1().border_color(t.accent).bg(t.background).text_size(12.5))
       .child(v_flex().id("cc-link-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
         .children(choices.map((c, n) => (notes ? this.noteRow(t, c, n) : this.taskRow(t, c, n))))
-        .when(!choices.length, (el) => el.child(div().p(8).text_color(t.dim).child(notes ? "No file matches." : "No task matches."))));
+        .when(!choices.length, (el) => el.child(div().p(8).text_color(t.dim).child(notes ? (documents ? "No document matches." : "No file matches.") : "No task matches."))));
   }
 
   // A row of the picker: a task's key, title, its epic and where a parent came from, ticked while it is the one the
@@ -1089,21 +1177,26 @@ export default class Tasks extends View {
       .when(linked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)));
   }
 
-  // A row of the notes picker: a file of this space to carry on with and when it was written, or a new file for this
-  // terminal, which is what is left when the space has no other.
+  // A row of the notes picker: a file or document of this space to carry on with and when it was written, or a new
+  // one for this terminal, which is what is left when the space has no other.
   noteRow(t, c, n) {
     return h_flex().id(`link-${n}`).h(30).px(8).gap(8).rounded(7).items_center().flex_none().cursor_pointer()
       .when(n === this.at, (el) => el.bg(t.selected)).when(n !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
       .on_click((_e, cx) => this.takeNotes(cx, c))
-      .child(div().flex_1().min_w(0).truncate().when(Boolean(c.fresh), (el) => el.text_color(t.muted)).child(c.fresh ? "Start a new file" : c.file))
-      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.fresh ? c.file : ago(c.mtime)));
+      .child(div().flex_1().min_w(0).truncate().when(Boolean(c.fresh), (el) => el.text_color(t.muted)).child(c.fresh ? (c.doc ? "Start a new document" : "Start a new file") : c.label))
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.fresh ? c.label : c.at ? ago(c.at) : ""));
   }
 
-  // What the notes picker offers, narrowed by what is typed: the space's other notes, the one written last first, and
-  // a new file for this terminal, which is there whichever of them is typed.
+  // What the notes picker offers, narrowed by what is typed: the space's other notes, the one written last first, and a
+  // new one for this terminal, which is there whichever of them is typed.
   offers() {
-    return [{ file: props().notes.n.file, fresh: true },
-      ...props().notes.files.filter((f) => !this.query || f.file.toLowerCase().includes(this.query))];
+    const { n, files } = props().notes;
+    const doc = Boolean(n.doc && docOn());
+    const rows = files.map((f) => (doc
+      ? { fresh: false, id: f.id, title: f.title, label: f.title, at: Date.parse(f.updatedAt ?? "") || 0 }
+      : { fresh: false, file: f.file, title: f.file, label: f.file, at: f.mtime }));
+    return [{ fresh: true, doc, id: null, title: doc ? n.doc.title : n.file, label: doc ? n.doc.title : n.file, at: 0 },
+      ...rows.filter((r) => !this.query || String(r.label).toLowerCase().includes(this.query))];
   }
 
   // A task's right-click menu: its star, Start and Open in the browser for an issue, or for an agent on no task linking
@@ -1473,7 +1566,11 @@ export default class Tasks extends View {
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
     const cwd = focusedCwd();
-    const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[n.key], said = n && this.message[n.key];
+    const files = n ? this.load(cx, n) : null, s = n ? this.summaryOf(cx, n) : null, busy = n && this.running[filesId(n)], said = n && this.message[filesId(n)];
+    // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
+    const docs = Boolean(n?.doc) && docOn();
+    // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
+    const canSum = Boolean(n?.root);
     // A message names the command that left it, and is shown under the section that command belongs to.
     const noteSaid = said?.command === "notes" ? said : null, promptSaid = said?.command === "prompt" ? said : null;
     const sumSaid = said && !noteSaid && !promptSaid ? said : null;
@@ -1629,7 +1726,7 @@ export default class Tasks extends View {
       ...(item?.custom ?? []).map((c) => [c.name, c.value, c.url || null]),
       item?.repo && ["Repo", item.repo], item?.author && ["Author", item.author],
       // The notes, as the line the row copies spells the file: relative to this terminal's folder while it is inside it.
-      n && ["Notes", promptPath(n, cwd), null, (cx) => this.copyPrompt(n, cx)],
+      n && ["Notes", docOn() && n.doc ? (files?.url ?? docLabel(n.doc)) : promptPath(n, cwd), null, (cx) => this.copyPrompt(n, cx)],
     ].filter(Boolean);
 
     return v_flex().id("cc-task-details").flex_1().min_h(0).overflow_y_scrollbar()
@@ -1690,19 +1787,25 @@ export default class Tasks extends View {
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
       .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
-        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n) })))] : [],
+        n ? [action("notes", docs ? "Open in Linear" : "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n) }, docOn())))] : [],
         [
-          // The notes without the list Resources took from them. A file holding nothing but that list renders no body —
-          // the hint is for a file with no notes at all, so it is decided before the list is cut.
+          // The notes without the list Resources took from them. A file or document holding nothing but that list renders
+          // no body — the hint is for notes with nothing in them at all, so it is decided before the list is cut.
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
-            : !files?.notes ? hint("Nothing yet. Open notes to write yours.")
-            : res.text.trim() ? markdown(`cc-notes-${task.key}`, res.text) : null,
+            : files?.notes && res.text.trim() ? markdown(`cc-notes-${task.key}`, res.text)
+            : files?.error ? null
+            : hint(docs ? "Nothing yet. Open in Linear to write the document." : "Nothing yet. Open notes to write yours."),
+          // A document that can't be read says why, beside the notes it last had; one that left Linear says so.
+          ...(files?.error ? [div().text_size(11.5).text_color(t.blocked).child(files.error)] : []),
+          ...(files?.gone ? [div().text_size(11.5).text_color(t.working).child("The document is no longer in Linear. Open in Linear makes a new one.")] : []),
           ...(promptSaid ? [div().text_size(11.5).text_color(t.dim).child(promptSaid.text)] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
-        n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length ? null
-          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine },
+        n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length || !canSum ? null
+          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine,
+            // Notes kept in a Linear document are read when the summary is written, not taken from what the panel shows.
+            ...(docs ? { doc: n.doc } : {}) },
             title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
             agents: reads.map((a) => ({ key: a.address, label: a.label, agent: a.app, cwd: a.cwd, terminal: terminalId(a), on: a.machine, branch: a.branch })) }, 480_000)),
           ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", clearArgs(n)))] : [])] : [],
@@ -1722,6 +1825,7 @@ export default class Tasks extends View {
             }))] : []),
           ...(sumSaid ? [div().text_size(11.5).text_color(sumSaid.error ? t.blocked : t.dim).child(sumSaid.text)] : []),
           ...(!s ? (sumSaid ? [] : [hint(!n ? "No agent to summarize."
+            : !canSum ? "A summary is kept beside the repo's notes: this agent is in no git repo."
             : reads.length ? `Summarize reads ${task.agents.length > 1 ? "the chosen agents' transcripts" : "the agent's transcript"}: goal, plan, decisions, what's not done.`
             : task.agents.some(readable) ? "Choose an agent to read." : "Summarize reads Claude Code and pi transcripts only.")]) : [
             ...(s.agents?.length > 1 ? [div().text_size(11).text_color(t.dim).child(`From ${s.agents.map((x) => x.label).join(", ")}`)] : []),

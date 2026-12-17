@@ -403,7 +403,27 @@ a summary of its agent's work.
   terminal's folder — the `cwd` of `panes()`' pane for the `pane` `focused()` names — while the notes are inside it, the
   test being a path prefix after both sides are spelled with `/` (`/repo/tasks-x` is not inside `/repo/tasks`) and
   without case on a Windows path; the text keeps the spelling the root has. No focused terminal, no `cwd` or notes
-  outside it: the whole path, as before. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  outside it: the whole path, as before. Notes kept in Linear documents instead (`notes.documents`) are `docs.js`:
+  `docOf` names the document a task's notes are in — the document titled `notes` in a Linear issue, else a child
+  document under the organization's (a Jira project's name, a GitHub owner, a space's name) — and Linear's GraphQL API
+  is called from here with `linear.apiKey`, read from the same settings file: shared state still carries no token.
+  `notes` makes the documents as they are needed, or offers a terminal with none of its own the child documents of its
+  space and renames the one picked into place — only a terminal's own, and checked again when it is taken (still under
+  the parent, still a terminal's, still titled what the row showed, not one another agent works in), since a rename here
+  is final; `docread` reads one without making anything, and is what the panel shows each minute and after each action.
+  The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
+  identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —
+  else the file's. The summary is kept apart, under `summaryCacheId`: it is written in the checkout of the lead agent
+  (`.agents/tasks/.summary/<key>.json`), so it is the checkout's, not the notes' — a lead that moves to another
+  checkout, or has none, shows no summary at all rather than the one left behind, and Clear always names the checkout
+  the summary shown came from. A repo whose notes are documents is not watched (nothing would be written in it); its
+  summary is read again a minute after the last read. Every lookup is filtered by title where Linear allows it and follows `pageInfo`, so a document behind an
+  organization's first page is still found. A document opens in Linear, not in the editor; the prompt the Properties row
+  copies is its address; and a summary reads it when Summarize is pressed. `./docs.js` is imported dynamically, only in
+  those handlers: a forwarded command is this file's own source run on another machine by `node --input-type=module -`,
+  where a static import of a sibling module would be resolved against that machine's folder and fail before the command
+  runs. `test/fake-linear.mjs` answers these queries in the tests (`--import`ed ahead of cc-task.mjs), pages them as
+  Linear does, and throws on any it doesn't know, so no test reaches the real API. Each AI job — a task's summary, a ticket draft, an agent's first message, a
   branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
   (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
   or `opencode run --archived`), Claude Code with Haiku when nothing is set.

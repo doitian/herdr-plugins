@@ -2,6 +2,8 @@
 // longer runs stays on its task, in `task.closed`, and decides nothing of it. No Herdr imports: the sidebar passes the
 // live data in, and test/tasks.test.mjs runs this under Node.
 
+import { docOf } from "./docs.js";
+
 // The workflow: start a task with an agent (To do → In progress), review what it did, mark it ready, get its PR merged
 // and out. A task its tracker calls done is not listed. To do is shown last, under the work that is under way; before
 // it, Offline: tasks whose agents are all on a machine that can't be reached now.
@@ -141,22 +143,34 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // folder counts too: the notes are the task's, and its worktree may still be there. A branch named after an issue that
 // is no longer listed (finished, or out of the sprint) keeps that issue's file: `teams` are the known key prefixes
 // ("eng", "sc"). `prefix` is what the files of one space share: an agent without a task may carry on with another
-// one of them, and `legacy` is the file that space's terminals shared before each had its own.
-export function notesOf(agents, item, teams) {
-  const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root);
-  if (!lead) return null;
-  const base = { root: lead.repo.root, agent: lead, machine: lead.machine };
+// one of them, and `legacy` is the file that space's terminals shared before each had its own. `doc` is where the same
+// notes go when settings keep them in Linear documents instead of these files (docs.js); `documents` is whether they
+// do, and `sources` which tracker a ticket's key prefix belongs to, for a ticket a branch names whose own item is no
+// longer listed. Notes kept in documents need no repo — an agent outside one has them — where files do, and `root` is
+// where a file or the summary goes.
+export function notesOf(agents, item, teams, { documents = false, sources = {} } = {}) {
+  const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root)
+    ?? (documents ? agents.find((a) => !a.offline) ?? agents[0] : null);
+  // A listed issue keeps its notes in a Linear document with no agent on it at all: an issue's document is the issue's,
+  // and needs neither a repo nor a transcript to be read and opened.
+  const base = lead ? { root: lead.repo?.root ?? null, agent: lead, machine: lead.machine }
+    : documents && item ? { root: null, agent: null, machine: null }
+    : null;
+  if (!base) return null;
   if (item?.provider === "linear" || item?.provider === "jira")
-    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}` };
+    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}`, doc: docOf({ item }) };
   if (item) {
     const key = `${slug(item.repo.split("/").pop())}-${item.number}`;
-    return { ...base, key, file: `${key}.md`, heading: `${item.identifier}: ${item.title}` };
+    return { ...base, key, file: `${key}.md`, heading: `${item.identifier}: ${item.title}`, doc: docOf({ item, key }) };
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
-  if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, heading: id }; }
+  if (m) {
+    const id = `${m[1].toUpperCase()}-${m[2]}`, provider = sources[m[1].toUpperCase()] ?? null;
+    return { ...base, key: id, file: `${id}.md`, heading: id, doc: docOf({ key: id, provider }) };
+  }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
-    terminal, prefix: `${space}-`, legacy: `${space}.md` };
+    terminal, prefix: `${space}-`, legacy: `${space}.md`, doc: docOf({ space: lead.spaceName, terminal }) };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");
@@ -179,7 +193,8 @@ function rank(task, day, agents = task.agents) {
 const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0);
 
 // data: { linear, jira, github, repos, git, chosen, starred, stages, ignore, parents } from shared state (and `now`, which
-// the tests set to keep To do's due dates still); live: { agents, panes, spaces, links, closed } from
+// the tests set to keep To do's due dates still), with settings' `documents` (the notes kept in Linear documents) and
+// `holdHours`; live: { agents, panes, spaces, links, closed } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
 // task whatever its branch, or with "none" to no task but its own. closed: the agents Herdr no longer runs, as the sidebar last
 // saw them ({ address, app, program, programKey, icon, tint, space, spaceName, tab, tabName, machine, label, cwd, branch, repo, link }).
@@ -205,6 +220,15 @@ export function buildTasks(data, live) {
   // An open PR before a merged one, when a branch has had both.
   const prs = [...(gh.prs ?? [])].sort((a, b) => Number(b.state === "open" || b.state === "draft") - Number(a.state === "open" || a.state === "draft"));
   const teams = [...new Set(items.filter((i) => i.provider === "linear" || i.provider === "jira").map((i) => esc(i.identifier.split("-")[0].toLowerCase())))];
+  // Which tracker each ticket key's prefix belongs to, from the listed tasks: a prefix two trackers both use is
+  // nobody's, and a branch naming a ticket whose own item went is still placed by its prefix's tracker.
+  const sources = {};
+  for (const i of items) {
+    if (i.provider !== "linear" && i.provider !== "jira") continue;
+    const prefix = String(i.identifier).split("-")[0].toUpperCase();
+    sources[prefix] = prefix in sources && sources[prefix] !== i.provider ? null : i.provider;
+  }
+  const documents = Boolean(data.documents);
   const tasks = items.map((item) => ({ key: `${item.provider}:${item.identifier}`, item, title: item.title, agents: [] }));
   const own = new Map();
 
@@ -256,7 +280,7 @@ export function buildTasks(data, live) {
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
     Object.assign(task, stand(agents, data.chosen?.[task.key], merged(task)),
-      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams), parent: null, children: [] });
+      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources }), parent: null, children: [] });
     task.rank = rank(task, day);
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.
