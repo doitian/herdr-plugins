@@ -83,14 +83,15 @@ export default class NewMenu extends View {
     // A review of a terminal on another machine runs on that machine, and cannot be put on screen from there: the
     // herdr-app it asks with `terminal.peek` is the one on that machine, which has no window, so it refuses and the
     // review stays a terminal nobody has a pane for. Herdr shows a terminal its core labels herdr.space, as a tab of
-    // that space, so the launcher labels the review with the space the menu was opened from as it returns, in a tab
-    // of its own behind this one, and here the menu waits for that tab and brings it forward: a tab of its own, the
-    // room a code review needs, in the space the person was in. The label is the launcher's, on that machine, so a
-    // window that stops waiting — the menu closed with Escape, a machine slower than the wait — leaves the review in
-    // a tab of the space all the same, where before it was left nowhere.
+    // that space, so the launcher labels the review with the space the menu was opened from as it returns, and here
+    // the menu waits for that tab and brings it forward: a tab of its own, the room a code review needs, in the space
+    // the person was in. The launcher's tab is the one it is on this computer, shown while the program starts so a
+    // program that fails says why where people can read it; the label is the launcher's, on that machine, so a window
+    // that stops waiting — the menu closed with Escape, a machine slower than the wait — leaves the review in a tab of
+    // the space all the same, where before it was left nowhere.
     const review = (argv, cx) => {
       const overlay = props().overlay, name = reviewName(this.terminal), label = onHost(space.id, space.machine);
-      run("tab.new", { space: space.id, focus: false,
+      run("tab.new", { space: space.id,
         argv: launchArgv(argv, this.windows, UNSET, label ? { name, space: label } : null) });
       cx.spawn(async (cx) => {
         const shown = await until(cx, () => {
