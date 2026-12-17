@@ -426,13 +426,16 @@ computer's name is `notes.machine`, which you set — no hostname is guessed, an
 nothing and its Notes row says **Set notes.machine**. Another machine's is its canonical name from `notes.machines`,
 which maps the name `hc machine ls` gives it to the name its titles carry: `{ "d7r": "d7l" }` makes d7r's terminals
 titles of `d7l`'s, while a machine the map leaves out carries its hc name as it is. The map is one way — a name it gives
-is the title's, and is not looked up again. **Open in Linear** opens the document in Linear, where it is written;
+is the title's, and is not looked up again. Each computer's `notes.machine` has to be the name every other computer's
+`notes.machines` resolves it to, or the same agent is two documents from two apps; and mapping two distinct machines to
+one name is for when their terminals' notes really are one set, since it puts them back in one place. **Open in Linear** opens the document in Linear, where it is written;
 the Notes section shows it as it was read, once a minute while the task is shown and after anything that acts on it, and
 Resources reads the list it marks as a file's would be. A terminal with no document of its own yet is offered the ones
 under its space's document instead, the one written last first, and the one picked is renamed for this terminal. Only a
 terminal's own documents are offered — a child named `SOL-12` is a ticket's notes, another machine's terminal document
 is another machine's notes — and one made before machines named them, titled with the bare id (`t19s`), is offered too,
-and takes this machine's name when it is picked. A pick is checked once more when
+and takes this machine's name when it is picked. Its title names no machine, so which machine it came from is not known:
+picking it is your choice about whose notes they are. A pick is checked once more when
 it is taken, against the space as it is then: one that went, one another agent of the space works in, one another
 terminal has already taken (its title is no longer the one the row showed), or one that is no longer a terminal's, or
 another machine's, is refused with the reason instead of being renamed or replaced. A document made before this stays in
