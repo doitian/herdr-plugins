@@ -5,9 +5,11 @@
 // The hierarchy is one document per organization, the notes as child documents under it:
 //   Solopreneur            an organization: a Jira project's name, a GitHub organization or user, or a space's name
 //     ├─ SOL-43            the notes of one task, named as its notes file is
-//     └─ t42               one terminal's notes, named by its own id
+//     └─ d7l/t42           one terminal's notes, named by the machine it is on and its own id
 // A Linear issue is the other way round: its notes are the document titled "notes" in the issue itself, whose
-// hierarchy the issue already is.
+// hierarchy the issue already is. A terminal's id is unique on its machine only, and two machines' spaces of one name
+// share the organization's document, so the machine is part of the title: settings' notes.machine names this computer,
+// and notes.machines gives another machine's canonical name, so that two names can be one machine in the title.
 
 export const ENDPOINT = "https://api.linear.app/graphql";
 // The title of the document an issue's notes are in.
@@ -32,8 +34,9 @@ export function documentsSetting(settings) {
 // The document a task's notes are in: `{ issue, title }` for a Linear issue, whose own document is its notes, else
 // `{ parent, title }`, a child document under the organization's. `item` is the task's issue, PR or review as the
 // sidebar has it; without one, `key` is the ticket a branch names — `provider` the tracker that key belongs to, when
-// the listed tasks say — or `space` and `terminal` name an agent's own notes.
-export function docOf({ item, key, provider, space, terminal }) {
+// the listed tasks say — or `space` and `terminal` name an agent's own notes, `machine` the hc name of the machine it
+// is on (null on this computer), and `notes` the settings that name the machines (see nameOfMachine).
+export function docOf({ item, key, provider, space, terminal, machine = null, notes = null }) {
   const id = String(item?.identifier ?? key ?? "").trim();
   const at = String(space ?? "").trim(), own = String(terminal ?? id).trim();
   if (item?.provider === "linear") return { issue: item.identifier, title: NOTES };
@@ -44,8 +47,37 @@ export function docOf({ item, key, provider, space, terminal }) {
   if (provider === "linear" && id) return { issue: id, title: NOTES };
   const m = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id);
   if (m) return { parent: m[1].toUpperCase(), title: id };
-  if (at) return { parent: at, title: own };
+  if (at) {
+    const name = nameOfMachine(notes, machine);
+    // No name to put before the terminal's id: the document is not named, and every path that would find or make one
+    // says what to set instead of writing a title two machines' terminals can share. A name with a `/` in it cannot be
+    // the title's first part either: it would not read back as this machine's document.
+    if (!name) return { parent: at, title: own, problem: NO_MACHINE };
+    if (/[\u0000-\u001f/]/.test(name)) return { parent: at, title: own, problem: badMachine(name) };
+    return { parent: at, title: `${name}/${own}` };
+  }
   return null;
+}
+
+// What to say when a terminal's notes document has no machine to name it after: where the user sets it, and what the
+// title is for. It is said where the notes are, not guessed from a hostname or an hc name this computer has none of.
+export const NO_MACHINE = "An agent on no task names its notes document after its machine (d7l/t42), and notes.machine in command-center.json names no machine: set it to the name this computer goes by.";
+
+// A machine name is a document title's first part, so one that holds the `/` the terminal's id follows, or a line
+// break, cannot name a document: what set it says which, where the notes are.
+const badMachine = (name) => `The machine name "${name}" cannot title a notes document: notes.machine, or the canonical name notes.machines gives a machine, is the part before the terminal's id and cannot contain a / or a line break.`;
+
+// The name a machine goes by in its terminals' notes documents: this computer's, as settings' notes.machine gives it when
+// that is a string, and another machine's, as settings' notes.machines renames the hc name it is seen by into its
+// canonical one — two names can be one machine, as d7l and d7r both presented as d7l — or else the hc name itself. The
+// map is one way: a name it gives is the title's, and is not looked up again, and only a name of its own that is a string
+// counts. Empty when this computer has no name, which is no name to put before a terminal's id: a false or an object is
+// no name either, and says so rather than becoming "false" or "[object Object]" in a title.
+export function nameOfMachine(notes, machine = null) {
+  const seen = String(machine ?? "").trim();
+  if (!seen) return typeof notes?.machine === "string" ? notes.machine.trim() : "";
+  const map = notes?.machines, named = map && typeof map === "object" && Object.hasOwn(map, seen) ? map[seen] : null;
+  return (typeof named === "string" ? named.trim() : "") || seen;
 }
 
 // The organization a task's notes are under. Jira's is the ticket's project name, which is what a Jira project is
@@ -63,9 +95,24 @@ const prefixOf = (key) => String(key ?? "").trim().split("-")[0];
 // A document as one line names it: the issue it is in, or the organization's document it is under.
 export const docLabel = (doc) => (doc?.issue ? `${doc.issue} · ${doc.title}` : doc ? `${doc.parent} / ${doc.title}` : "");
 
-// A terminal's own document is titled with its id, as `hc ls` gives it ("t42", letters and digits after a "t"): the
-// picker offers only those, since a child named "SOL-12" is a ticket's notes and not a terminal's to take.
-export const isTerminalTitle = (title) => typeof title === "string" && /^t[0-9a-z]+$/.test(title);
+// A place for the notes that names a document: one that could not be named has no title to find or make, and says what
+// it lacks before anything is asked of Linear.
+const place = (doc) => {
+  if (doc?.problem) throw new Error(doc.problem);
+  return doc;
+};
+
+// A terminal's own document title: its machine and its id, as `hc ls` gives the id from here ("d7l/t42"), or the bare
+// id of a document made before machines named them ("t42"). The id starts with a digit after the "t" — `todo` is no
+// terminal — and the machine is one part of the title, with no `/` of its own. The picker offers only those, since a
+// child named "SOL-12" is a ticket's notes and not a terminal's to take. A GitHub issue's title has no `t...` after its
+// last `/` in this shape, so it is no terminal's either.
+const TERMINAL_TITLE = /^(?:([^/]+)\/)?(t[0-9][0-9a-z]*)$/;
+export function terminalOf(title) {
+  const m = typeof title === "string" ? TERMINAL_TITLE.exec(title) : null;
+  return m ? { machine: m[1] ?? null, terminal: m[2] } : null;
+}
+export const isTerminalTitle = (title) => Boolean(terminalOf(title));
 
 // One document's fields. `content` is the Markdown the notes read as, `null` for one made empty.
 const FIELDS = "id title url content createdAt updatedAt trashed archivedAt parentDocument { id title } issue { identifier }";
@@ -195,6 +242,7 @@ export async function updateDocument(apiKey, id, input) {
 // there, which the next Open notes makes afresh.
 export async function readNotes(apiKey, { doc, team: key }) {
   if (!doc) return null;
+  place(doc);
   if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
   // A team the key can't see says so, as it does when the notes are made: no notes is the team's, not a task's.
   const team = await findTeam(apiKey, key);
@@ -209,6 +257,7 @@ export async function readNotes(apiKey, { doc, team: key }) {
 // is made before that is answered, as no file is written before a file is picked.
 export async function ensureNotes(apiKey, { doc, team: key, pick = false, from = null, fromTitle = null, omit = [] }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
+  place(doc);
   if (doc.issue) {
     const found = await issueDocument(apiKey, { issue: doc.issue, title: doc.title });
     return { document: found ?? await createDocument(apiKey, { title: doc.title, issueId: doc.issue }) };
@@ -220,9 +269,17 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
   // a terminal's own, still be titled what the picker showed — one another terminal has already carried on with is not
   // — and not one another agent of the space works in. Anything renamed from here is renamed for good, so the answer
   // is checked where it arrives, against the documents as they are now, not only where it was offered.
+  // The machine this terminal's document is on: an offer is a terminal's document of that machine, or one made before
+  // machines named them, whose machine is not known. Another machine's terminal document is another set of notes, not
+  // this terminal's to rename.
+  const mine = terminalOf(doc.title)?.machine ?? null;
+  const carryable = (title) => {
+    const t = terminalOf(title);
+    return Boolean(t) && (t.machine === null || t.machine === mine);
+  };
   if (from) {
     const kids = await childDocuments(apiKey, parent.id), picked = kids.find((n) => n.id === from);
-    if (!picked || !isTerminalTitle(picked.title) || (omit ?? []).includes(picked.title) || (fromTitle != null && picked.title !== fromTitle))
+    if (!picked || !carryable(picked.title) || (omit ?? []).includes(picked.title) || (fromTitle != null && picked.title !== fromTitle))
       throw new Error(`The document to carry on with is no longer one this terminal can take (${picked ? picked.title : from}): Open notes offers them again.`);
     // This terminal's own that appeared meanwhile is its notes already, chosen as reading it would be; the one it
     // picked is left as it was.
@@ -233,7 +290,7 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
   // The documents of its space are asked for once: one that was answered with creates the terminal's own.
   if (pick) {
     const offers = (await childDocuments(apiKey, parent.id))
-      .filter((n) => isTerminalTitle(n.title) && !(omit ?? []).includes(n.title))
+      .filter((n) => carryable(n.title) && !(omit ?? []).includes(n.title))
       .sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")))
       .map((n) => ({ id: n.id, title: n.title, updatedAt: n.updatedAt }));
     if (offers.length) return { offers };
@@ -288,6 +345,7 @@ export const withUpload = (content, body) => {
 // ends with.
 export async function uploadNotes(apiKey, { doc, text, title = true, team: key }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
+  place(doc);
   const body = uploadBody(text, { title });
   if (!body) return { document: null, added: false, why: "empty" };
   const write = async (found, create) => {

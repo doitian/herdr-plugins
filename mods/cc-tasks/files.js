@@ -12,7 +12,7 @@
 // before making anything, so a document is never made for another team than the notes it will be kept under.
 // `pick` is whether an agent's own notes may be another document of its space's, which an answer — a picker's choice —
 // turns off: it is the space's documents that were already offered and answered.
-import { docLabel } from "./docs.js";
+import { docLabel, docOf, nameOfMachine } from "./docs.js";
 
 export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [], create = false, team = "" } = {}, documents = false) =>
   (documents || create) && n.doc
@@ -76,11 +76,45 @@ export const promptOf = (n, cwd, doc = null) => {
 
 // The Notes row under Properties: the document's address once Linear has one, the place the notes go while it has not
 // been read, and, while Linear has no document for the task at all, the action that makes one — `makes`, so that the
-// row's click creates the document rather than copying the prompt. Files are named as the prompt spells them, and copy
-// as they always did: a file is made by the editor that opens it, not by this row.
-export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && missing
-  ? { value: "Create in Linear", makes: true }
-  : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+// row's click creates the document rather than copying the prompt. A document that cannot be named at all (an agent on
+// no task and no notes.machine) says so at the row, and its click reports what to set; files are named as the prompt
+// spells them, and copy as they always did: a file is made by the editor that opens it, not by this row.
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && n.doc?.problem
+  ? { value: "Set notes.machine", makes: true }
+  : documents && missing
+    ? { value: "Create in Linear", makes: true }
+    : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+
+// A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
+// checkout's basename with whatever whitespace the folder has, so both sides compare the same way.
+const parentName = (name) => String(name ?? "").trim();
+
+// What another agent is still working in, which a terminal with none of its own must not be offered to carry on with.
+// Files live in one physical space's checkout: only its agents' files are beside this terminal's. Documents live under
+// a parent titled with the space's name, which every machine's space of that name shares, so any live agent whose space
+// has that title and whose machine makes the same canonical name works in the same document. The terminal that asks is
+// the one agent left out: its own old document is its own to take. `documents` is whether the ask is about documents.
+export function busyNotes(n, { agents = [], spaces = [], notes = null, documents = false } = {}) {
+  if (!n?.prefix) return [];
+  const others = agents.filter((a) => a.address !== n.agent?.address);
+  if (!(documents && n.doc)) return others.filter((a) => a.space === n.agent?.space)
+    .map((a) => `${n.prefix}${String(a.address).split("/").pop()}.md`);
+  const parent = parentName(n.doc.parent);
+  return others.flatMap((a) => {
+    const space = spaces.find((s) => s.id === a.space);
+    if (parentName(space?.name) !== parent) return [];
+    const terminal = String(a.address).split("/").pop(), name = nameOfMachine(notes, space?.machine ?? null);
+    return name ? [`${name}/${terminal}`, terminal] : [terminal];
+  });
+}
+
+// Whether the document a notes picker offered is still this terminal's destination under the settings as they are now:
+// the picker captured the title when it opened, and a machine name cleared, renamed or mapped elsewhere since makes that
+// title one no read would find. False is a picker to open again rather than a document to rename into it.
+export const pickerDocIsCurrent = (n, notes) => {
+  const now = docOf({ space: n?.doc?.parent, terminal: n?.terminal, machine: n?.machine, notes });
+  return Boolean(now) && !now.problem && now.parent === parentName(n.doc?.parent) && now.title === n.doc?.title;
+};
 
 // What a `cc-task.mjs notes` answer means to the view that asked, whichever view it is: the documents of a space to pick
 // from (`offers`), the document to open (`open`), the file the editor opens (`file`), what went wrong (`error`), or —

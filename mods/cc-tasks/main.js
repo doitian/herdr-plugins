@@ -20,8 +20,9 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached } from "./files.js";
-import { docLabel, readState, uploadBody } from "./docs.js";
+import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
+  busyNotes, pickerDocIsCurrent } from "./files.js";
+import { docLabel, nameOfMachine, readState, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
 import { resourcesIn, rowLead } from "./links.js";
@@ -397,7 +398,7 @@ export default class Tasks extends View {
     const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
       ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
-      documents: Boolean(settings.notes?.documents?.enabled) },
+      documents: Boolean(settings.notes?.documents?.enabled), notes: settings.notes },
       { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
     this.remember(tasks, kept);
     return tasks;
@@ -777,14 +778,11 @@ export default class Tasks extends View {
     return null;
   }
 
-  // The notes files another agent of the same space is still working in: not ones a terminal with none of its own is
-  // offered to carry on with. An agent's notes are named by its terminal, whose id is the address after its last `/`:
-  // a file `api-t42.md`, or a document titled `t42` under its space's. `documents` is what the ask is about, which is
-  // the settings unless the Notes row's Create is asking: its answer cannot be files however the settings moved.
+  // The notes files or documents another agent is still working in (files.js's busyNotes): not ones a terminal with
+  // none of its own is offered to carry on with. `documents` is what the ask is about, which is the settings unless
+  // the Notes row's Create is asking: its answer cannot be files however the settings moved.
   notesInUse(n, documents = docOn()) {
-    if (!n.prefix) return [];
-    const terminals = agents().filter((a) => a.space === n.agent.space).map((a) => String(a.address).split("/").pop());
-    return documents && n.doc ? terminals : terminals.map((t) => `${n.prefix}${t}.md`);
+    return busyNotes(n, { agents: agents(), spaces: spaces(), notes: shared("cc.settings")?.notes, documents });
   }
 
   // An agent without a task whose own notes are not there yet, and whose space has some: the popup picks one to carry
@@ -805,6 +803,15 @@ export default class Tasks extends View {
   takeNotes(cx, choice) {
     if (!choice || this.busy) return;
     const { n, id, team, create } = props().notes;
+    // The document was named when the picker opened. If the machine settings moved since — a name cleared, renamed or
+    // mapped elsewhere — that title is not one this terminal or the panel finds now, and renaming into it would put the
+    // notes where nothing reads them: refuse, and ask for the picker again under the settings as they are. A file pick
+    // is no document, and none of this is about it.
+    if (pickDocs(props().notes) && !pickerDocIsCurrent(n, shared("cc.settings")?.notes)) {
+      closeOverlay(props().overlay);
+      return notify({ title: "The notes didn't open", level: "error", timeout: 20_000,
+        body: "The machine name these notes go by changed while the picker was open: open them again to pick under the new name." });
+    }
     this.busy = true;
     cx.notify();
     cx.spawn(async () => {

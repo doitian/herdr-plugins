@@ -406,10 +406,16 @@ a summary of its agent's work.
   outside it: the whole path, as before. Notes kept in Linear documents instead (`notes.documents`) are `docs.js`:
   `docOf` names the document a task's notes are in — the document titled `notes` in a Linear issue, else a child
   document under the organization's (a Jira project's name, a GitHub owner, a space's name) — and Linear's GraphQL API
-  is called from here with `linear.apiKey`, read from the same settings file: shared state still carries no token.
+  is called from here with `linear.apiKey`, read from the same settings file: shared state still carries no token. An
+  agent on no task's child is titled with its machine and terminal, `d7l/t42`: `notes.machine` names this computer (no
+  name, no title: the paths say what to set), and `notes.machines` maps another machine's hc name to its canonical one,
+  so `{ "d7r": "d7l" }` puts both under `d7l`. The map is one way, and an unmapped machine keeps its hc name. The
+  local file name stays `<space>-<terminal>.md`: it lives in one machine's checkout, where the id is unique.
   `notes` makes the documents as they are needed, or offers a terminal with none of its own the child documents of its
-  space and renames the one picked into place — only a terminal's own, and checked again when it is taken (still under
-  the parent, still a terminal's, still titled what the row showed, not one another agent works in), since a rename here
+  space and renames the one picked into place — only a terminal's own, of its own machine or of no machine at all (one
+  made before machines named them), and checked again when it is taken (still under
+  the parent, still a terminal's, still titled what the row showed, the machine name still resolving to that title, not
+  one another agent works in), since a rename here
   is final; `docread` reads one without making anything, and is what the panel shows each minute and after each action.
   The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
   identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —

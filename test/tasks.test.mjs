@@ -86,17 +86,38 @@ test("an agent with no task keeps its notes in its own file, named by its termin
   assert.deepEqual([there.notes.terminal, there.notes.prefix, there.notes.legacy], ["t9", "box-", "box.md"]);
 });
 
+// The settings' machine names are what buildTasks hands a non-task agent's document: the title carries them, and the
+// file beside it does not.
+test("the settings' machine names reach the document title buildTasks gives a non-task agent", () => {
+  const notes = { machine: "d7l", machines: { d7r: "d7l" } };
+  const [own] = buildTasks({ repos: repos(1), documents: true, notes }, live(["idle", "main"]));
+  assert.deepEqual(own.notes.doc, { parent: "api", title: "d7l/t0" });
+  assert.equal(own.notes.file, "api-t0.md");
+  const far = live(["idle", "main"]);
+  far.spaces.push({ id: "r", name: "box", machine: "d7r", tabs: [{ id: "rt", name: "tab 0", named: true }] });
+  far.panes = [{ pane: "rp", tab: "rt", cwd: "/srv/api", branch: "main" }];
+  far.agents = [{ address: "d7r/t9", pane: "rp", space: "r", tab: "rt", status: "idle", title: "far" }];
+  const [there] = buildTasks({ repos: { "d7r:/srv/api": { root: "/srv/api", main: "/srv/api", slugs: ["acme/api"] } }, documents: true, notes }, far);
+  assert.deepEqual([there.notes.doc.title, there.notes.file], ["d7l/t9", "box-t9.md"]);
+});
+
 // Where the notes go when the settings keep them in Linear documents: the organization the task belongs to and the
 // notes' own document under it, or, for a Linear issue, the document titled notes in the issue itself.
 test("a task's notes name the Linear document they are kept in, by organization", () => {
   const agent = { address: "t1", space: "s", spaceName: "api", pane: "p", tab: "tab", status: "idle", repo: { root: "/code/0" } };
-  const doc = (item, extra = {}) => notesOf([{ ...agent, ...extra }], item, []).doc;
+  const notes = { machine: "d7l", machines: { d7r: "d7l" } };
+  const doc = (item, extra = {}) => notesOf([{ ...agent, ...extra }], item, [], { notes }).doc;
   assert.deepEqual(doc(linear("SOL-43")), { issue: "SOL-43", title: "notes" });
   assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "Solopreneur", title: "SOL-12" });
   assert.deepEqual(doc({ provider: "github", identifier: "nervosnetwork/fiber#931", number: 931, repo: "nervosnetwork/fiber", title: "i" }),
     { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" });
-  // An agent on no task: its space's document, and its own document under it named by its terminal.
-  assert.deepEqual(notesOf([agent], null, []).doc, { parent: "api", title: "t1" });
+  // An agent on no task: its space's document, and its own document under it named by its machine and terminal.
+  assert.deepEqual(notesOf([agent], null, [], { notes }).doc, { parent: "api", title: "d7l/t1" });
+  // Another machine's terminal takes the canonical name the settings give it, under the same space's document.
+  assert.deepEqual(notesOf([{ ...agent, machine: "d7r" }], null, [], { notes }).doc, { parent: "api", title: "d7l/t1" });
+  assert.deepEqual(notesOf([{ ...agent, machine: "d7r" }], null, [], { notes: { machine: "d7l" } }).doc, { parent: "api", title: "d7r/t1" });
+  // Its file is the machine's own checkout's, where the terminal id is unique: the name it goes by stays there.
+  assert.equal(notesOf([{ ...agent, machine: "d7r" }], null, [], { notes }).file, "api-t1.md");
   // An issue its branch names, with no item to say which tracker it is in: its key's prefix is the team or project.
   assert.deepEqual(notesOf([{ ...agent, branch: "sol-7-x" }], null, ["sol"]).doc, { parent: "SOL", title: "SOL-7" });
 });
@@ -105,17 +126,21 @@ test("a task's notes name the Linear document they are kept in, by organization"
 // document needs a file: `root` is where a file or a summary would go, and null when there is nowhere.
 test("an agent in no git repo has document notes, and file notes only in one", () => {
   const agent = { address: "t1", space: "s", spaceName: "api", tab: "tab", status: "idle", repo: null, branch: "main" };
+  const notes = { machine: "d7l" };
   const item = { provider: "linear", identifier: "SOL-43", title: "t", labels: [] };
   assert.equal(notesOf([agent], item, []), null);
-  assert.deepEqual(notesOf([agent], item, [], { documents: true }).doc, { issue: "SOL-43", title: "notes" });
-  const own = notesOf([agent], null, [], { documents: true });
-  assert.deepEqual([own.root, own.doc, own.key], [null, { parent: "api", title: "t1" }, "t1"]);
+  assert.deepEqual(notesOf([agent], item, [], { documents: true, notes }).doc, { issue: "SOL-43", title: "notes" });
+  const own = notesOf([agent], null, [], { documents: true, notes });
+  assert.deepEqual([own.root, own.doc, own.key], [null, { parent: "api", title: "d7l/t1" }, "t1"]);
   // A listed issue keeps its notes with no agent on it at all: the document is the issue's. One of an agent's own
-  // needs the agent.
+  // needs the agent, and the machine name it goes by.
   assert.equal(notesOf([], item, []), null);
-  const idle = notesOf([], item, [], { documents: true });
+  const idle = notesOf([], item, [], { documents: true, notes });
   assert.deepEqual([idle.root, idle.agent, idle.doc, idle.file], [null, null, { issue: "SOL-43", title: "notes" }, "SOL-43.md"]);
-  assert.equal(notesOf([], null, [], { documents: true }), null);
+  assert.equal(notesOf([], null, [], { documents: true, notes }), null);
+  // Without notes.machine an agent on no task has a document to say what is missing about, and no title to make one.
+  const unnamed = notesOf([agent], null, [], { documents: true });
+  assert.deepEqual([unnamed.doc.parent, unnamed.doc.problem != null], ["api", true]);
 });
 
 // A branch naming a ticket whose own item went from the list still reads the document it had while it was listed, as

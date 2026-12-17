@@ -23,8 +23,11 @@ export const DEFAULTS = {
   // notes in Linear instead of the files in <repo>/.agents/tasks/ (see Notes and summary): `team` is the key of the
   // Linear team whose documents hold the notes of everything that is not a Linear issue — Jira and GitHub tasks, and
   // agents on no task — one document per organization with the notes as children under it, an issue's own notes being
-  // the document titled "notes" in the issue.
-  notes: { editor: "nvim", documents: { enabled: false, team: "" } },
+  // the document titled "notes" in the issue. An agent on no task names its document after its machine and terminal
+  // (`d7l/t42`): `machine` is this computer's name in that title, which you set since no hostname is guessed, and
+  // `machines` renames another machine as `hc machine ls` gives it into its canonical name — `{ "d7r": "d7l" }` puts
+  // d7r's terminals under d7l's titles too. A machine the map leaves out keeps its hc name.
+  notes: { editor: "nvim", documents: { enabled: false, team: "" }, machine: "", machines: {} },
   // How long, in hours, a stage picked by hand holds a task with no agent left (its agents all closed, or it never had
   // one): after that the task stands where it would without the choice — To do, or the first stage when its PR is
   // merged. 0 holds it not at all. A task with a live agent on it keeps its stage until one of them works.
@@ -87,9 +90,9 @@ export function withDefaults(s) {
   return out;
 }
 
-// The maps whose keys are yours, not the code's: the models you offer an agent, and the branch rule for a ticket
-// prefix. They are options, but nothing inside them is added or taken away.
-const OWN_MAPS = new Set(["models", "branch.overrides"]);
+// The maps whose keys are yours, not the code's: the models you offer an agent, the branch rule for a ticket prefix,
+// and the canonical names of machines. They are options, but nothing inside them is added or taken away.
+const OWN_MAPS = new Set(["models", "branch.overrides", "notes.machines"]);
 
 // The settings file as this version's options say it should be: every option the defaults have and the file doesn't, at
 // every level, with the default value, and nothing the defaults' shape lacks. What the file sets is never changed, and

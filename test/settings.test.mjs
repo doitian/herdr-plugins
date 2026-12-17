@@ -54,16 +54,24 @@ test("an option the code no longer has is taken out, at any level", () => {
   assert.equal("tone" in settings.ai.summary, false);
 });
 
-test("models and branch.overrides keep every key you put in them", () => {
+test("models, branch.overrides and notes.machines keep every key you put in them", () => {
   const file = defaults();
   file.models = { claude: ["haiku"], "Claude Code": ["fable", "opus"], pi: ["openai-codex/gpt"] };
   file.branch.overrides = { SC: { lowercase: false }, docs: false };
+  file.notes.machines = { d7l: "d7l", d7r: "d7l" };
   const { settings, added, removed } = settleSettings(file);
   assert.deepEqual(added, []);
   assert.deepEqual(removed, []);
   assert.deepEqual(settings.models, file.models);
   assert.deepEqual(settings.branch.overrides, file.branch.overrides);
   assert.deepEqual(settings.branch, file.branch);
+  assert.deepEqual(settings.notes.machines, { d7l: "d7l", d7r: "d7l" });
+  // The machine name is an option like the rest: absent, it is added empty, and a name you set is kept.
+  delete file.notes.machine;
+  assert.deepEqual(settleSettings(file).added, ["notes.machine"]);
+  assert.equal(settleSettings(file).settings.notes.machine, "");
+  file.notes.machine = "d7l";
+  assert.equal(settleSettings(file).settings.notes.machine, "d7l");
 });
 
 test("a branch that misses an option gains it with its default, and its rules stay", () => {

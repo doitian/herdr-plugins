@@ -147,8 +147,9 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // notes go when settings keep them in Linear documents instead of these files (docs.js); `documents` is whether they
 // do, and `sources` which tracker a ticket's key prefix belongs to, for a ticket a branch names whose own item is no
 // longer listed. Notes kept in documents need no repo — an agent outside one has them — where files do, and `root` is
-// where a file or the summary goes.
-export function notesOf(agents, item, teams, { documents = false, sources = {} } = {}) {
+// where a file or the summary goes. `notes` is the settings' `notes`: the machine names a terminal's document title is
+// made of (docs.js's nameOfMachine).
+export function notesOf(agents, item, teams, { documents = false, sources = {}, notes = {} } = {}) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root)
     ?? (documents ? agents.find((a) => !a.offline) ?? agents[0] : null);
   // A listed issue keeps its notes in a Linear document with no agent on it at all: an issue's document is the issue's,
@@ -170,7 +171,7 @@ export function notesOf(agents, item, teams, { documents = false, sources = {} }
   }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
-    terminal, prefix: `${space}-`, legacy: `${space}.md`, doc: docOf({ space: lead.spaceName, terminal }) };
+    terminal, prefix: `${space}-`, legacy: `${space}.md`, doc: docOf({ space: lead.spaceName, terminal, machine: lead.machine, notes }) };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");
@@ -193,8 +194,8 @@ function rank(task, day, agents = task.agents) {
 const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0);
 
 // data: { linear, jira, github, repos, git, chosen, starred, stages, ignore, parents } from shared state (and `now`, which
-// the tests set to keep To do's due dates still), with settings' `documents` (the notes kept in Linear documents) and
-// `holdHours`; live: { agents, panes, spaces, links, closed } from
+// the tests set to keep To do's due dates still), with settings' `documents` (the notes kept in Linear documents), `notes`
+// (the machine names their terminal documents carry) and `holdHours`; live: { agents, panes, spaces, links, closed } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
 // task whatever its branch, or with "none" to no task but its own. closed: the agents Herdr no longer runs, as the sidebar last
 // saw them ({ address, app, program, programKey, icon, tint, space, spaceName, tab, tabName, machine, label, cwd, branch, repo, link }).
@@ -229,6 +230,7 @@ export function buildTasks(data, live) {
     sources[prefix] = prefix in sources && sources[prefix] !== i.provider ? null : i.provider;
   }
   const documents = Boolean(data.documents);
+  const notes = data.notes ?? {};
   const tasks = items.map((item) => ({ key: `${item.provider}:${item.identifier}`, item, title: item.title, agents: [] }));
   const own = new Map();
 
@@ -280,7 +282,7 @@ export function buildTasks(data, live) {
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
     Object.assign(task, stand(agents, data.chosen?.[task.key], merged(task)),
-      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources }), parent: null, children: [] });
+      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources, notes }), parent: null, children: [] });
     task.rank = rank(task, day);
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.
