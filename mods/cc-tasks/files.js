@@ -20,13 +20,35 @@ export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit 
       ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
     : n.prefix
       ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
-        ...(from ? { from } : {}), on: n.machine ?? null }
-      : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+        ...(n.github ? { github: n.github } : {}), ...(from ? { from } : {}), on: n.machine ?? null }
+      : { root: n.root, file: n.file, heading: n.heading, ...(n.github ? { github: n.github } : {}), on: n.machine ?? null };
 
 // Where the mark beside a document's cache file is: what the last refresh or upload left there, so that a refresh can
 // tell the file it wrote from notes written in it since, and a path two tasks' notes files share can say whose cache it
 // is. `.agents/tasks/` is kept out of git, mark and all.
 export const cacheMarkFile = (file) => `.doc/${file}.json`;
+
+// Whose an unmarked GitHub issue's or review's notes file is, now that its owner-qualified name can be the exact path an
+// older `<repo>-<number>.md` rule gave another task: the generated title line names an identifier ("# alice/api#1: Fix
+// it"), so a file naming another one is that task's ("foreign"), one naming this task is its own ("own"), and one with
+// no such line cannot be told ("unknown"). `github` is the task's identifier, or empty when it is no GitHub task.
+const GITHUB_ID = /^[^/\s]+\/[^/\s]+#[0-9]+$/;
+export const unmarkedKind = (text, github) => {
+  if (!github || text === null || text === undefined) return null;
+  const id = /^# (\S+): /.exec(String(text).split("\n")[0])?.[1] ?? "";
+  if (!GITHUB_ID.test(id)) return "unknown";
+  return id === github ? "own" : "foreign";
+};
+
+// What a GitHub task's Notes section may show from its file before Linear answers: a marked file as it always was, and
+// an unmarked one only while its title line names this task — a foreign file, or one that cannot be told, waits for the
+// read rather than being shown as this task's notes. `own` is whether the mark, if any, is this notes' own.
+export const firstPaintFile = (text, cache, github, own = true) => {
+  if (text === null || text === undefined) return null;
+  if (cache && !own) return null;
+  if (!cache && github) return unmarkedKind(text, github) === "own" ? text : null;
+  return text;
+};
 
 // Whether the notes the panel kept are the ones a read would show, so that the read can be skipped: the same provider — a
 // file's notes read while the settings moved them into documents are not the document's — read from the same place. The
@@ -129,6 +151,7 @@ export const pickerDocIsCurrent = (n, notes) => {
 export const notesAnswer = ({ answer = null, error = null, create = false } = {}) => {
   if (answer?.offers?.length) return { offers: answer.offers };
   if (error) return { error };
+  if (answer?.foreign) return { error: answer.foreign };
   if (!answer?.doc) return { file: true };
   // Neutral words: the document may be the one that was there all along, found rather than made.
   return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };

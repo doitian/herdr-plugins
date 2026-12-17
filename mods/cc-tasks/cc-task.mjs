@@ -15,8 +15,12 @@
 //                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from.
 //   cc-task.mjs docread <json>    the notes as Linear has them, and the notes' cache file refreshed from them: {doc, id,
 //                                 root, file, heading, terminal, legacy, github, on}, {doc, text, conflict, gone, missing,
-//                                 wrote, cacheError, legacy, unknown}. `github` is a GitHub task's identifier, whose
-//                                 generated title line tells an old naming rule's file for another task from this one's. No document is made here; the file is, from the document, at the path a
+//                                 wrote, cacheError, legacy, unknown, cacheText}. `github` is a GitHub task's identifier,
+//                                 whose generated title line tells an old naming rule's file for another task from this
+//                                 one's; `cacheText` is the file the read looked at.''
+//   cc-task.mjs docclaim <json>   the user's word that an unmarked file at a GitHub task's path is its own: {root, file,
+//                                 id, github, expect, on}, {claimed}, or why not (`legacy` for the old rule's file for
+//                                 another task, `changed` for a file not the one inspected). The file is not changed. No document is made here; the file is, from the document, at the path a
 //                                 file-backed task's notes use.
 //   cc-task.mjs docupload <json>  the Notes section's Upload: the local notes file's text, read where the file is
 //                                 ({doc, id, root, file, heading, terminal, legacy, github, on, team}), written into the task's
@@ -122,9 +126,13 @@ function ensureIgnored(root) {
 // A space's file kept the notes of its terminals under "## <terminal>" before each had a file of its own: this
 // terminal's own section is its notes, carried into the new file as it was written and asked nothing, and that file is
 // left for the terminals it still names.
-function ensureNotes({ root, file, heading, terminal, prefix, legacy, pick, from, omit }) {
+function ensureNotes({ root, file, heading, terminal, prefix, legacy, pick, from, omit, github }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
+  // The owner-qualified name can already be an old rule's file for another task: its title line says whose it is, and it
+  // is left exactly as it is, with no editor opened on it.
+  if (github && isFile(notes) && unmarkedKind(readFileSync(notes, "utf8"), github) === "foreign")
+    return { file: notes, foreign: `The notes file ${file} was made for another task by the naming rule this change replaces: move it away to keep notes here.` };
   // The notes its space's old file kept under "## <terminal>", which are this terminal's and are asked nothing.
   const kept = terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
   const offers = pick && !kept && terminal && !existsSync(notes)
@@ -284,14 +292,18 @@ function lockCache(dir, file) {
 // What a GitHub task's unmarked file is claimed to be (`docclaimfile` in DATA, asked with `at`): its notes, not a cache beside the document. The mark keeps the
 // claim and the notes it belongs to, and is written under the publisher's lock only while the place still has no
 // established mark (a claim of this task's own is kept) and the file is still there.
-function docClaimFile({ root, file, id }) {
+function docClaimFile({ root, file, id, github, expect }) {
   if (!root || !file) return { claimed: false };
   const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
-  if (!isFile(path)) return { claimed: false };
   mkdirSync(dirname(mark), { recursive: true });
   const release = lockCache(dir, file);
   if (!release) return { claimed: false };
   try {
+    // The file the panel showed, and no other: one written since is not the file the user kept, and a recognizable
+    // old naming rule file for another task is never claimed, however stale the Keep that asked for it.
+    const now = isFile(path) ? readFileSync(path, "utf8") : null;
+    if (now === null || now !== (expect ?? null)) return { claimed: false, changed: true };
+    if (unmarkedKind(now, github) === "foreign") return { claimed: false, legacy: true };
     const had = readJson(mark);
     if (had && (!had.claim || (had.lookup && id && had.lookup !== id))) return { claimed: false };
     const aside = join(dir, `.${file}.${randomBytes(6).toString("hex")}.claim`);
@@ -923,7 +935,7 @@ async function docRead(t) {
   }
   console.log(JSON.stringify({ doc, text: plan ? plan.text : found ? found.content ?? "" : null, conflict: Boolean(plan?.conflict),
     gone: Boolean(plan?.gone), missing: plan ? plan.missing : !found, wrote, cacheError,
-    legacy: Boolean(plan?.legacy), unknown: Boolean(plan?.unknown) }));
+    legacy: Boolean(plan?.legacy), unknown: Boolean(plan?.unknown), cacheText: local?.text ?? null }));
 }
 
 // The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document
@@ -980,7 +992,8 @@ async function docUpload(t) {
 // one can share that path and the file cannot say whose it is: a mark records the claim and nothing else, so the file
 // stays the notes it is, never a copy of the document, and Upload sends it from then on. Nothing is changed in the file.
 async function docClaim(t) {
-  console.log(JSON.stringify(at(t.on ?? null, "docclaimfile", { root: t.root, file: t.file, id: t.id ?? null })));
+  console.log(JSON.stringify(at(t.on ?? null, "docclaimfile",
+    { root: t.root, file: t.file, id: t.id ?? null, github: t.github ?? "", expect: t.expect ?? null })));
 }
 
 const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, docclaim: docClaim };

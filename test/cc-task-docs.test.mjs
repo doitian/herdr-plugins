@@ -715,12 +715,62 @@ test("an unmarked file that cannot be told is kept only by the user's word", () 
     assert.deepEqual([read.out.unknown, read.out.text], [true, "# alice/api#1: t\n\nalice's notes\n"]);
     assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "unknown" });
     // The user's word: the file is this task's own from now on, unchanged, and Upload sends it.
-    assert.deepEqual(ask("docclaim", { root, file: "alice-api-1.md", id: "SOL:document:alice/api#1", on: null }).out, { claimed: true });
+    assert.deepEqual(ask("docclaim", { root, file: "alice-api-1.md", id: "SOL:document:alice/api#1",
+      github: "alice/api#1", expect: read.out.cacheText, on: null }).out, { claimed: true });
     assert.equal(readFileSync(file, "utf8"), mine);
     const now = ask("docread", args);
     assert.deepEqual([now.out.unknown, now.out.text], [false, mine]);
     assert.equal(ask("docupload", args).out.added, true);
     assert.equal(linear().documents[1].content, "alice's notes\n\nprivate\n");
+  });
+});
+
+// Keep this file is bound to the file the read inspected: one replaced after that read — by the old rule's file for
+// another task — is refused as a different file, and the recognizable foreign file is refused even when it is the one
+// the claim was asked against. Either way the file is left as it is and Upload still refuses it.
+test("a stale Keep cannot claim another task's old-naming-rule file", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = join(root, ".agents", "tasks", "alice-api-1.md"), args = { root, file: "alice-api-1.md", id: "SOL:document:alice/api#1", github: "alice/api#1", on: null };
+    // An untellable draft, read, and then replaced by the old rule's file for bob/alice-api#1 before Keep is run.
+    wrote(root, "alice-api-1.md", "# my own notes\n\nprivate\n");
+    const read = ask("docread", { doc: { parent: "alice", title: "api#1" }, ...args, heading: "alice/api#1: t" });
+    assert.equal(read.out.unknown, true);
+    const bob = "# bob/alice-api#1: Bob's thing\n\nbob's draft\n";
+    writeFileSync(file, bob);
+    // The inspected version is no longer there: refused, and no claim is written.
+    assert.deepEqual(ask("docclaim", { ...args, expect: read.out.cacheText }).out, { claimed: false, changed: true });
+    assert.equal(readFileSync(file, "utf8"), bob);
+    // Even asked against the file that is there now, a recognizable foreign file is never claimed.
+    assert.deepEqual(ask("docclaim", { ...args, expect: bob }).out, { claimed: false, legacy: true });
+    assert.equal(readFileSync(file, "utf8"), bob);
+    // And the read and Upload still treat it as another task's.
+    assert.equal(ask("docread", { doc: { parent: "alice", title: "api#1" }, ...args, heading: "alice/api#1: t" }).out.legacy, true);
+    assert.deepEqual(ask("docupload", { doc: { parent: "alice", title: "api#1" }, ...args, heading: "alice/api#1: t" }).out,
+      { doc: null, added: false, why: "legacy" });
+    assert.equal(linear().documents[1].content, "alice's notes\n");
+  });
+});
+
+// File mode with documents off: the owner-qualified path can hold the old naming rule's file for another task, and Open
+// notes does not open it (nothing in it is shown as this task's notes either), while it is left exactly as it is. A file
+// whose title line names this task is opened as always.
+test("file mode does not open the old naming rule's file for another task", () => {
+  withApp(SETTINGS, TEAM, ({ ask, root }) => {
+    const old = "# bob/alice-api#1: Bob's thing\n\nbob's draft\n";
+    wrote(root, "alice-api-1.md", old);
+    const said = ask("notes", { root, file: "alice-api-1.md", heading: "alice/api#1: t", github: "alice/api#1", on: null });
+    assert.equal(said.code, 0);
+    assert.equal(said.out.file, join(root, ".agents", "tasks", "alice-api-1.md"));
+    assert.match(said.out.foreign, /another task by the naming rule/);
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "alice-api-1.md"), "utf8"), old);
+    // This task's own title line opens its file as before.
+    wrote(root, "bob-alice-api-1.md", "# bob/alice-api#1: t\n\nbob's notes\n");
+    assert.deepEqual(ask("notes", { root, file: "bob-alice-api-1.md", heading: "bob/alice-api#1: t", github: "bob/alice-api#1", on: null }).out,
+      { file: join(root, ".agents", "tasks", "bob-alice-api-1.md") });
   });
 });
 

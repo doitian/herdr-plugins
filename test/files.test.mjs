@@ -1,8 +1,29 @@
+// A GitHub task's file name carries its owner, and the path an older `<repo>-<number>.md` rule used can be the same one:
+// the generated title line says whose an unmarked file is, and the first paint shows only this task's own.
+test("an unmarked GitHub file is told apart by its title line before Linear answers", () => {
+  const own = "# alice/api#1: Fix it\n\nnotes\n", foreign = "# bob/alice-api#1: Other\n\ntheirs\n", plain = "# my notes\n\nprivate\n";
+  assert.equal(unmarkedKind(own, "alice/api#1"), "own");
+  assert.equal(unmarkedKind(foreign, "alice/api#1"), "foreign");
+  assert.equal(unmarkedKind(plain, "alice/api#1"), "unknown");
+  // No GitHub task, no rule: a Linear or terminal file is what it always was.
+  assert.equal(unmarkedKind(own, ""), null);
+  assert.equal(unmarkedKind(null, "alice/api#1"), null);
+  // The first paint: an own-title file from disk at once, a foreign or untellable one not until the read says.
+  assert.equal(firstPaintFile(own, null, "alice/api#1"), own);
+  assert.equal(firstPaintFile(foreign, null, "alice/api#1"), null);
+  assert.equal(firstPaintFile(plain, null, "alice/api#1"), null);
+  // A marked file is shown as before; another notes' mark is not.
+  assert.equal(firstPaintFile(foreign, { id: "d2" }, "alice/api#1"), foreign);
+  assert.equal(firstPaintFile(foreign, { lookup: "other" }, "alice/api#1", false), null);
+  assert.equal(firstPaintFile(plain, null, ""), plain);
+  assert.equal(cacheMarkFile("alice-api-1.md"), ".doc/alice-api-1.md.json");
+});
+
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };

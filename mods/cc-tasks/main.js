@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile } from "./files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind } from "./files.js";
 import { docLabel, nameOfMachine, notesFrom, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -575,12 +575,16 @@ export default class Tasks extends View {
           : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, error: null,
             conflict: Boolean(docRead.conflict), gone: Boolean(docRead.gone) || Boolean(docRead.missing && had?.url),
             missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null,
-            legacy: Boolean(docRead.legacy), unknown: Boolean(docRead.unknown), reading: false, local };
+            legacy: Boolean(docRead.legacy), unknown: Boolean(docRead.unknown), cacheText: docRead.cacheText ?? null,
+            reading: false, local };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
         const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-        next = { dir, on, src, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
+        // The owner-qualified path can hold an old naming rule's file for another task: it is left as it is, and not
+        // shown as this task's notes.
+        const foreign = md !== null && unmarkedKind(md, n.github) === "foreign";
+        next = { dir, on, src, legacy: foreign, notes: foreign ? "" : notesBody(old === null ? md : keptNotes(old, n.terminal)) };
       } else {
         next = { dir, on, src, notes: "" };
       }
@@ -625,15 +629,12 @@ export default class Tasks extends View {
       readTextFile(`${dir}/${n.file}`, { on }).catch(() => null),
       readTextFile(`${dir}/${cacheMarkFile(n.file)}`, { on }).catch(() => null),
     ]);
-    if (text === null) return null;
     let cache = null;
     try { cache = mark ? JSON.parse(mark) : null; } catch { cache = null; }
-    if (cache?.lookup && cache.lookup !== filesId(n)) return null;
     // A GitHub task's unmarked file may be one the naming rule this change replaces made for another task, at a path
-    // the two rules share: whose it is is not guessed at here, and the read says (own, foreign or unknown) before
-    // anything is shown.
-    if (n.github && !cache) return null;
-    return text;
+    // the two rules share. The same classifier the read uses says whether the file names this task: only then is it
+    // shown before Linear answers — a foreign or untellable one waits for the read.
+    return firstPaintFile(text, cache, n.github, !cache?.lookup || cache.lookup === filesId(n));
   }
 
   // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here, with the file they are cached in: the
@@ -713,7 +714,11 @@ export default class Tasks extends View {
   // The Notes section's word that an unmarked file at a GitHub task's path is its own, where the old naming rule and the
   // new one can share that path: nothing in the file changes, the claim is recorded, and the read that follows shows it.
   claim(cx, n) {
-    return this.script(cx, n, "docclaim", { id: filesId(n), root: n.root, file: n.file, on: n.machine ?? null }, 30_000);
+    const id = filesId(n);
+    // The file the read inspected is what the claim is bound to: one written since is not it, and a recognizable old
+    // naming rule file for another task is refused by the command itself, however stale this click is.
+    return this.script(cx, n, "docclaim", { id, root: n.root, file: n.file, github: n.github,
+      expect: this.files[id]?.cacheText ?? null, on: n.machine ?? null }, 30_000);
   }
 
   // A document the notes have, kept under the notes it was made for before they are read again: the row names its
