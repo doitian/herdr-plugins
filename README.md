@@ -54,7 +54,8 @@ space (`n`), New worktree (`w`) and Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
 left alone by the other apps and the menu's own keys.
 
-Three entries in `mods/cc-new-menu/plannotator.js` — Review (`v`), Open (`i`) and Last (`l`) — run
+Three entries in `mods/cc-new-menu/plannotator.js` — Review (`v`), Open (`i`) and Last (`l`), each with the same
+glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run
 `plannotator-tui hc review --pick`, `hc open` and `hc last`, each with `--terminal <id>`, where the id is the terminal
 that was active when the menu opened: the review lands in the terminal you were reading, not in the tab the menu
 starts. The id is written into the command as the menu opens, not left as `${HC_TERMINAL_ID}`, which in that new tab

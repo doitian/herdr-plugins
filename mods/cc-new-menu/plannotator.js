@@ -5,6 +5,9 @@
 // the tab's shell as words rather than as text it would expand.
 
 export const PROGRAM = "plannotator-tui";
+// The program's own glyph in the menu's row, as the apps carry theirs: Lucide's message-square-text, for the notes a
+// review leaves on a document. The same on all three rows, which are one program's commands.
+export const ICON = "mods/cc-new-menu/icons/plannotator.svg";
 
 export const PLANNOTATOR = [
   { action: "review", letter: "v", name: "Review", args: ["review", "--pick"] },

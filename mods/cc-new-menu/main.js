@@ -8,7 +8,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, window as appWindow, settings } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
-import { PLANNOTATOR, plannotatorArgv, terminalAt } from "./plannotator.js";
+import { ICON, PLANNOTATOR, plannotatorArgv, terminalAt } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
@@ -117,8 +117,8 @@ export default class NewMenu extends View {
       // id of the tab it starts in.
       .when(Boolean(this.terminal), (el) => el
         .child(heading("PLANNOTATOR"))
-        .children(PLANNOTATOR.map((p) => this.row(`plannotator-${p.action}`, div().w(14), p.name, p.letter,
-          () => start(plannotatorArgv(p.action, this.terminal))))))
+        .children(PLANNOTATOR.map((p) => this.row(`plannotator-${p.action}`, svg(ICON).size(14).text_color(t.foreground),
+          p.name, p.letter, () => start(plannotatorArgv(p.action, this.terminal))))))
       .when(this.failed || this.known.length === 0, (el) => el.child(div().px(9).py(6).text_color(t.dim)
         .child(this.failed ? "Could not check installed programs" : "Checking installed programs\u2026")))
       .child(div().flex_1())
