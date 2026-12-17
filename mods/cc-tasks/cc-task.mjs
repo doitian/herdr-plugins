@@ -198,8 +198,12 @@ const docMark = (dir, file) => join(dir, ".doc", `${file}.json`);
 // has none of its own — and the write is published only while all of it is still what is there. The folders, the notes
 // folder's git exclude and the text written aside are all done before that check, and one publisher at a time holds the
 // lock beside the cache, so the place checked is the place published: everything slow is out of the window between them.
-// A cache made where no file was is linked into place, never over a file that appeared meanwhile. `ok` says whether the
-// write was published at all, which is false when the place changed under the read or another publisher had it.
+// A cache made where no file was is linked into place, never over a file that appeared meanwhile, and its mark goes
+// down before the notes do: ownership is what says whose cache the text is, so a first publication caught between its
+// two steps — or one whose file step failed — is owned and never read as an unmarked draft by another task. A place
+// already marked keeps the other order, text then mark: the pair is owned already, and that window is only its own.
+// `ok` says whether the write was published at all, which is false when the place changed under the read or another
+// publisher had it.
 function docWrite({ root, file, terminal, legacy, text = null, cache = null, expect = null }) {
   if (!root || !file) return { ok: false, written: false };
   const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
@@ -228,6 +232,10 @@ function docWrite({ root, file, terminal, legacy, text = null, cache = null, exp
     const kept = terminal && legacy && now === null ? keptSection(join(dir, legacy), terminal) : "";
     if (expect && (now !== (expect.text ?? null) || JSON.stringify(had) !== JSON.stringify(expect.cache ?? null)
       || (expect.kept !== undefined && kept !== expect.kept))) return { ok: false, written: false };
+    if (asideMark && had === null) {
+      renameSync(asideMark, mark);
+      asideMark = null;
+    }
     if (asideText) {
       if (now === null) { if (!linkNew(asideText, path)) return { ok: false, written: false }; }
       else renameSync(asideText, path);

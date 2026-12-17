@@ -411,6 +411,67 @@ test("a cache generated for other notes is left alone, and its task's notes are 
   });
 });
 
+// A first publication puts its mark down before the notes themselves: a cache caught between the two steps is owned, so
+// another task's Upload sees a foreign cache and sends nothing of it, and the place is its own task's to finish.
+test("a first publication is owned before its notes appear, and another task cannot upload them", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "bob", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:03.000Z" },
+    { id: "d4", title: "api#1", content: "bob's notes\n", team: "SOL", parentId: "d3", createdAt: "2026-01-01T00:00:04.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = join(root, ".agents", "tasks", "api-1.md"), mark = join(root, ".agents", "tasks", ".doc", "api-1.md.json");
+    const args = (parent, id) => ({ doc: { parent, title: "api#1" }, id, root, file: "api-1.md", heading: "api#1", on: null });
+    // A directory where Alice's notes go: her first read publishes the mark, and its file step cannot follow.
+    mkdirSync(file, { recursive: true });
+    const alice = ask("docread", args("alice", "SOL:document:alice/api#1"));
+    assert.equal(alice.code, 0);
+    assert.equal(alice.out.wrote, false);
+    // The mark is there, naming Alice's notes, and the notes are not yet a file.
+    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:document:alice/api#1");
+    // Bob's Upload sends nothing of Alice's, and his document is untouched.
+    assert.deepEqual(ask("docupload", args("bob", "SOL:document:bob/api#1")).out, { doc: null, added: false, why: "foreign" });
+    assert.equal(linear().documents[3].content, "bob's notes\n");
+    // Alice's own Upload has no file to send either: her notes are in the mark, not on disk.
+    assert.deepEqual(ask("docupload", args("alice", "SOL:document:alice/api#1")).out, { doc: null, added: false, why: "empty" });
+    // The place freed, her next read finishes the publication.
+    rmSync(file, { recursive: true, force: true });
+    const again = ask("docread", args("alice", "SOL:document:alice/api#1"));
+    assert.equal(again.out.wrote, true);
+    assert.equal(readFileSync(file, "utf8"), "# api#1\n\nalice's notes\n");
+  });
+});
+
+// A first publication whose mark cannot be written leaves no notes file at all — there is never generated text without
+// its owner — so another task cannot take it for a draft, and the notes are still returned from Linear.
+test("a first publication whose mark fails leaves no notes file", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "bob", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:03.000Z" },
+    { id: "d4", title: "api#1", content: "bob's notes\n", team: "SOL", parentId: "d3", createdAt: "2026-01-01T00:00:04.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = join(root, ".agents", "tasks", "api-1.md"), mark = join(root, ".agents", "tasks", ".doc", "api-1.md.json");
+    const args = (parent, id) => ({ doc: { parent, title: "api#1" }, id, root, file: "api-1.md", heading: "api#1", on: null });
+    // A directory where Alice's mark goes: the mark write fails before the notes are made.
+    mkdirSync(mark, { recursive: true });
+    const alice = ask("docread", args("alice", "SOL:document:alice/api#1"));
+    assert.equal(alice.code, 0);
+    assert.equal(alice.out.text, "# api#1\n\nalice's notes\n");
+    assert.ok(alice.out.cacheError);
+    // No notes file was left behind, so Bob's Upload finds no draft, and his document is untouched.
+    assert.equal(existsSync(file), false);
+    assert.deepEqual(ask("docupload", args("bob", "SOL:document:bob/api#1")).out, { doc: null, added: false, why: "empty" });
+    assert.equal(linear().documents[3].content, "bob's notes\n");
+    // The mark's place freed, the next read makes both.
+    rmSync(mark, { recursive: true, force: true });
+    assert.equal(ask("docread", args("alice", "SOL:document:alice/api#1")).out.wrote, true);
+    assert.equal(readFileSync(file, "utf8"), "# api#1\n\nalice's notes\n");
+  });
+});
+
 // A cache of other notes that someone has written in since is neither shown to this task nor written over — nor uploaded
 // into its document: the notes belong to the task whose cache they are.
 test("a foreign cache written in since is not shown, written over or uploaded", () => {
