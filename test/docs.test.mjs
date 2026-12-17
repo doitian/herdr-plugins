@@ -238,20 +238,43 @@ test("an upload's text is the notes file without its title, its CRLF and the bla
     assert.equal(uploadBody(text), "", JSON.stringify(text));
   // Only the first line is a title to drop: a heading further down is the notes'.
   assert.equal(uploadBody("# T\n\n# Not a title\n\nbody\n"), "# Not a title\n\nbody");
+  // Lines end in LF and nothing of the last line goes with the blank lines after it: the two spaces an indented code
+  // block's last line ends with are Markdown's hard break.
+  assert.equal(uploadBody("body\r\n\r\n    code  \r\n"), "body\n\n    code  ");
 });
 
-// What is appended: a blank line between what was there and what arrives, and no empty space at either end. Compared as
-// Markdown shapes text, since Linear hands a document back in its own shape.
-test("an upload is appended after one blank line, and the same notes are not appended twice", () => {
+// A section of a space's old file has no title line of its own — the heading that named it was cut off with the
+// wrapper — so its first heading is the notes', and the whole of a section that is one heading is notes to upload.
+test("a section's own heading is part of its notes", () => {
+  assert.equal(uploadBody("# Release caveat\n\nBody\n", { title: false }), "# Release caveat\n\nBody");
+  assert.equal(uploadBody("# Release caveat\n", { title: false }), "# Release caveat");
+  assert.equal(uploadBody("\n\n# Release caveat\n\nBody\n", { title: false }), "# Release caveat\n\nBody");
+  assert.equal(uploadBody("# Release caveat\n", { title: true }), "");
+});
+
+// What is appended: a blank line between what was there and what arrives, and no blank lines after it. The document's
+// last line is left as it was written, hard break and all.
+test("an upload is appended after one blank line, its last line left as it was", () => {
   assert.equal(withUpload("", "body"), "body\n");
   assert.equal(withUpload("earlier\n\n", "body"), "earlier\n\nbody\n");
   assert.equal(withUpload("earlier", "body"), "earlier\n\nbody\n");
+  assert.equal(withUpload("Example:\n\n    line with trailing spaces  \n", "body"), "Example:\n\n    line with trailing spaces  \n\nbody\n");
+});
+
+// A second click with a file nobody changed writes nothing, and the notes have to stand on their own in the document:
+// a paragraph that merely ends in the same words, or the same words without the hard break the notes carry, is a
+// different text and is appended.
+test("the same notes are not appended twice", () => {
   assert.ok(alreadyUploaded("earlier\n\nbody\n", "body"));
   assert.ok(alreadyUploaded("body", "body"));
-  // Linear's own shape of the same text is the same text: trailing spaces and extra blank lines between paragraphs.
+  // What Linear leaves off the end of a document is no difference: blank lines, line endings, spaces after them.
   assert.ok(alreadyUploaded("earlier\n\n\r\nbody   \n\n", "body"));
   assert.ok(!alreadyUploaded("earlier\n\nbody\n\nmore\n", "body"));
-  // A document ending in the same letters is not ending in the same notes: the match starts a line of its own.
+  // A line boundary is not the append boundary: these notes begin a paragraph of their own, after a blank line.
+  assert.ok(!alreadyUploaded("Previously reviewed:\nship Friday\n", "ship Friday"));
+  // Two spaces before a line's end are a hard break: adding one makes other notes.
+  assert.ok(!alreadyUploaded("earlier\n\nline\nnext\n", "line  \nnext"));
+  // A document ending in the same letters is not ending in the same notes.
   assert.ok(!alreadyUploaded("not done\n", "done"));
   assert.ok(!alreadyUploaded("", "body"));
   assert.ok(!alreadyUploaded("body\n", ""));

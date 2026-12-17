@@ -176,14 +176,15 @@ function writeNew(file, text) {
   try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
 }
 
-// A task's local notes file as it reads now: the file itself, or the section a space's old file kept for the terminal,
-// and nothing while there is neither. Its data are readable on another machine (`notesfile` in DATA, asked with `at`),
-// since the file is that machine's: the Notes section's Upload reads it where it is rather than carrying its text here.
+// A task's local notes file as it reads now, and whether it is the whole file (`title`: its first line is the title the
+// document already has) or the section a space's old file kept for the terminal, whose headings are the notes' own.
+// Nothing while there is neither. Its data are readable on another machine (`notesfile` in DATA, asked with `at`), since
+// the file is that machine's: the Notes section's Upload reads it where it is rather than carrying its text here.
 function notesText({ root, file, terminal, legacy }) {
-  if (!root) return "";
+  if (!root) return { text: "", title: true };
   const dir = join(root, ".agents", "tasks"), path = join(dir, file);
-  if (isFile(path)) return readFileSync(path, "utf8");
-  return terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
+  if (isFile(path)) return { text: readFileSync(path, "utf8"), title: true };
+  return { text: terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "", title: false };
 }
 
 // What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own: that
@@ -392,7 +393,7 @@ function context({ root, key, file, terminal, legacy, text }) {
   // An agent outside a git repo has no summary kept anywhere: only the notes it was asked to summarize, if any.
   if (!root) return { prev: null, notes: String(text ?? "").slice(0, 4000), notesFile: null };
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  const notes = typeof text === "string" ? text : notesText({ root, file, terminal, legacy });
+  const notes = typeof text === "string" ? text : notesText({ root, file, terminal, legacy }).text;
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
@@ -759,8 +760,8 @@ async function docUpload(t) {
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to upload it there.`);
-  const text = t.on ? at(t.on, "notesfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy }) : notesText(t);
-  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text, team: linear.team });
+  const local = t.on ? at(t.on, "notesfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy }) : notesText(t);
+  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text: local?.text ?? "", title: local?.title !== false, team: linear.team });
   const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
   console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
 }

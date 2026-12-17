@@ -37,6 +37,13 @@ const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : 
 // An agent outside a git repo has no folder to keep a file or a summary in: its notes can still be a Linear document,
 // and are cached under the document's own identity (files.js), not under a file name two tasks can share.
 const filesId = (n) => notesCacheId(n, docOn(), docTeam());
+// Where the notes file a document's notes came from would be, keyed by everything that decides it: the machine, the
+// checkout and the file, and the space's old file a terminal's section is read from. The notes are cached under their
+// document's identity, which does not change when that place does — an issue that gains a lead agent, a lead that moves
+// to another checkout or machine, a terminal whose own file name is another — so this is what tells a read apart.
+const localSrc = (n) => (n?.root
+  ? `${n.machine ?? ""}:${n.root}/.agents/tasks/${n.file}:${n.legacy ?? ""}:${n.terminal ?? ""}`
+  : "");
 // What the notes picker leaves for the panel: a popup has no Properties row to report in and no cache to hold a
 // document in, so a document it made, and the words the row that asked for it says, are left here for the panel to take
 // (shared, so every view re-renders on it).
@@ -531,10 +538,13 @@ export default class Tasks extends View {
     // notes into documents is stale too. A document the notes picker made in its own view is taken here first: it is
     // this task's notes now, and the read below is the one that shows them.
     this.tookMade(cx, n);
-    const id = filesId(n), on = n.machine ?? null, had = this.files[id];
-    if (had && !had.stale && Boolean(had.doc) === Boolean(doc)) return had;
+    const id = filesId(n), on = n.machine ?? null, had = this.files[id], src = doc ? localSrc(n) : "";
+    if (had && !had.stale && Boolean(had.doc) === Boolean(doc) && had.src === src) return had;
     const read = opened(this.reads, id);
-    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false };
+    // Where the local file is read from can move under the document's identity: what was read there says nothing of what
+    // this place holds, so it is dropped until the read below answers rather than offering an upload of another file.
+    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src,
+      ...(doc && had?.src !== src ? { local: null } : {}) };
     cx.spawn(async (cx) => {
       let next;
       // A read that failed keeps the notes it last had, with what went wrong beside them; a document cleared in Linear
@@ -596,16 +606,17 @@ export default class Tasks extends View {
     return made?.doc ? { text: made.doc.text ?? "", url: made.doc.url ?? null } : null;
   }
 
-  // The notes file a task kept before its notes went to Linear, read where it is: the Notes section's Upload offers
-  // itself while there is one to send, and nothing is uploaded without the click that reads it again. A terminal whose
-  // notes were still a section of its space's old file has them there, as a file's task does (keptNotes).
+  // The notes file a task kept before its notes went to Linear, read where it is: `{ text, title }`, `title` whether the
+  // text is the whole file, whose first line is the title the document already has, or the section a space's old file
+  // kept for the terminal, whose headings are the notes' own. The Notes section's Upload offers itself while there is
+  // notes to send, and nothing is uploaded without the click that reads them again.
   async localNotes(n) {
     if (!n.root) return null;
     const dir = `${n.root}/.agents/tasks`, on = n.machine ?? null;
     const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
-    if (md !== null) return md;
+    if (md !== null) return { text: md, title: true };
     const old = n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-    return old === null ? null : keptNotes(old, n.terminal);
+    return old === null ? null : { text: keptNotes(old, n.terminal), title: false };
   }
 
   // The notes as a line to paste into an agent's terminal, which is where the task's work is done. The clipboard is
@@ -646,8 +657,11 @@ export default class Tasks extends View {
 
   // The Notes section's Upload: the notes file, read by `cc-task.mjs docupload` where the file is — another computer's
   // too — and written into the task's document, appended to what it holds and into a new document when Linear has none.
-  // Only a click runs this: opening a task or its Notes uploads nothing, and the file is left as it is.
+  // Only a click runs this: opening a task or its Notes uploads nothing, and the file is left as it is. The answer is
+  // said in the notes' body, so the section is opened first when it is folded away: a write whose result cannot be seen
+  // is no better than no result.
   upload(cx, n) {
+    if (this.closed.notes) { this.closed.notes = false; localStorage.setItem("closed", JSON.stringify(this.closed)); }
     const team = docTeam();
     return this.script(cx, n, "docupload", { doc: n.doc, root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy,
       on: n.machine ?? null, ...(team ? { team } : {}) }, 120_000, { upload: true, team });
@@ -1711,9 +1725,9 @@ export default class Tasks extends View {
     const making = busy === "create", uploading = busy === "docupload";
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
     const canSum = Boolean(n?.root);
-    // Whether there is a local notes file to send into Linear: a document's notes with the file they came from still
-    // beside them, which is the Notes section's Upload.
-    const upBody = docs ? uploadBody(files?.local) : "";
+    // Whether there is notes to send into Linear: a document's notes with the file they came from still beside them,
+    // which is the Notes section's Upload.
+    const upBody = docs && files?.local ? uploadBody(files.local.text, { title: files.local.title }) : "";
     // A notice names the command that left it, and is shown at the row or under the section that command is in: the
     // notes' row is where the prompt is copied from and where the document is made, so both are reported there, and an
     // Upload's words are said in the Notes section it was clicked from.

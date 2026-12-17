@@ -281,13 +281,21 @@ test("an upload appends the local notes to the document the task has, and makes 
 });
 
 // A terminal whose notes were still a section of its space's old file has them there, as a file-backed task's notes are
-// read: the section comes up, and no file of its own is made for it here.
+// read: the section comes up, and no file of its own is made for it here. What it opens with is the notes' own heading,
+// not a title the file gave it — the heading that named the section was cut off with the wrapper — so it is uploaded.
 test("an upload reads the notes a space's old file kept for the terminal", () => {
   withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
-    wrote(root, "api.md", "# api\r\n\r\n## t42\r\n\r\nmine\r\n\r\n## t7\r\n\r\nnot mine\r\n");
-    const made = ask("docupload", { doc: { parent: "api", title: "t42" }, root, file: "api-t42.md", terminal: "t42", legacy: "api.md", on: null });
-    assert.equal(made.code, 0);
-    assert.equal(linear().documents.find((d) => d.title === "t42").content, "mine\n");
+    wrote(root, "api.md", "# api\r\n\r\n## t42\r\n\r\nmine\r\n\r\n## t7\r\n\r\nnot mine\r\n"
+      + "\r\n## t8\r\n\r\n# Release caveat\r\n\r\nBody\r\n\r\n## t9\r\n\r\n# Only a heading\r\n");
+    const section = (title, terminal) => ask("docupload", { doc: { parent: "api", title }, root, file: `api-${terminal}.md`, terminal, legacy: "api.md", on: null });
+    assert.equal(section("t42", "t42").out.doc.title, "t42");
+    let content = (title) => linear().documents.find((d) => d.title === title)?.content;
+    assert.equal(content("t42"), "mine\n");
+    // The section's own first heading is part of its notes, and one that is only a heading is notes all the same.
+    assert.equal(section("t8", "t8").out.added, true);
+    assert.equal(content("t8"), "# Release caveat\n\nBody\n");
+    assert.equal(section("t9", "t9").out.added, true);
+    assert.equal(content("t9"), "# Only a heading\n");
     assert.ok(!existsSync(join(root, ".agents", "tasks", "api-t42.md")));
   });
 });

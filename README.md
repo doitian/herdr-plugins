@@ -445,13 +445,16 @@ or a document the API key can't see, and Linear being unreachable. Turning the s
 `.agents/tasks/` where they are, and turns them off: the panel reads documents from then on. Turning it off reads the
 files again, and the documents stay in Linear. While its notes file is still there — or the section a space's old file
 kept for the terminal — the Notes section offers **Upload**, which sends those notes into the document: appended to the
-end of the one the task has, and into a new one where the hierarchy above puts it when it has none. The title line the
-file opens with is not sent, since the document is titled already, and neither are the blank lines at either end; a
-file holding nothing else has nothing to upload, and offers no Upload.
-A blank line separates the notes from what the document held, and a second click with a file nobody changed adds nothing
-— the document already ends with those notes — so a repeat does not append the same text twice; a file edited since is
-appended as it now reads. The file is left where it is, with the document holding its notes from then on. What it did is
-said under the notes, where the action is: uploaded, nothing to upload, or what Linear or the setting got wrong. A new
+end of the one the task has, and into a new one where the hierarchy above puts it when it has none. The title line a
+whole notes file opens with is not sent, since the document is titled already, and neither are the blank lines at either
+end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes. A file
+holding nothing but its title has nothing to upload, and offers no Upload.
+A blank line separates the notes from what the document held, and the document's last line is left as it was written. A
+second click with a file nobody changed adds nothing — the document already ends with those notes, standing on their own
+after a blank line, so a paragraph that merely ends in the same words has not got them — and a repeat therefore does not
+append the same text twice; a file edited since is appended as it now reads. The file is left where it is, with the
+document holding its notes from then on. What it did is said under the notes, where the action is — the section opens
+itself when it was folded away — as uploaded, nothing to upload, or what Linear or the setting got wrong. A new
 document carries its notes in the same request that makes it, and an append is one write, so a failed upload leaves no
 half-written notes — at most the organization's document, made empty for them to go under, as **Open in Linear** would
 leave it. An edit made in Linear between the read the click makes and that write is lost, as it is to anyone who reads
