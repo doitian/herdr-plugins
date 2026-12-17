@@ -23,6 +23,11 @@ export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit 
         ...(from ? { from } : {}), on: n.machine ?? null }
       : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
 
+// Where the mark beside a document's cache file is: what the last refresh or upload left there, so that a refresh can
+// tell the file it wrote from notes written in it since, and a path two tasks' notes files share can say whose cache it
+// is. `.agents/tasks/` is kept out of git, mark and all.
+export const cacheMarkFile = (file) => `.doc/${file}.json`;
+
 // Whether the notes the panel kept are the ones a read would show, so that the read can be skipped: the same provider — a
 // file's notes read while the settings moved them into documents are not the document's — read from the same place. The
 // place is the document's alone (`src`, the machine and path its local file would be at, main.js's localSrc): a lead
@@ -136,7 +141,10 @@ export const uploadAnswer = ({ answer = null, error = null } = {}) => {
   if (error) return { doc: answer?.doc ?? null, text: error, error };
   if (answer?.added) return { doc: answer.doc ?? null, text: "Uploaded into Linear.", error: null };
   return { doc: answer?.doc ?? null, error: null,
-    text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload." : "Nothing to upload: the notes file is empty." };
+    text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload."
+      : answer?.why === "cached" ? "This file is the document's own cache, with no notes of yours in it since: nothing to upload."
+      : answer?.why === "foreign" ? "This file is the cache of another task's notes, whose file name it shares: nothing to upload."
+      : "Nothing to upload: the notes file is empty." };
 };
 
 // Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are

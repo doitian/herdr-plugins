@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
-  busyNotes, pickerDocIsCurrent } from "./files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile } from "./files.js";
 import { docLabel, nameOfMachine, notesFrom, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -574,7 +574,7 @@ export default class Tasks extends View {
           ? { ...this.files[id], error: docRead.error, reading: false, local }
           : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, error: null,
             conflict: Boolean(docRead.conflict), gone: Boolean(docRead.gone) || Boolean(docRead.missing && had?.url),
-            missing: Boolean(docRead.missing), reading: false, local };
+            missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null, reading: false, local };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
@@ -614,11 +614,20 @@ export default class Tasks extends View {
   }
 
   // The notes file a document's notes are cached in, read where it is and before Linear is asked: the section's first
-  // paint comes from here, with no network call in it. A terminal's notes still in its space's old file are not this
-  // cache: what is shown first is the file the document's read refreshes.
+  // paint comes from here, with no network call in it. A generated cache that names other notes — two tasks whose notes
+  // files share a name — is not this task's notes, and is not shown. A terminal's notes still in its space's old file
+  // are not this cache either: what is shown first is the file the document's read refreshes.
   async cachedNotes(n) {
     if (!n.root) return null;
-    return readTextFile(`${n.root}/.agents/tasks/${n.file}`, { on: n.machine ?? null }).catch(() => null);
+    const dir = `${n.root}/.agents/tasks`, on = n.machine ?? null;
+    const [text, mark] = await Promise.all([
+      readTextFile(`${dir}/${n.file}`, { on }).catch(() => null),
+      readTextFile(`${dir}/${cacheMarkFile(n.file)}`, { on }).catch(() => null),
+    ]);
+    if (text === null) return null;
+    let cache = null;
+    try { cache = mark ? JSON.parse(mark) : null; } catch { cache = null; }
+    return cache?.lookup && cache.lookup !== filesId(n) ? null : text;
   }
 
   // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here, with the file they are cached in: the
@@ -626,7 +635,8 @@ export default class Tasks extends View {
   // document is written). The answer says what the section shows (`text`), and whether the read wrote the cache file,
   // left the user's own notes in it (`conflict`), found the document gone, or found none at all.
   async readDoc(doc, n) {
-    const r = await taskScript("docread", { doc, root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null }, { timeout: 60_000 })
+    const r = await taskScript("docread", { doc, id: filesId(n), root: n.root, file: n.file, heading: n.heading,
+      terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null }, { timeout: 60_000 })
       .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
     const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "Notes failed").trim().split("\n").pop();
     if (r.code !== 0) return { error: said };
@@ -690,8 +700,8 @@ export default class Tasks extends View {
   upload(cx, n) {
     if (this.closed.notes) { this.closed.notes = false; localStorage.setItem("closed", JSON.stringify(this.closed)); }
     const team = docTeam();
-    return this.script(cx, n, "docupload", { doc: n.doc, root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy,
-      on: n.machine ?? null, ...(team ? { team } : {}) }, 120_000, { upload: true, team });
+    return this.script(cx, n, "docupload", { doc: n.doc, id: filesId(n), root: n.root, file: n.file, heading: n.heading,
+      terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null, ...(team ? { team } : {}) }, 120_000, { upload: true, team });
   }
 
   // A document the notes have, kept under the notes it was made for before they are read again: the row names its
@@ -2007,6 +2017,8 @@ export default class Tasks extends View {
           ...(files?.error ? [div().text_size(11.5).text_color(t.blocked).child(files.error)] : []),
           ...(files?.gone ? [div().text_size(11.5).text_color(t.working).child("The document is no longer in Linear. Open in Linear makes a new one.")] : []),
           ...(files?.conflict ? [div().text_size(11.5).text_color(t.working).child("This file and its Linear document have both changed: the file is left as you wrote it, and Upload appends it to the document.")] : []),
+          // The document read, but its cache file could not be written: the notes are still here, and the cache says so.
+          ...(files?.cacheError ? [div().text_size(11.5).text_color(t.working).child(`The notes could not be cached in ${n?.file}: ${files.cacheError}`)] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,

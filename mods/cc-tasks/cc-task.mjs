@@ -190,20 +190,26 @@ function notesText({ root, file, terminal, legacy }) {
 }
 
 // The notes file a document's notes are cached in, and what the last refresh or upload put there (`notesFrom`'s mark),
-// read where the file is: another machine's notes are read there, as its notes file is read for an upload.
-function docFile({ root, file }) {
-  if (!root || !file) return { text: null, cache: null };
-  const dir = join(root, ".agents", "tasks");
-  return { text: isFile(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null, cache: readJson(docMark(dir, file)) };
+// read where the file is: another machine's notes are read there, as its notes file is read for an upload. `kept` is the
+// notes a space's old file still holds for this terminal while it has no file of its own: a draft the cache must not hide.
+function docFile({ root, file, terminal, legacy }) {
+  if (!root || !file) return { text: null, cache: null, kept: "" };
+  const dir = join(root, ".agents", "tasks"), path = join(dir, file), mine = isFile(path);
+  return { text: mine ? readFileSync(path, "utf8") : null, cache: readJson(docMark(dir, file)),
+    kept: !mine && terminal && legacy ? keptSection(join(dir, legacy), terminal) : "" };
 }
 const docMark = (dir, file) => join(dir, ".doc", `${file}.json`);
 
 // What a document's read gives its cache, written where the file is: the notes file as it now reads (`text`, null to
-// keep it as it is) and the mark beside it, the document and the notes it was last brought into step with. The notes
-// folder is kept out of git as a file-backed task's is, since this may be the first thing to make it in a repo.
-function docWrite({ root, file, text = null, cache = null }) {
-  if (!root || !file) return { written: false };
-  const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file);
+// keep it as it is) and the mark beside it, the document and the notes it was last brought into step with. `expect` is
+// the file and mark the read planned against: the write is published only while they are still what is there, so an edit
+// saved — or a newer read or Upload that landed — while the document was being read is not written over. `ok` says
+// whether it was published at all, which is false when the place changed under the read.
+function docWrite({ root, file, text = null, cache = null, expect = null }) {
+  if (!root || !file) return { ok: false, written: false };
+  const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
+  const now = isFile(path) ? readFileSync(path, "utf8") : null, had = readJson(mark);
+  if (expect && (now !== (expect.text ?? null) || JSON.stringify(had) !== JSON.stringify(expect.cache ?? null))) return { ok: false, written: false };
   mkdirSync(dirname(mark), { recursive: true });
   ensureIgnored(root);
   // Written aside and renamed into place, as the whole file at once: two reads of the same notes may land together, and
@@ -213,9 +219,9 @@ function docWrite({ root, file, text = null, cache = null }) {
     writeFileSync(aside, body);
     renameSync(aside, path);
   };
-  if (text !== null) publish(join(dir, file), text);
+  if (text !== null) publish(path, text);
   if (cache) publish(mark, `${JSON.stringify(cache)}\n`);
-  return { written: text !== null };
+  return { ok: true, written: text !== null };
 }
 
 // What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own, exactly
@@ -785,39 +791,92 @@ async function notes(t) {
 
 // The notes as Linear has them, for the panel to show, and the notes' cache file brought up to date: the file is the
 // notes, read from disk first by the panel, and refreshed from the document here while it is still what the last refresh
-// put there (`notesFrom`). The answer's `text` is what the section shows — the file's notes while they are the user's,
-// the document's when the file was refreshed — and a file and document that both changed since they last matched is a
-// `conflict`, the file left as the user wrote it for Upload to send. Nothing is made here.
+// put there (`notesFrom`). The document is read first and the file after it, so a save made while Linear is answering is
+// what the file is compared as, and `docwrite` publishes only over the file and mark this read saw. The answer's `text`
+// is what the section shows — the file's notes while they are the user's, the document's when the file was refreshed —
+// and a file and document that both changed since they last matched is a `conflict`, the file left as the user wrote it
+// for Upload to send. Nothing is made here but the cache; a cache that cannot be written is `cacheError`, with the notes
+// still returned, since an unwritable checkout is no reason to hide Linear's own notes.
 async function docRead(t) {
   const linear = await documentsHere();
-  const local = t.root && t.file ? at(t.on ?? null, "docfile", { root: t.root, file: t.file }) : null;
   const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
   const read = found ? { id: found.id, content: found.content ?? "", updatedAt: found.updatedAt } : null;
-  const plan = local ? linear.notesFrom({ heading: t.heading ?? "", file: local.text, cache: local.cache, read }) : null;
-  const write = plan ? plan.write !== null : false;
-  if (write) at(t.on ?? null, "docwrite", { root: t.root, file: t.file, text: plan.write, cache: plan.adopt });
-  else if (plan?.adopt) at(t.on ?? null, "docwrite", { root: t.root, file: t.file, cache: plan.adopt });
-  console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url } : null,
-    text: plan ? plan.text : found ? found.content ?? "" : null, conflict: Boolean(plan?.conflict), gone: Boolean(plan?.gone),
-    missing: plan ? plan.missing : !found, wrote: write }));
+  const doc = found ? { id: found.id, title: found.title, url: found.url } : null;
+  if (!t.root || !t.file) {
+    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError: null }));
+    return;
+  }
+  const where = { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy };
+  const mark = (adopt) => (adopt && t.id ? { ...adopt, lookup: t.id } : adopt);
+  const planOver = (place) => {
+    // A generated cache of other notes — two tasks whose notes files share a name — is not these notes' own. Untouched,
+    // these notes' cache is written in its place; written in since, it is someone's notes, neither shown nor written over.
+    if (place.cache?.lookup && t.id && place.cache.lookup !== t.id && place.text !== place.cache.text)
+      return { text: found ? linear.cachedNotes(t.heading ?? "", found.content ?? "") : null, write: null, adopt: null,
+        conflict: false, gone: !found, missing: !found };
+    const seen = place.cache?.lookup && t.id && place.cache.lookup !== t.id ? { text: null, cache: null } : place;
+    // A terminal's own notes still in its space's old file are its draft: no cache file is made over them, or Upload
+    // would be left reading the cache instead of the notes it has not sent yet.
+    const plan = linear.notesFrom({ heading: t.heading ?? "", file: seen.text, cache: seen.cache, read });
+    return !seen.text && place.kept.trim() ? { ...plan, write: null, adopt: null } : plan;
+  };
+  let local, plan = null, cacheError = null, wrote = false;
+  try { local = at(t.on ?? null, "docfile", where); } catch (e) { cacheError = String(e?.message ?? e); }
+  if (!local) {
+    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError }));
+    return;
+  }
+  for (let attempt = 0; ; attempt++) {
+    plan = planOver(local);
+    if (plan.write === null && !plan.adopt) break;
+    if (attempt === 3) break;
+    let said;
+    try { said = at(t.on ?? null, "docwrite", { ...where, text: plan.write, cache: mark(plan.adopt), expect: { text: local.text, cache: local.cache } }); }
+    catch (e) { cacheError = String(e?.message ?? e); break; }
+    if (said?.ok) { wrote = plan.write !== null; break; }
+    // The file or its mark changed while the document was being read: plan again over what is there now.
+    try { local = at(t.on ?? null, "docfile", where); } catch (e) { cacheError = String(e?.message ?? e); break; }
+  }
+  console.log(JSON.stringify({ doc, text: plan ? plan.text : found ? found.content ?? "" : null, conflict: Boolean(plan?.conflict),
+    gone: Boolean(plan?.gone), missing: plan ? plan.missing : !found, wrote, cacheError }));
 }
 
 // The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document
 // holds and into a new one when Linear has none. The file is read where it is — here, or on the machine the notes are on
 // (`at`), as a summary's notes are — so its text never rides on a command line; the document is read by `uploadNotes`
 // right before it is written. The team is the one the action was drawn under: one changed since is refused, before
-// anything is written, rather than appended in a team the click was not about.
+// anything is written, rather than appended in a team the click was not about. A file that is the cache of other notes,
+// or still exactly the cache of its own document, is not notes the user wrote: nothing is sent from it.
 async function docUpload(t) {
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to upload it there.`);
-  const local = t.on ? at(t.on, "notesfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy }) : notesText(t);
-  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text: local?.text ?? "", title: local?.title !== false, team: linear.team });
-  // The document has the file's notes now: the file is marked as its cache, with the document as it stands, so that a
-  // document changed later refreshes the file instead of the edit reading as a conflict for ever.
-  if (made.document && local?.title && t.root && t.file)
-    at(t.on ?? null, "docwrite", { root: t.root, file: t.file,
-      cache: { id: made.document.id, updatedAt: made.document.updatedAt, content: made.document.content ?? "", text: local.text } });
+  const where = { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy };
+  let before = null;
+  try { before = t.root && t.file ? at(t.on ?? null, "docfile", where) : null; } catch { /* read as no cache */ }
+  const local = t.on ? at(t.on, "notesfile", where) : notesText(t);
+  const cache = before?.cache ?? null;
+  // Two tasks whose notes files share a name: a cache that names other notes is not this task's Upload source, and
+  // sending it would put another document's notes into this one.
+  if (cache?.lookup && t.id && cache.lookup !== t.id) {
+    console.log(JSON.stringify({ doc: null, added: false, why: "foreign" }));
+    return;
+  }
+  // Untouched since the document's cache was written, the file holds no notes of the user's: Linear's own notes are no
+  // upload, and a document that changed under the cache is the next read's to refresh.
+  const synced = Boolean(cache && before.text === cache.text);
+  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text: local?.text ?? "", title: local?.title !== false, team: linear.team, synced });
+  // The document now holds the whole of the notes. The file is brought up to it — a draft a space's old file kept for
+  // the terminal is carried into a file of its own — and marked as the document's cache, but only while the file still
+  // holds what was uploaded: a newer edit stays the user's, and is not marked as sent.
+  if (made.document && t.root && t.file && (!local?.title || local.text === (before?.text ?? null))) {
+    const text = linear.cachedNotes(t.heading ?? "", made.document.content ?? "");
+    if (text !== (before?.text ?? null) || !before?.cache) {
+      const next = linear.cacheMark(made.document, text);
+      try { at(t.on ?? null, "docwrite", { ...where, text, cache: t.id ? { ...next, lookup: t.id } : next,
+        expect: { text: before?.text ?? null, cache: before?.cache ?? null } }); } catch { /* the upload itself is done */ }
+    }
+  }
   const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
   console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
 }

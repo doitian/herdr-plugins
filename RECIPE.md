@@ -420,9 +420,12 @@ a summary of its agent's work.
   Its notes are cached in the file a file-backed task's are in, at the same path: the panel paints that file first, and
   `docread` refreshes it from the document — `docs.js`'s `notesFrom` decides, from the file, the mark the last refresh
   left in `.agents/tasks/.doc/<name>.json` and the document, whether the file is the cache to write over (never when it
-  holds notes the document does not, which is a conflict Upload settles), and `cc-task.mjs`'s `docwrite` writes it where
-  the file is, another machine's too. The mark is also what an upload leaves, so the notes it sent do not read as a
-  conflict afterwards. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
+  holds notes the document does not, which is a conflict Upload settles). The document is read before the file, and
+  `cc-task.mjs`'s `docwrite` publishes only over the file and mark the read planned against, so a save made while Linear
+  answers is never written over; it writes where the file is, another machine's too. The mark carries the notes it
+  belongs to (`lookup`), so a path two tasks' files share shows and uploads only its own; an upload leaves the file as
+  the document's whole notes and the mark with it, a draft in a space's old file making a file of its own then, and an
+  untouched cache is not uploaded again. A cache that cannot be written is the answer's `cacheError`, not a failed read. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
   identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —
   else the file's. The summary is kept apart, under `summaryCacheId`: it is written in the checkout of the lead agent
   (`.agents/tasks/.summary/<key>.json`), so it is the checkout's, not the notes' — a lead that moves to another

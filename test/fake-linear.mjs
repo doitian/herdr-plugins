@@ -9,9 +9,11 @@
 // API would answer differently fails the test that makes it rather than quietly passing. Run by a test, the state is
 // its own and the answers are awaited as they come; run ahead of cc-task.mjs (`--import`), the state is the JSON file
 // FAKE_LINEAR names, written back after every request so that the test sees the documents that were made and renamed.
+// `gate` names a file the answer waits to go away, having made `<gate>.waiting` first: a test uses it to act while a
+// request is in flight (`/api`'s answer, unlike a local function's, can be held).
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const slug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const stamp = (state) => new Date(Date.UTC(2026, 0, 1, 0, 0, (state.clock = (state.clock ?? 0) + 1))).toISOString();
@@ -92,6 +94,10 @@ if (process.env.FAKE_LINEAR) {
   const file = process.env.FAKE_LINEAR;
   globalThis.fetch = async (_url, init) => {
     const state = JSON.parse(readFileSync(file, "utf8"));
+    if (state.gate) {
+      writeFileSync(`${state.gate}.waiting`, "");
+      while (existsSync(state.gate)) await new Promise((r) => setTimeout(r, 10));
+    }
     const { query, variables } = JSON.parse(init.body);
     const said = answer(state, query, variables);
     writeFileSync(file, `${JSON.stringify(state, null, 1)}\n`);
