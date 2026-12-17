@@ -414,7 +414,8 @@ a summary of its agent's work.
   `notes` makes the documents as they are needed, or offers a terminal with none of its own the child documents of its
   space and renames the one picked into place — only a terminal's own, of its own machine or of no machine at all (one
   made before machines named them), and checked again when it is taken (still under
-  the parent, still a terminal's, still titled what the row showed, not one another agent works in), since a rename here
+  the parent, still a terminal's, still titled what the row showed, the machine name still resolving to that title, not
+  one another agent works in), since a rename here
   is final; `docread` reads one without making anything, and is what the panel shows each minute and after each action.
   The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
   identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —

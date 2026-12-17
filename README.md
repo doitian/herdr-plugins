@@ -422,7 +422,8 @@ document named after its project (its key's prefix when the issue carries no pro
 under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
 space, its own named by the machine it is on and the terminal's id (`d7l/t42`): a terminal's id is unique on its
 machine only, and two machines' spaces of one name share the space's document, so the title carries the machine. This
-computer's name is `notes.machine`, which you set — no hostname is guessed, and without it an agent on no task makes
+computer's name is `notes.machine`, which you set — no hostname is guessed, and without it (or with a value that is not
+a string) an agent on no task makes
 nothing and its Notes row says **Set notes.machine**. Another machine's is its canonical name from `notes.machines`,
 which maps the name `hc machine ls` gives it to the name its titles carry: `{ "d7r": "d7l" }` makes d7r's terminals
 titles of `d7l`'s, while a machine the map leaves out carries its hc name as it is. The map is one way — a name it gives
@@ -438,7 +439,8 @@ and takes this machine's name when it is picked. Its title names no machine, so 
 picking it is your choice about whose notes they are. A pick is checked once more when
 it is taken, against the space as it is then: one that went, one another agent of the space works in, one another
 terminal has already taken (its title is no longer the one the row showed), or one that is no longer a terminal's, or
-another machine's, is refused with the reason instead of being renamed or replaced. A document made before this stays in
+another machine's, is refused with the reason instead of being renamed or replaced; so is an answer whose machine name
+has changed since the picker opened, which is a picker to open again. A document made before this stays in
 Linear under its old bare title: it is not renamed, so the terminal it named no longer finds it as its own — it is
 offered as one to carry on with, and picking it gives it the machine's title with the notes it holds. A document deleted
 in Linear reads as no notes and says so, and
@@ -623,7 +625,7 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
 | `notes.documents` | `{ "enabled": false, "team": "" }` | keep the notes in Linear documents instead of the files in `.agents/tasks/`, the documents of the team `team` names (its key, `"SOL"`): see Notes and summary |
-| `notes.machine` | `""` | the name this computer goes by in an agent's notes document title (`d7l/t42`): you set it, since no hostname is guessed, and an agent on no task makes nothing without it |
+| `notes.machine` | `""` | the name this computer goes by in an agent's notes document title (`d7l/t42`): you set it as a string, since no hostname is guessed, and an agent on no task makes nothing without it |
 | `notes.machines` | `{}` | another machine's canonical name, by the name `hc machine ls` gives it: `{ "d7r": "d7l" }` puts d7r's terminals under d7l's titles; a machine the map leaves out carries its hc name |
 | `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
