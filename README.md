@@ -415,8 +415,10 @@ The marker line and the list both leave the notes, so what is left reads as if t
 mark nothing take nothing: their lists stay in the notes, and Resources holds only the Description's links. A link
 given no text of its own shows the page's title, fetched in the background once.
 
-With `notes.documents` on, the notes are Linear documents instead of files, and no file is made. A Linear issue's
-notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
+With `notes.documents` on, the notes are Linear documents, cached in the local file a file-backed task's notes are in
+(`.agents/tasks/<name>`, which stays out of git): the Notes section shows that file as soon as the task's details open,
+from disk, and the document refreshes it in the background — once a minute while the task is shown and after anything
+that acts on it. A Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
 document named after its project (its key's prefix when the issue carries no project name), a GitHub issue's or review's
 under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
@@ -430,8 +432,10 @@ titles of `d7l`'s, while a machine the map leaves out carries its hc name as it 
 is the title's, and is not looked up again. Each computer's `notes.machine` has to be the name every other computer's
 `notes.machines` resolves it to, or the same agent is two documents from two apps; and mapping two distinct machines to
 one name is for when their terminals' notes really are one set, since it puts them back in one place. **Open in Linear** opens the document in Linear, where it is written;
-the Notes section shows it as it was read, once a minute while the task is shown and after anything that acts on it, and
-Resources reads the list it marks as a file's would be. A terminal with no document of its own yet is offered the ones
+the Notes section shows the cached file at once, and the read refreshes it, writing the document's notes over it only
+while the file is still what the last refresh put there. Notes you wrote in the file since then are kept, and a document
+that changed under them is a conflict said in the section, which **Upload** settles. Resources reads the list the notes
+mark as a file's would be. A terminal with no document of its own yet is offered the ones
 under its space's document instead, the one written last first, and the one picked is renamed for this terminal. Only a
 terminal's own documents are offered — a child named `SOL-12` is a ticket's notes, another machine's terminal document
 is another machine's notes — and one made before machines named them, titled with the bare id (`t19s`), is offered too,
@@ -443,8 +447,8 @@ another machine's, is refused with the reason instead of being renamed or replac
 has changed since the picker opened, which is a picker to open again. A document made before this stays in
 Linear under its old bare title: it is not renamed, so the terminal it named no longer finds it as its own — it is
 offered as one to carry on with, and picking it gives it the machine's title with the notes it holds. A document deleted
-in Linear reads as no notes and says so, and
-**Open in Linear** makes one afresh; a document cleared there is simply empty. **Notes** in Properties copies the
+in Linear says so, and its notes stay in the cached file — nothing of yours is thrown away — and **Open in Linear** makes
+one afresh, which **Upload** then fills from that file; a document cleared there is simply empty. **Notes** in Properties copies the
 document's address, which is what a terminal can be given, or — while Linear has no document for the task at all —
 offers **Create in Linear**, which makes it where the hierarchy above puts it (or, for an agent on no task whose space
 has documents to carry on with, offers those first, as Open in Linear does), finds one that appeared meanwhile rather
@@ -460,10 +464,12 @@ summary, and none until it writes one. Notes kept in documents need no git repo:
 does need one, since it is kept beside the repo's notes, and the Summary section says so. `notes.documents.team` is the Linear team the documents live
 in — its key, `"SOL"` — and Notes says so where it is missing rather than making notes nowhere; so does a team, an issue
 or a document the API key can't see, and Linear being unreachable. Turning the setting on leaves the files already in
-`.agents/tasks/` where they are, and turns them off: the panel reads documents from then on. Turning it off reads the
-files again, and the documents stay in Linear. While its notes file is still there — or the section a space's old file
+`.agents/tasks/` where they are — a task's file becomes the cache its document refreshes, and is not written over while
+it holds notes the document does not — and turns them off: the panel reads documents from then on. Turning it off reads
+the files again, and the documents stay in Linear. While its notes file is still there — or the section a space's old file
 kept for the terminal — the Notes section offers **Upload**, which sends those notes into the document: appended to the
-end of the one the task has, and into a new one where the hierarchy above puts it when it has none. The title line a
+end of the one the task has, and into a new one where the hierarchy above puts it when it has none. With the file the
+cache of the same document, an Upload of notes it already ends with writes nothing and says so. The title line a
 whole notes file opens with is not sent, since the document is titled already, and neither are the blank lines at either
 end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes, and it
 is sent as it was written, an indented code block's own spaces and a last line's hard break included. A file holding
@@ -624,7 +630,7 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
-| `notes.documents` | `{ "enabled": false, "team": "" }` | keep the notes in Linear documents instead of the files in `.agents/tasks/`, the documents of the team `team` names (its key, `"SOL"`): see Notes and summary |
+| `notes.documents` | `{ "enabled": false, "team": "" }` | keep the notes in Linear documents, cached in the files in `.agents/tasks/` the panel shows first, the documents of the team `team` names (its key, `"SOL"`): see Notes and summary |
 | `notes.machine` | `""` | the name this computer goes by in an agent's notes document title (`d7l/t42`): you set it as a string, since no hostname is guessed, and an agent on no task makes nothing without it |
 | `notes.machines` | `{}` | another machine's canonical name, by the name `hc machine ls` gives it: `{ "d7r": "d7l" }` puts d7r's terminals under d7l's titles; a machine the map leaves out carries its hc name |
 | `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |

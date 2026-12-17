@@ -362,13 +362,54 @@ export async function uploadNotes(apiKey, { doc, text, title = true, team: key }
     () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
 }
 
-// What the panel keeps after reading a document: `raw` is the document's Markdown, or null for the notes it last had
-// (a read that failed), `url` its address, and `gone` says the document the panel knew is no longer in Linear. A
-// document cleared in Linear reads as no notes at all, which is not a document that went. `missing` says Linear has no
-// document for these notes now — none was ever made, or the one that was is gone — which is what the Notes row offers
-// to make; a read that failed says nothing of whether there is one, so it is not missing.
-export function readState(had, read) {
-  if (read?.error) return { raw: had?.raw ?? null, url: had?.url ?? null, error: read.error, gone: false, missing: false };
-  if (!read) return { raw: "", url: null, error: null, gone: Boolean(had?.url), missing: true };
-  return { raw: read.text ?? "", url: read.url ?? null, error: null, gone: false, missing: false };
+// The notes of a document as the file a file-backed task keeps them in: the title line the file opens with, then the
+// document's Markdown, closed with a newline. A document holding nothing is its title alone, as a notes file made for a
+// task is. This is the file the Notes section shows first, from disk, and that a read of the document refreshes.
+export function cachedNotes(heading, content) {
+  const body = endTrimmed(String(content ?? "").replace(/\r\n?/g, "\n")),
+    title = String(heading ?? "").replace(/\r?\n/g, " ").trim();
+  if (!title) return body ? `${body}\n` : "";
+  return body ? `# ${title}\n\n${body}\n` : `# ${title}\n\n`;
+}
+
+// Whether a document's read is older than the one the cache holds: two reads can overtake each other, and the older
+// answer is no notes to write over the newer one.
+const older = (read, cached) => Boolean(read) && Boolean(cached) && String(read) < String(cached);
+
+// What the Notes section shows, and what the notes' cache file gets, from a read of the task's document. The file is
+// the notes: it is shown first, from disk, and Linear's document refreshes it after that. `file` is the file's text as
+// it is now (null while there is none), `cache` what the last refresh or upload put there (null while there has been
+// none, or while the file was not made by one), and `read` the document's own:
+//   undefined  before it is read: the file as it is, and nothing else, so the first paint is no network call;
+//   null       Linear has no document for these notes: the file stays, and the row offers to make one;
+//   { error }  a read that failed: the file stays, with the reason said beside it;
+//   { id, content, updatedAt }  the document: the file is written from it while the file is still what the last refresh
+//              put there, and is never written over notes the user wrote since. A file that holds notes the document
+//              does not is a conflict, reported where the notes are: the file is kept as the user wrote it, and Upload
+//              is what sends it. A document deleted in Linear (`null`, with a cache) is `gone`, and its notes stay in
+//              the file. `write` is the whole text to publish at the file, `adopt` the mark to keep beside it, and
+//              `text` what the section shows.
+export function notesFrom({ heading = "", file = null, cache = null, read } = {}) {
+  const kept = { text: file ?? null, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: false };
+  if (read === undefined) return { ...kept, reading: true };
+  if (read === null) return { ...kept, gone: Boolean(cache?.id), missing: true };
+  if (read?.error) return { ...kept, error: read.error };
+  const content = read.content ?? "", text = cachedNotes(heading, content);
+  const mark = { id: read.id, updatedAt: read.updatedAt, content, text };
+  // No file yet: the document's notes make it, at the path the task's notes file would be at.
+  if (file === null) return { ...kept, text, write: text, adopt: mark };
+  const known = cache && cache.id === read.id ? cache : null;
+  // A read Linear answered before the one the cache holds is nothing to write, whatever it says.
+  if (known && older(read.updatedAt, known.updatedAt)) return { ...kept, text: file };
+  // The file is still exactly what the last refresh put there: it is Linear's own notes, and a document that changed is
+  // written over it. Nothing is written when Linear has not changed, so an editor is not made to reload for nothing.
+  if (known && file === known.text) return content === known.content ? { ...kept, text: file } : { ...kept, text, write: text, adopt: mark };
+  // The file holds notes the last refresh did not put there — the user's own, or a file kept before Linear did — or its
+  // document is another one. Nothing the user wrote is written over. Notes the document already ends with are where
+  // they belong: the file is marked as the cache now, and the next change of the document refreshes it.
+  if (file === text || alreadyUploaded(content, uploadBody(file))) return { ...kept, text: file, adopt: mark };
+  // A document holding nothing, or one unchanged since the cache, holds nothing newer than the file: the file is shown,
+  // and a conflict is not said of what is not one.
+  if (content === known?.content || !content.trim()) return { ...kept, text: file };
+  return { ...kept, text: file, conflict: true };
 }

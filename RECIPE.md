@@ -417,13 +417,18 @@ a summary of its agent's work.
   the parent, still a terminal's, still titled what the row showed, the machine name still resolving to that title, not
   one another agent works in), since a rename here
   is final; `docread` reads one without making anything, and is what the panel shows each minute and after each action.
-  The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
+  Its notes are cached in the file a file-backed task's are in, at the same path: the panel paints that file first, and
+  `docread` refreshes it from the document — `docs.js`'s `notesFrom` decides, from the file, the mark the last refresh
+  left in `.agents/tasks/.doc/<name>.json` and the document, whether the file is the cache to write over (never when it
+  holds notes the document does not, which is a conflict Upload settles), and `cc-task.mjs`'s `docwrite` writes it where
+  the file is, another machine's too. The mark is also what an upload leaves, so the notes it sent do not read as a
+  conflict afterwards. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
   identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —
   else the file's. The summary is kept apart, under `summaryCacheId`: it is written in the checkout of the lead agent
   (`.agents/tasks/.summary/<key>.json`), so it is the checkout's, not the notes' — a lead that moves to another
   checkout, or has none, shows no summary at all rather than the one left behind, and Clear always names the checkout
-  the summary shown came from. A repo whose notes are documents is not watched (nothing would be written in it); its
-  summary is read again a minute after the last read. Every lookup is filtered by title where Linear allows it and follows `pageInfo`, so a document behind an
+  the summary shown came from. A repo whose notes are documents is not watched: its notes are the file the document
+  refreshes, read when the section is shown, and its summary is read again a minute after the last read. Every lookup is filtered by title where Linear allows it and follows `pageInfo`, so a document behind an
   organization's first page is still found. A document opens in Linear, not in the editor; the prompt the Properties row
   copies is its address; and a summary reads it when Summarize is pressed. `./docs.js` is imported dynamically, only in
   those handlers: a forwarded command is this file's own source run on another machine by `node --input-type=module -`,

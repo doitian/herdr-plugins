@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, nameOfMachine, terminalOf, NO_MACHINE, readNotes, readState, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
+import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, nameOfMachine, terminalOf, NO_MACHINE, readNotes, cachedNotes, notesFrom, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
 import { answer } from "./fake-linear.mjs";
 
 const SETTINGS = { linear: { apiKey: "key" }, notes: { editor: "nvim", documents: { enabled: true, team: "SOL" } } };
@@ -275,20 +275,71 @@ test("a team Linear doesn't have, or an issue it doesn't, says which, and names 
   } finally { api.done(); }
 });
 
-// What the panel shows after a read: a failure keeps the notes and the link it had, a document cleared in Linear is no
-// notes at all, and one that left Linear is no notes and no link, said. A read that found no document is what the Notes
-// row offers to make one from, where a read that failed says nothing of whether there is one.
-test("a failed read keeps what it had; a cleared document is empty, and one that left Linear is gone", () => {
-  const had = { raw: "the notes\n", url: "https://linear.app/x/document/notes-1" };
-  assert.deepEqual(readState(had, { error: "Linear answered 502" }),
-    { raw: had.raw, url: had.url, error: "Linear answered 502", gone: false, missing: false });
-  assert.deepEqual(readState(had, { text: "", url: had.url }), { raw: "", url: had.url, error: null, gone: false, missing: false });
-  assert.deepEqual(readState(had, { text: "new notes\n", url: "https://linear.app/x/document/notes-2" }),
-    { raw: "new notes\n", url: "https://linear.app/x/document/notes-2", error: null, gone: false, missing: false });
-  // A document deleted in Linear, once the panel knew one: no address to open, the reason said, and one to make again.
-  assert.deepEqual(readState(had, null), { raw: "", url: null, error: null, gone: true, missing: true });
+// A document's notes cached as the file a file-backed task's are: its title, then the Markdown, and a document with
+// nothing is its title alone.
+test("a document's notes are cached as the notes file would read, title and Markdown", () => {
+  assert.equal(cachedNotes("SOL-12: Revoke sessions", "what I wrote\n"), "# SOL-12: Revoke sessions\n\nwhat I wrote\n");
+  assert.equal(cachedNotes("SOL-12", "a\r\nb\n\n"), "# SOL-12\n\na\nb\n");
+  assert.equal(cachedNotes("SOL-12", ""), "# SOL-12\n\n");
+  assert.equal(cachedNotes("", "body\n"), "body\n");
+});
+
+// The cache file first: before the document is read, the section shows the file and nothing is asked of Linear — no
+// write, no network call, only the file's own notes.
+test("before the document is read, the cache file is what is shown", () => {
+  const file = "# SOL-12: Revoke sessions\n\ncached notes\n";
+  assert.deepEqual(notesFrom({ file }), { text: file, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: true });
+  // No file yet: nothing to show, and the section says it is reading rather than that the notes are empty.
+  assert.deepEqual(notesFrom({}), { text: null, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: true });
+});
+
+// The first read makes the cache file from the document; a later read with Linear unchanged writes nothing, so an editor
+// is not reloaded for nothing, and one with the document changed writes it over the file the last refresh put there.
+test("the document makes the cache file, and refreshes it only when Linear changed", () => {
+  const read = { id: "d2", content: "what I wrote\n", updatedAt: "2026-01-01T00:00:02.000Z" };
+  const made = notesFrom({ heading: "SOL-12: Revoke sessions", read });
+  assert.equal(made.text, "# SOL-12: Revoke sessions\n\nwhat I wrote\n");
+  assert.equal(made.write, made.text);
+  assert.deepEqual(made.adopt, { id: "d2", updatedAt: read.updatedAt, content: "what I wrote\n", text: made.text });
+  // The file is exactly what that read wrote: Linear unchanged is no write at all.
+  const cache = made.adopt, file = made.text;
+  assert.deepEqual(notesFrom({ heading: "SOL-12: Revoke sessions", file, cache, read: { ...read } }).write, null);
+  // Linear's notes changed: they are written over the file.
+  const newer = { ...read, content: "what I wrote\n\nand more\n", updatedAt: "2026-01-01T00:05:00.000Z" };
+  assert.equal(notesFrom({ heading: "SOL-12: Revoke sessions", file, cache, read: newer }).write, "# SOL-12: Revoke sessions\n\nwhat I wrote\n\nand more\n");
+  // A read Linear answered before the one the cache holds writes nothing, however it reads.
+  const stale = notesFrom({ heading: "SOL-12", file, cache, read: { ...newer, content: "older\n", updatedAt: "2026-01-01T00:00:01.000Z" } });
+  assert.deepEqual([stale.write, stale.text], [null, file]);
+});
+
+// The user's own notes in the file are never written over: an unchanged document leaves them be and says nothing, and a
+// document that changed too is a conflict — the file is shown as written, and Upload is what sends it.
+test("a local edit is kept, and one Linear changed under is a conflict", () => {
+  const read = { id: "d2", content: "what I wrote\n", updatedAt: "2026-01-01T00:00:02.000Z" };
+  const cache = { id: "d2", updatedAt: read.updatedAt, content: read.content, text: "# SOL-12\n\nwhat I wrote\n" };
+  const file = "# SOL-12\n\nwhat I wrote\n\nmine too\n";
+  // Linear has not changed: the file's own notes are shown, with nothing said of a conflict.
+  assert.deepEqual(notesFrom({ heading: "SOL-12", file, cache, read }), { text: file, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: false });
+  // Both changed: the file stays as the user wrote it, and the conflict is said where the notes are.
+  const newer = { ...read, content: "what I wrote\n\nfrom Linear\n", updatedAt: "2026-01-01T00:05:00.000Z" };
+  const both = notesFrom({ heading: "SOL-12", file, cache, read: newer });
+  assert.deepEqual([both.text, both.write, both.conflict], [file, null, true]);
+  // Notes the document already ends with are where they belong: the file is marked as the cache, and no conflict is said.
+  const uploaded = "# SOL-12\n\nwhat I wrote\n\nmine too\n";
+  const synced = notesFrom({ heading: "SOL-12", file: uploaded, cache: null, read: { ...read, content: "what I wrote\n\nmine too\n" } });
+  assert.deepEqual([synced.write, synced.conflict, synced.adopt?.text], [null, false, uploaded]);
+});
+
+// A document Linear no longer has, and a read that failed: the cache file is what is shown, and stays as it is.
+test("a document that went or could not be read leaves the cache file showing", () => {
+  const file = "# SOL-12\n\ncached notes\n", cache = { id: "d2", updatedAt: "2026-01-01T00:00:02.000Z", content: "cached notes\n", text: file };
+  assert.deepEqual(notesFrom({ heading: "SOL-12", file, cache, read: null }),
+    { text: file, write: null, adopt: null, conflict: false, gone: true, missing: true, error: null, reading: false });
+  assert.deepEqual(notesFrom({ heading: "SOL-12", file, cache, read: { error: "Linear answered 502" } }),
+    { text: file, write: null, adopt: null, conflict: false, gone: false, missing: false, error: "Linear answered 502", reading: false });
   // A task whose document was never made has nothing that went, and one to make.
-  assert.deepEqual(readState({}, null), { raw: "", url: null, error: null, gone: false, missing: true });
+  assert.deepEqual(notesFrom({ heading: "SOL-12", read: null }).missing, true);
+  assert.equal(notesFrom({ heading: "SOL-12", read: null }).gone, false);
 });
 
 // The text an upload takes into the document: the file as Markdown reads it, and without the title line the document is

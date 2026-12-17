@@ -13,12 +13,14 @@
 //                                 until that is answered: {file, offers: [{file, mtime}]}; `from` is the one taken.
 //                                 With the notes in Linear ({doc, pick, omit, from}) it makes the documents it needs and
 //                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from.
-//   cc-task.mjs docread <json>    the notes as Linear has them, making nothing: {doc}, {doc: null} while there is none.
+//   cc-task.mjs docread <json>    the notes as Linear has them, and the notes' cache file refreshed from them: {doc,
+//                                 root, file, heading, on}, {doc, text, conflict, gone, missing, wrote}. No document is
+//                                 made here; the file is, from the document, at the path a file-backed task's notes use.
 //   cc-task.mjs docupload <json>  the Notes section's Upload: the local notes file's text, read where the file is
 //                                 ({doc, root, file, terminal, legacy, on, team}), written into the task's document —
 //                                 appended to what it holds, and into a new document when it has none: {doc, added, why},
 //                                 `why` saying there was nothing to upload ("empty") or that the document already
-//                                 ends with it ("already").
+//                                 ends with it ("already"). The file is marked as the document's cache after a write.
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
 //                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
@@ -185,6 +187,35 @@ function notesText({ root, file, terminal, legacy }) {
   const dir = join(root, ".agents", "tasks"), path = join(dir, file);
   if (isFile(path)) return { text: readFileSync(path, "utf8"), title: true };
   return { text: terminal && legacy ? keptSection(join(dir, legacy), terminal) : "", title: false };
+}
+
+// The notes file a document's notes are cached in, and what the last refresh or upload put there (`notesFrom`'s mark),
+// read where the file is: another machine's notes are read there, as its notes file is read for an upload.
+function docFile({ root, file }) {
+  if (!root || !file) return { text: null, cache: null };
+  const dir = join(root, ".agents", "tasks");
+  return { text: isFile(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null, cache: readJson(docMark(dir, file)) };
+}
+const docMark = (dir, file) => join(dir, ".doc", `${file}.json`);
+
+// What a document's read gives its cache, written where the file is: the notes file as it now reads (`text`, null to
+// keep it as it is) and the mark beside it, the document and the notes it was last brought into step with. The notes
+// folder is kept out of git as a file-backed task's is, since this may be the first thing to make it in a repo.
+function docWrite({ root, file, text = null, cache = null }) {
+  if (!root || !file) return { written: false };
+  const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file);
+  mkdirSync(dirname(mark), { recursive: true });
+  ensureIgnored(root);
+  // Written aside and renamed into place, as the whole file at once: two reads of the same notes may land together, and
+  // an editor reading the file never sees half of it.
+  const publish = (path, body) => {
+    const aside = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(aside, body);
+    renameSync(aside, path);
+  };
+  if (text !== null) publish(join(dir, file), text);
+  if (cache) publish(mark, `${JSON.stringify(cache)}\n`);
+  return { written: text !== null };
 }
 
 // What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own, exactly
@@ -478,7 +509,7 @@ function activity({ since, until = Date.now() }) {
   return { sessions, commits };
 }
 
-const DATA = { read, context, store, activity, notesfile: notesText };
+const DATA = { read, context, store, activity, notesfile: notesText, docfile: docFile, docwrite: docWrite };
 
 const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
 const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
@@ -752,12 +783,23 @@ async function notes(t) {
   console.log(JSON.stringify({ doc: { id, title, url } }));
 }
 
-// The notes as Linear has them, for the panel to show: nothing is made here. {doc: {id, title, url, text}} once the task
-// has some, {doc: null} while it has none.
+// The notes as Linear has them, for the panel to show, and the notes' cache file brought up to date: the file is the
+// notes, read from disk first by the panel, and refreshed from the document here while it is still what the last refresh
+// put there (`notesFrom`). The answer's `text` is what the section shows — the file's notes while they are the user's,
+// the document's when the file was refreshed — and a file and document that both changed since they last matched is a
+// `conflict`, the file left as the user wrote it for Upload to send. Nothing is made here.
 async function docRead(t) {
   const linear = await documentsHere();
+  const local = t.root && t.file ? at(t.on ?? null, "docfile", { root: t.root, file: t.file }) : null;
   const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
-  console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url, text: found.content ?? "" } : null }));
+  const read = found ? { id: found.id, content: found.content ?? "", updatedAt: found.updatedAt } : null;
+  const plan = local ? linear.notesFrom({ heading: t.heading ?? "", file: local.text, cache: local.cache, read }) : null;
+  const write = plan ? plan.write !== null : false;
+  if (write) at(t.on ?? null, "docwrite", { root: t.root, file: t.file, text: plan.write, cache: plan.adopt });
+  else if (plan?.adopt) at(t.on ?? null, "docwrite", { root: t.root, file: t.file, cache: plan.adopt });
+  console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url } : null,
+    text: plan ? plan.text : found ? found.content ?? "" : null, conflict: Boolean(plan?.conflict), gone: Boolean(plan?.gone),
+    missing: plan ? plan.missing : !found, wrote: write }));
 }
 
 // The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document
@@ -771,14 +813,19 @@ async function docUpload(t) {
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to upload it there.`);
   const local = t.on ? at(t.on, "notesfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy }) : notesText(t);
   const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text: local?.text ?? "", title: local?.title !== false, team: linear.team });
+  // The document has the file's notes now: the file is marked as its cache, with the document as it stands, so that a
+  // document changed later refreshes the file instead of the edit reading as a conflict for ever.
+  if (made.document && local?.title && t.root && t.file)
+    at(t.on ?? null, "docwrite", { root: t.root, file: t.file,
+      cache: { id: made.document.id, updatedAt: made.document.updatedAt, content: made.document.content ?? "", text: local.text } });
   const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
   console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
 }
 
 const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload };
 // notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
-// machine's file, so `notes` is run here — Linear is reached from this computer, with its own key — and `docread` and
-// `docupload` are never sent anywhere.
+// machine's file, so `notes` runs here — Linear is reached from this computer, with its own key — and `docread` and
+// `docupload` read and write the cache file where it is (`docfile`, `docwrite`, through `at`) rather than running there.
 const FORWARD = new Set(["notes", "clear"]);
 
 const [cmd, arg] = process.argv.slice(2);

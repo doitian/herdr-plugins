@@ -22,7 +22,7 @@ import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
   busyNotes, pickerDocIsCurrent } from "./files.js";
-import { docLabel, nameOfMachine, readState, uploadBody } from "./docs.js";
+import { docLabel, nameOfMachine, notesFrom, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
 import { resourcesIn, rowLead } from "./links.js";
@@ -518,8 +518,9 @@ export default class Tasks extends View {
 
   // Notes of a task, read once and again whenever its folder changes. Another computer's folder can't be watched: it
   // is read again each minute and after each job run on it from here. Notes kept in a Linear document have no folder to
-  // watch, and are read from Linear again each minute and after each action. The summary is read apart from them: it
-  // belongs to the checkout, not to the notes.
+  // watch, and are refreshed from Linear again each minute and after each action — into the same local file a file-backed
+  // task's notes are in, which is what the section shows first. The summary is read apart from them: it belongs to the
+  // checkout, not to the notes.
   load(cx, n) {
     const dir = n.root ? `${n.root}/.agents/tasks` : null, doc = docOn() && n.doc ? n.doc : null;
     this.summaryOf(cx, n);
@@ -554,12 +555,26 @@ export default class Tasks extends View {
       // A read that failed keeps the notes it last had, with what went wrong beside them; a document cleared in Linear
       // is no notes at all, and one that left Linear says so.
       if (doc) {
+        // The cache file first, from disk, before Linear is asked: the section paints the notes it holds without waiting
+        // for a network call (`notesFrom` before a read says so, and reads nothing else).
+        const cached = await this.cachedNotes(n);
+        if (!current(this.reads, id, read)) return;
+        const first = notesFrom({ file: cached });
+        this.files[id] = { ...this.files[id], dir, on, doc: true, notes: notesBody(first.text ?? ""), reading: first.reading,
+          url: had?.url ?? null, error: null, conflict: false, gone: had?.gone ?? false, missing: had?.missing ?? false, local: null };
+        cx.notify();
+        // Then Linear: the answer refreshes the file where it may (`cc-task.mjs docread`), and what the section shows is
+        // the file's notes when they are the user's and the document's when the file was refreshed.
+        const docRead = await this.readDoc(doc, n);
         // The local file the notes had before they went to Linear, while there is one: it is the Notes section's
         // Upload, and it is read here so that a file that is gone takes its action with it.
-        const [docRead, local] = await Promise.all([this.readDoc(doc), this.localNotes(n)]);
-        const state = readState(had, docRead), raw = state.raw === null ? had?.raw ?? "" : state.raw;
-        next = { ...this.files[id], dir, on, doc: true, raw, notes: notesBody(raw),
-          url: state.url, error: state.error, gone: state.gone, missing: state.missing, local };
+        const local = await this.localNotes(n);
+        if (!current(this.reads, id, read)) return;
+        next = docRead?.error
+          ? { ...this.files[id], error: docRead.error, reading: false, local }
+          : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, error: null,
+            conflict: Boolean(docRead.conflict), gone: Boolean(docRead.gone) || Boolean(docRead.missing && had?.url),
+            missing: Boolean(docRead.missing), reading: false, local };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
@@ -598,16 +613,24 @@ export default class Tasks extends View {
     return had?.summary ?? null;
   }
 
-  // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here: the document is Linear's own, so
-  // there is no folder to watch, and no editor to open it in (Open notes opens it in Linear).
-  async readDoc(doc) {
-    const r = await taskScript("docread", { doc }, { timeout: 60_000 })
+  // The notes file a document's notes are cached in, read where it is and before Linear is asked: the section's first
+  // paint comes from here, with no network call in it. A terminal's notes still in its space's old file are not this
+  // cache: what is shown first is the file the document's read refreshes.
+  async cachedNotes(n) {
+    if (!n.root) return null;
+    return readTextFile(`${n.root}/.agents/tasks/${n.file}`, { on: n.machine ?? null }).catch(() => null);
+  }
+
+  // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here, with the file they are cached in: the
+  // document is Linear's own, so there is no folder to watch, and no editor the section opens (Open in Linear is where a
+  // document is written). The answer says what the section shows (`text`), and whether the read wrote the cache file,
+  // left the user's own notes in it (`conflict`), found the document gone, or found none at all.
+  async readDoc(doc, n) {
+    const r = await taskScript("docread", { doc, root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null }, { timeout: 60_000 })
       .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
     const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "Notes failed").trim().split("\n").pop();
     if (r.code !== 0) return { error: said };
-    let made = null;
-    try { made = JSON.parse(said); } catch { return { error: said }; }
-    return made?.doc ? { text: made.doc.text ?? "", url: made.doc.url ?? null } : null;
+    try { return JSON.parse(said); } catch { return { error: said }; }
   }
 
   // The notes file a task kept before its notes went to Linear, read where it is: `{ text, title }`, `title` whether the
@@ -677,7 +700,7 @@ export default class Tasks extends View {
   // a provider changed under the request is other notes, and another row.
   keepDoc(id, doc) {
     opened(this.reads, id);
-    this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, error: null, gone: false, missing: false, stale: true };
+    this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, error: null, gone: false, missing: false, conflict: false, reading: false, stale: true };
   }
 
   // The document a Notes row's create made, from the panel itself or from the notes picker, and the words an Upload's
@@ -1978,10 +2001,12 @@ export default class Tasks extends View {
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")
             : files?.notes && res.text.trim() ? markdown(`cc-notes-${task.key}`, res.text)
             : files?.error ? null
-            : hint(docs ? "Nothing yet. Open in Linear to write the document." : "Nothing yet. Open notes to write yours."),
-          // A document that can't be read says why, beside the notes it last had; one that left Linear says so.
+            : hint(docs ? (files?.reading ? "Reading the document…" : "Nothing yet. Open in Linear to write the document.") : "Nothing yet. Open notes to write yours."),
+          // A document that can't be read says why, beside the notes it last had; one that left Linear says so; and one
+          // whose file was written in since they last matched says that the file is kept and Upload is what sends it.
           ...(files?.error ? [div().text_size(11.5).text_color(t.blocked).child(files.error)] : []),
           ...(files?.gone ? [div().text_size(11.5).text_color(t.working).child("The document is no longer in Linear. Open in Linear makes a new one.")] : []),
+          ...(files?.conflict ? [div().text_size(11.5).text_color(t.working).child("This file and its Linear document have both changed: the file is left as you wrote it, and Upload appends it to the document.")] : []),
           ...(noteSaid ? [div().text_size(11.5).text_color(t.blocked).child(noteSaid.text)] : []),
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
