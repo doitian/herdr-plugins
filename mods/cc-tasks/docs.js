@@ -1,6 +1,6 @@
 // Linear documents as a task's notes, instead of the files in <repo>/.agents/tasks/: the document a task's notes are
-// in, and Linear's own API for reading, making and renaming one. Files stay the default; command-center.json's
-// `notes.documents` is what turns this on, and cc-task.mjs is what reads and writes through it.
+// in, and Linear's own API for reading, making, renaming and writing into one. Files stay the default;
+// command-center.json's `notes.documents` is what turns this on, and cc-task.mjs is what reads and writes through it.
 //
 // The hierarchy is one document per organization, the notes as child documents under it:
 //   Solopreneur            an organization: a Jira project's name, a GitHub organization or user, or a space's name
@@ -239,6 +239,57 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
     if (offers.length) return { offers };
   }
   return { document: await createDocument(apiKey, { title: doc.title, teamId: team.id, parentId: parent.id }) };
+}
+
+// The text an upload takes into the document: the file's own text, read as Markdown — lines end in LF, the title line the
+// notes file opens with is dropped since the document is titled already, and the blank lines at either end go. A file
+// holding nothing else is nothing to upload.
+export const uploadBody = (text) => String(text ?? "").replace(/\r\n?/g, "\n").replace(/^# [^\n]*\n?/, "")
+  .replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "");
+
+// A text as Markdown shapes it rather than as a file's bytes: the spaces a line ends with, and the extra blank lines
+// between its paragraphs, are no difference in the notes, and Linear hands a document back in its own shape.
+const shape = (text) => String(text ?? "").replace(/\r\n?/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, "")).join("\n")
+  .replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+
+// Whether a document already ends with these notes: an upload of a file nobody changed adds nothing a second time, where
+// the user asked only that a local file's notes be appended to the ends of the documents that have them. Linear keeps a
+// document's text in its own shape, so the end is compared as Markdown shapes it, not byte for byte.
+export const alreadyUploaded = (content, body) => {
+  const doc = shape(content), want = shape(body);
+  return Boolean(want) && (doc === want || doc.endsWith(`\n${want}`));
+};
+
+// A document's notes with an upload appended to them: a blank line between what was there and what arrives, and the
+// document closed with a newline of its own. A document holding nothing takes the notes as they are. Lines end in LF, as
+// Markdown's do, whatever a file handed over.
+export const withUpload = (content, body) => {
+  const before = String(content ?? "").replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+  return before ? `${before}\n\n${body}\n` : `${body}\n`;
+};
+
+// A task's local notes file uploaded into its document: appended to the end of the one it has, and into a new one — where
+// the hierarchy above puts it — when Linear has none yet. Nothing is written when the file holds nothing to upload, or
+// when the document already ends with it. The document is read here, right before it is written, so that what is
+// appended to is the document as it stands rather than what a panel last showed; an edit made in Linear between this
+// read and the write is lost, as it is to any read-then-write. `added` says whether anything was written, and `why` why
+// nothing was: "empty", or "already" for notes the document ends with.
+export async function uploadNotes(apiKey, { doc, text, team: key }) {
+  if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
+  const body = uploadBody(text);
+  if (!body) return { document: null, added: false, why: "empty" };
+  const write = async (found, create) => {
+    if (!found) return { document: await create(), added: true, why: null };
+    if (alreadyUploaded(found.content, body)) return { document: found, added: false, why: "already" };
+    return { document: await updateDocument(apiKey, found.id, { content: withUpload(found.content, body) }), added: true, why: null };
+  };
+  if (doc.issue) return write(await issueDocument(apiKey, { issue: doc.issue, title: doc.title }),
+    () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), issueId: doc.issue }));
+  const team = await findTeam(apiKey, key);
+  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
+    ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
+  return write(await childDocument(apiKey, { parent: parent.id, title: doc.title }),
+    () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
 }
 
 // What the panel keeps after reading a document: `raw` is the document's Markdown, or null for the notes it last had

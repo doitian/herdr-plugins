@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, readNotes, readState } from "../mods/cc-tasks/docs.js";
+import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, readNotes, readState, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
 import { answer } from "./fake-linear.mjs";
 
 const SETTINGS = { linear: { apiKey: "key" }, notes: { editor: "nvim", documents: { enabled: true, team: "SOL" } } };
@@ -226,4 +226,112 @@ test("a failed read keeps what it had; a cleared document is empty, and one that
   assert.deepEqual(readState(had, null), { raw: "", url: null, error: null, gone: true, missing: true });
   // A task whose document was never made has nothing that went, and one to make.
   assert.deepEqual(readState({}, null), { raw: "", url: null, error: null, gone: false, missing: true });
+});
+
+// The text an upload takes into the document: the file as Markdown reads it, and without the title line the document is
+// already titled with. A file holding nothing else is nothing to upload — the Notes section offers no Upload for it.
+test("an upload's text is the notes file without its title, its CRLF and the blank lines at either end", () => {
+  assert.equal(uploadBody("# SOL-12: Revoke sessions\r\n\r\nwhat I found\r\n\r\n## Decisions\r\n\r\none\r\n"), "what I found\n\n## Decisions\n\none");
+  assert.equal(uploadBody("no title at all\n"), "no title at all");
+  // A title alone, a title with blank lines after it, and an empty file are all nothing to upload.
+  for (const text of ["# SOL-12: Revoke sessions\n", "# SOL-12: Revoke sessions\n\n", "", null, undefined, "\n\n"])
+    assert.equal(uploadBody(text), "", JSON.stringify(text));
+  // Only the first line is a title to drop: a heading further down is the notes'.
+  assert.equal(uploadBody("# T\n\n# Not a title\n\nbody\n"), "# Not a title\n\nbody");
+});
+
+// What is appended: a blank line between what was there and what arrives, and no empty space at either end. Compared as
+// Markdown shapes text, since Linear hands a document back in its own shape.
+test("an upload is appended after one blank line, and the same notes are not appended twice", () => {
+  assert.equal(withUpload("", "body"), "body\n");
+  assert.equal(withUpload("earlier\n\n", "body"), "earlier\n\nbody\n");
+  assert.equal(withUpload("earlier", "body"), "earlier\n\nbody\n");
+  assert.ok(alreadyUploaded("earlier\n\nbody\n", "body"));
+  assert.ok(alreadyUploaded("body", "body"));
+  // Linear's own shape of the same text is the same text: trailing spaces and extra blank lines between paragraphs.
+  assert.ok(alreadyUploaded("earlier\n\n\r\nbody   \n\n", "body"));
+  assert.ok(!alreadyUploaded("earlier\n\nbody\n\nmore\n", "body"));
+  // A document ending in the same letters is not ending in the same notes: the match starts a line of its own.
+  assert.ok(!alreadyUploaded("not done\n", "done"));
+  assert.ok(!alreadyUploaded("", "body"));
+  assert.ok(!alreadyUploaded("body\n", ""));
+});
+
+// A document that has no notes yet is given one holding the upload, where the hierarchy puts it: the organization's
+// document made for it, and the notes' child under it.
+test("an upload into a task with no document makes it, holding the notes, under its organization's", async () => {
+  const api = linear();
+  try {
+    const made = await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL",
+      text: "# SOL-12: Revoke sessions\r\n\r\nwhat I found\r\n" });
+    assert.deepEqual([made.added, made.why], [true, null]);
+    assert.deepEqual(tree(api.state), ["Solopreneur", "Solopreneur/SOL-12"]);
+    assert.equal(made.document.content, "what I found\n");
+    // Read back as the notes the panel shows, and nothing more made of it.
+    assert.equal((await readNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" })).content, "what I found\n");
+    assert.equal(api.state.documents.length, 2);
+  } finally { api.done(); }
+});
+
+// The document it has is appended to, not replaced: what was written in Linear stays, and the file's notes follow it.
+test("an upload into a document that exists appends to the end of it", async () => {
+  const api = linear({ ...STATE(), documents: [doc("d1", "Solopreneur"), doc("d2", "SOL-12", { parentId: "d1", content: "# The notes\r\n\r\nwhat I wrote in Linear\r\n" })] });
+  try {
+    const made = await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "# SOL-12\n\nfrom the file\n" });
+    assert.deepEqual([made.added, made.document.id], [true, "d2"]);
+    assert.equal(made.document.content, "# The notes\n\nwhat I wrote in Linear\n\nfrom the file\n");
+    // Read right before the write, so an edit made in Linear since the panel last read is in what is appended to.
+    api.state.documents[1].content = "changed in Linear\n";
+    assert.equal((await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "from the file\n" })).document.content,
+      "changed in Linear\n\nfrom the file\n");
+  } finally { api.done(); }
+});
+
+// Clicked twice, or with a file nobody changed, nothing is written: the notes are already at the end of the document,
+// and the answer says so rather than appending them again.
+test("an upload of notes the document already ends with writes nothing", async () => {
+  const api = linear({ ...STATE(), documents: [doc("d1", "Solopreneur"), doc("d2", "SOL-12", { parentId: "d1", content: "earlier\n\nfrom the file\n" })] });
+  try {
+    const again = await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "# SOL-12\n\nfrom the file\n" });
+    assert.deepEqual([again.added, again.why, again.document.id], [false, "already", "d2"]);
+    assert.equal(again.document.content, "earlier\n\nfrom the file\n");
+    assert.deepEqual(api.asked.filter((a) => /documentUpdate/.test(a.query)), []);
+  } finally { api.done(); }
+});
+
+// A file with nothing but its title, and no file at all, are nothing to upload: nothing is made and nothing is written,
+// where a task whose document went is given one afresh.
+test("nothing to upload makes nothing, and a document that went is made again", async () => {
+  const api = linear({ ...STATE(), documents: [doc("d1", "Solopreneur"), doc("d2", "SOL-12", { parentId: "d1", content: "old\n", trashed: true })] });
+  try {
+    assert.deepEqual(await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "# Only a title\n" }),
+      { document: null, added: false, why: "empty" });
+    assert.deepEqual(await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" }),
+      { document: null, added: false, why: "empty" });
+    assert.deepEqual(api.asked, []);
+    assert.equal(api.state.documents[1].content, "old\n");
+    // A document deleted in Linear is no notes at all: the upload makes the notes' child again, beside the one that went.
+    const made = await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "from the file\n" });
+    assert.deepEqual([made.added, made.document.id !== "d2"], [true, true]);
+    assert.deepEqual(tree(api.state), ["Solopreneur", "Solopreneur/SOL-12", "Solopreneur/SOL-12"]);
+  } finally { api.done(); }
+});
+
+// A Linear issue's notes are the document in the issue, as a read and a make find them: an upload writes into that one,
+// making it in the issue when it has none, and a team the key can't see says which.
+test("an issue's notes take the upload too, and a team Linear can't see says which", async () => {
+  const api = linear();
+  try {
+    const made = await uploadNotes("key", { doc: { issue: "SOL-43", title: "notes" }, team: "SOL", text: "what I found\n" });
+    assert.deepEqual([made.document.issue.identifier, made.document.content], ["SOL-43", "what I found\n"]);
+    assert.equal((await uploadNotes("key", { doc: { issue: "SOL-43", title: "notes" }, team: "SOL", text: "and more\n" })).document.content,
+      "what I found\n\nand more\n");
+    // No team is asked for to write into an issue's document.
+    assert.deepEqual(api.asked.filter((a) => /teams\(filter/.test(a.query)), []);
+  } finally { api.done(); }
+  const unknown = linear({ ...STATE(), teams: [] });
+  try {
+    await assert.rejects(uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "notes\n" }), /no team with the key "SOL"/);
+    await assert.rejects(uploadNotes("key", { doc: null, team: "SOL", text: "notes\n" }), /no place for its notes/);
+  } finally { unknown.done(); }
 });

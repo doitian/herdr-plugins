@@ -14,6 +14,11 @@
 //                                 With the notes in Linear ({doc, pick, omit, from}) it makes the documents it needs and
 //                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from.
 //   cc-task.mjs docread <json>    the notes as Linear has them, making nothing: {doc}, {doc: null} while there is none.
+//   cc-task.mjs docupload <json>  the Notes section's Upload: the local notes file's text, read where the file is
+//                                 ({doc, root, file, terminal, legacy, on, team}), written into the task's document —
+//                                 appended to what it holds, and into a new document when it has none: {doc, added, why},
+//                                 `why` saying there was nothing to upload ("empty") or that the document already
+//                                 ends with it ("already").
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
 //                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
@@ -169,6 +174,16 @@ function publish(file, text) {
 // same time is never replaced. False when it was there already.
 function writeNew(file, text) {
   try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
+}
+
+// A task's local notes file as it reads now: the file itself, or the section a space's old file kept for the terminal,
+// and nothing while there is neither. Its data are readable on another machine (`notesfile` in DATA, asked with `at`),
+// since the file is that machine's: the Notes section's Upload reads it where it is rather than carrying its text here.
+function notesText({ root, file, terminal, legacy }) {
+  if (!root) return "";
+  const dir = join(root, ".agents", "tasks"), path = join(dir, file);
+  if (isFile(path)) return readFileSync(path, "utf8");
+  return terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
 }
 
 // What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own: that
@@ -377,10 +392,7 @@ function context({ root, key, file, terminal, legacy, text }) {
   // An agent outside a git repo has no summary kept anywhere: only the notes it was asked to summarize, if any.
   if (!root) return { prev: null, notes: String(text ?? "").slice(0, 4000), notesFile: null };
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  let notes = "";
-  if (typeof text === "string") notes = text;
-  else if (existsSync(notesFile)) notes = readFileSync(notesFile, "utf8");
-  else if (terminal && legacy) notes = keptNotes(join(dir, legacy), terminal);
+  const notes = typeof text === "string" ? text : notesText({ root, file, terminal, legacy });
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
@@ -456,7 +468,7 @@ function activity({ since, until = Date.now() }) {
   return { sessions, commits };
 }
 
-const DATA = { read, context, store, activity };
+const DATA = { read, context, store, activity, notesfile: notesText };
 
 const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
 const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
@@ -738,10 +750,25 @@ async function docRead(t) {
   console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url, text: found.content ?? "" } : null }));
 }
 
-const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead };
+// The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document
+// holds and into a new one when Linear has none. The file is read where it is — here, or on the machine the notes are on
+// (`at`), as a summary's notes are — so its text never rides on a command line; the document is read by `uploadNotes`
+// right before it is written. The team is the one the action was drawn under: one changed since is refused, before
+// anything is written, rather than appended in a team the click was not about.
+async function docUpload(t) {
+  const linear = await documentsHere();
+  if (t.team && t.team !== linear.team)
+    throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to upload it there.`);
+  const text = t.on ? at(t.on, "notesfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy }) : notesText(t);
+  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text, team: linear.team });
+  const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
+  console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
+}
+
+const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload };
 // notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
-// machine's file, so `notes` is run here — Linear is reached from this computer, with its own key — and `docread` is
-// never sent anywhere.
+// machine's file, so `notes` is run here — Linear is reached from this computer, with its own key — and `docread` and
+// `docupload` are never sent anywhere.
 const FORWARD = new Set(["notes", "clear"]);
 
 const [cmd, arg] = process.argv.slice(2);
@@ -753,7 +780,7 @@ try {
     if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
   } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
   else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
-  else console.log("usage: cc-task.mjs notes <json> | docread <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
+  else console.log("usage: cc-task.mjs notes <json> | docread <json> | docupload <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;
