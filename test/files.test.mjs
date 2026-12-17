@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
-const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", prefix: "api-", legacy: "api.md" };
+const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
 
 // Notes made here for a repo there leave the editor with no file to open: the machine they are on is part of the ask.
 test("notes are made on the machine they are on, and here when that is this computer", () => {
@@ -17,9 +17,9 @@ test("notes are made on the machine they are on, and here when that is this comp
 // carry on with are asked for first, unless one was picked, and the ones other agents work in are left out.
 test("a terminal's notes ask for its space's files, and say which one was picked", () => {
   assert.deepEqual(notesArgs(SPACE, { omit: ["api-t7.md"] }), { root: "/Users/me/repo", file: "api-t42.md", heading: "api · t42",
-    prefix: "api-", legacy: "api.md", pick: true, omit: ["api-t7.md"], on: "d9l" });
+    terminal: "t42", prefix: "api-", legacy: "api.md", pick: true, omit: ["api-t7.md"], on: "d9l" });
   assert.deepEqual(notesArgs(SPACE, { pick: false, from: "api-t41.md" }), { root: "/Users/me/repo", file: "api-t42.md",
-    heading: "api · t42", prefix: "api-", legacy: "api.md", pick: false, omit: [], from: "api-t41.md", on: "d9l" });
+    heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md", pick: false, omit: [], from: "api-t41.md", on: "d9l" });
   // A task's file is one file: nothing to pick, no other file to name.
   assert.deepEqual(notesArgs(REMOTE, { pick: false, from: "A-2.md" }), notesArgs(REMOTE));
 });

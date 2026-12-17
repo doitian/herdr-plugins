@@ -10,13 +10,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../mods/cc-tasks/cc-task.mjs", import.meta.url));
-const notes = (arg) => JSON.parse(execFileSync(process.execPath, [SCRIPT, "notes", JSON.stringify(arg)], { encoding: "utf8" }).trim().split("\n").pop());
+const ask = (command, arg) => JSON.parse(execFileSync(process.execPath, [SCRIPT, command, JSON.stringify(arg)], { encoding: "utf8" }).trim().split("\n").pop());
+const notes = (arg) => ask("notes", arg);
 const inRepo = (fn) => {
   const root = mkdtempSync(join(tmpdir(), "cc notes "));
   try { return fn(root); } finally { rmSync(root, { recursive: true, force: true }); }
 };
-// An agent without a task: its space's files are beside its own, and it may carry on with one of them.
-const SPACE = { file: "api-t42.md", heading: "api · t42", prefix: "api-", legacy: "api.md", pick: true, omit: [] };
+// An agent without a task: its space's files are beside its own, and it may carry on with one of them. Terminal ids are
+// a "t" and a base-36 counter, so they have letters in them as often as not.
+const SPACE = { file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md", pick: true, omit: [] };
 const put = (root, files) => {
   const dir = join(root, ".agents", "tasks");
   mkdirSync(dir, { recursive: true });
@@ -33,14 +35,22 @@ test("a new notes file for an agent without a task is the terminal's own, titled
   inRepo((root) => {
     assert.deepEqual(notes({ root, ...SPACE, on: null }), { file: join(root, ".agents", "tasks", "api-t42.md") });
     assert.equal(read(root, "api-t42.md"), "# api · t42\n\n");
+    // A terminal id with letters in it is no different, and the file just made is one it could have carried on with.
+    assert.deepEqual(notes({ root, ...SPACE, file: "api-t1b1.md", terminal: "t1b1", heading: "api · t1b1", pick: false, on: null }),
+      { file: join(root, ".agents", "tasks", "api-t1b1.md") });
+    assert.equal(read(root, "api-t1b1.md"), "# api · t1b1\n\n");
   });
 });
 
+// An issue's notes are one file, as they always were, and a file left empty is given its title as it always was.
 test("a task's notes are one file, with its key and nothing asked", () => {
   inRepo((root) => {
     assert.deepEqual(notes({ root, file: "A-1.md", heading: "A-1: Fix the thing", on: null }),
       { file: join(root, ".agents", "tasks", "A-1.md") });
     assert.equal(read(root, "A-1.md"), "# A-1: Fix the thing\n\n");
+    writeFileSync(join(root, ".agents", "tasks", "A-2.md"), "");
+    notes({ root, file: "A-2.md", heading: "A-2: Another thing", on: null });
+    assert.equal(read(root, "A-2.md"), "# A-2: Another thing\n\n");
   });
 });
 
@@ -49,12 +59,24 @@ test("a task's notes are one file, with its key and nothing asked", () => {
 test("a terminal with no notes of its own is offered its space's, the one written last first", () => {
   inRepo((root) => {
     const old = new Date("2026-01-01T00:00:00Z"), later = new Date("2026-02-01T00:00:00Z");
-    put(root, [["api-t7.md", "# api · t7\n\nfirst\n", old], ["api-t41.md", "# api · t41\n\nsecond\n", later],
+    put(root, [["api-t7.md", "# api · t7\n\nfirst\n", old], ["api-t19x.md", "# api · t19x\n\nsecond\n", later],
       ["api-server-t3.md", "# api server · t3\n\nother space\n"], ["A-1.md", "# A-1: Fix the thing\n"], ["api.md", "# api\n\n## t7\n\nold\n"]]);
     const made = notes({ root, ...SPACE, on: null });
-    assert.deepEqual(made.offers.map((o) => o.file), ["api-t41.md", "api-t7.md"]);
-    assert.equal(made.offers[0].mtime, statSync(join(root, ".agents", "tasks", "api-t41.md")).mtimeMs);
+    assert.deepEqual(made.offers.map((o) => o.file), ["api-t19x.md", "api-t7.md"]);
+    assert.equal(made.offers[0].mtime, statSync(join(root, ".agents", "tasks", "api-t19x.md")).mtimeMs);
     assert.ok(!there(root, "api-t42.md"));
+  });
+});
+
+// A folder named like a note file is nothing to offer, and nothing to move.
+test("a folder in the notes folder is not offered, and a pick of one writes a new file", () => {
+  inRepo((root) => {
+    const dir = put(root, [["api-t7.md", "# api · t7\n\nfirst\n"]]);
+    mkdirSync(join(dir, "api-t99.md"));
+    assert.deepEqual(notes({ root, ...SPACE, on: null }).offers.map((o) => o.file), ["api-t7.md"]);
+    assert.deepEqual(notes({ root, ...SPACE, pick: false, from: "api-t99.md", on: null }), { file: join(root, ".agents", "tasks", "api-t42.md") });
+    assert.equal(read(root, "api-t42.md"), "# api · t42\n\n");
+    assert.ok(statSync(join(dir, "api-t99.md")).isDirectory());
   });
 });
 
@@ -73,11 +95,15 @@ test("a file in use is not offered, and a file of the terminal's own name is not
 
 test("a file picked is moved to the terminal's name, and takes its title", () => {
   inRepo((root) => {
-    put(root, [["api-t41.md", "# api · t41\n\nwhat I found out\n"]]);
-    assert.deepEqual(notes({ root, ...SPACE, pick: false, from: "api-t41.md", on: null }),
-      { file: join(root, ".agents", "tasks", "api-t42.md") });
-    assert.equal(read(root, "api-t42.md"), "# api · t42\n\nwhat I found out\n");
-    assert.ok(!there(root, "api-t41.md"));
+    put(root, [["api-t1b1.md", "# api · t1b1\n\nwhat I found out\n"]]);
+    assert.deepEqual(notes({ root, ...SPACE, file: "api-t19x.md", terminal: "t19x", heading: "api · t19x", pick: false, from: "api-t1b1.md", on: null }),
+      { file: join(root, ".agents", "tasks", "api-t19x.md") });
+    assert.equal(read(root, "api-t19x.md"), "# api · t19x\n\nwhat I found out\n");
+    assert.ok(!there(root, "api-t1b1.md"));
+    // A file written without a title keeps its text, under this terminal's title.
+    put(root, [["api-t8.md", "no title here\n"]]);
+    notes({ root, ...SPACE, pick: false, from: "api-t8.md", on: null });
+    assert.equal(read(root, "api-t42.md"), "# api · t42\n\nno title here\n");
   });
 });
 
@@ -110,11 +136,14 @@ test("a pick that is not a note file of the space, or is gone, writes a new file
 // other file is offered first.
 test("the notes a space's file kept for a terminal are carried into the terminal's own file, and nothing is asked", () => {
   inRepo((root) => {
-    const before = "# api\n\n## t41\n\nanother agent's\n\n## t42\n\nmine\n\nmore of it\n";
+    const before = "# api\n\n## t1b1\n\nanother agent's\n\n## t42\n\nmine\n\nmore of it\n";
     put(root, [["api.md", before], ["api-t7.md", "# api · t7\n\nfirst\n"]]);
     assert.deepEqual(notes({ root, ...SPACE, on: null }), { file: join(root, ".agents", "tasks", "api-t42.md") });
     assert.equal(read(root, "api-t42.md"), "# api · t42\n\nmine\n\nmore of it\n");
     assert.equal(read(root, "api.md"), before);
+    // A terminal id with letters in it is a section like any other, and one of its own is copied the same way.
+    notes({ root, ...SPACE, file: "api-t1b1.md", terminal: "t1b1", heading: "api · t1b1", pick: false, on: null });
+    assert.equal(read(root, "api-t1b1.md"), "# api · t1b1\n\nanother agent's\n");
   });
 });
 
@@ -122,13 +151,18 @@ test("the notes a space's file kept for a terminal are carried into the terminal
 // that end the other way are read the same.
 test("a terminal's section ends at the next terminal's, not at any heading", () => {
   inRepo((root) => {
-    put(root, [["api.md", "# api\r\n\r\n## t42\r\n\r\n## Decisions\r\n\r\none\r\n\r\n## t43\r\n\r\nnot mine\r\n"]]);
+    const dir = put(root, [["api.md", "# api\r\n\r\n## t42\r\n\r\n## Decisions\r\n\r\none\r\n\r\n## t1b1\r\n\r\nnot mine\r\n"]]);
     notes({ root, ...SPACE, on: null });
     assert.equal(read(root, "api-t42.md"), "# api · t42\n\n## Decisions\n\none\n");
+    // And what a summary is written over is those notes until the file of the terminal's own is there.
+    assert.equal(ask("context", { root, key: "t1b1", file: "api-t1b1.md", terminal: "t1b1", legacy: "api.md" }).notes, "not mine");
+    assert.equal(ask("context", { root, key: "t42", file: "api-t42.md", terminal: "t42", legacy: "api.md" }).notes, "# api · t42\n\n## Decisions\n\none\n");
+    assert.equal(ask("context", { root, key: "t7", file: "api-t7.md", terminal: "t7", legacy: "api.md" }).notes, "");
+    assert.ok(!existsSync(join(dir, "api-t7.md")));
   });
 });
 
-// A section's heading is the whole line: "## t4" is not "## t42", and a terminal's notes of its own are left alone.
+// A section of another terminal is not this one's, and a file of this terminal's own is left as it is.
 test("a section of another terminal is not this one's, and a file of this terminal's is never rewritten", () => {
   inRepo((root) => {
     put(root, [["api.md", "# api\r\n\r\n## t4\r\n\r\nnot mine\r\n"], ["api-t42.md", "# mine, written by hand\n\nbody\n"]]);

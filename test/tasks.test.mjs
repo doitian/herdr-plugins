@@ -83,7 +83,7 @@ test("an agent with no task keeps its notes in its own file, named by its termin
   assert.deepEqual([own.notes.file, own.notes.key, own.notes.heading], ["api-t0.md", "t0", "api · t0"]);
   // A terminal on another computer is named no differently there: the machine is no part of its file.
   assert.deepEqual([there.notes.file, there.notes.key, there.notes.heading], ["box-t9.md", "t9", "box · t9"]);
-  assert.deepEqual([there.notes.prefix, there.notes.legacy], ["box-", "box.md"]);
+  assert.deepEqual([there.notes.terminal, there.notes.prefix, there.notes.legacy], ["t9", "box-", "box.md"]);
 });
 
 // A space's name is a slug in the file, and the terminal is kept as it is: none of what the two spell is ambiguous.

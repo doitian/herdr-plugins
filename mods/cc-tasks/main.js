@@ -156,6 +156,17 @@ function cycleTasks(cx) {
 // A task's notes without their title: what the Notes section shows.
 const notesBody = (text) => (text ? text.replace(/^# .*\n?/, "").trim() : "");
 
+// The notes a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own:
+// the cut `cc-task.mjs` makes (`keptNotes`), which the panel reads for itself so that a terminal's notes show before
+// its file is made. A section runs to the next terminal's heading rather than to the next heading: a heading of the
+// notes' own stays in them, unless it is spelled like a terminal's.
+const keptNotes = (text, terminal) => {
+  const lines = text.split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
+  if (at < 0) return "";
+  const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && /^t[0-9a-z]+$/.test(l.trimEnd().slice(3)));
+  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
+};
+
 function setStage(key, stage, live) {
   setShared("cc.stage", nextStage(shared("cc.stage"), key, stage, live, Date.now()));
 }
@@ -199,7 +210,7 @@ const createFor = (task) => {
   const agent = task.notes?.agent ?? task.agents[0];
   const n = task.notes;
   return { address: agent.address, terminal: terminalId(agent), machine: agent.machine, name: agent.label, app: agent.app, cwd: agent.cwd, title: task.title,
-    notes: n ? { root: n.root, key: n.key, file: n.file, on: n.machine } : null };
+    notes: n ? { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine } : null };
 };
 // rundll32 hands the URL to the default browser without cmd's `start`, which would read `&` in a query as its own.
 const OPENER = { macos: ["open"], windows: ["rundll32", "url.dll,FileProtocolHandler"], linux: ["xdg-open"] };
@@ -491,9 +502,11 @@ export default class Tasks extends View {
         readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null),
         readTextFile(`${dir}/${n.file}`, { on }).catch(() => null),
       ]);
+      // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
+      const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
       let summary = null;
       try { summary = json ? JSON.parse(json) : null; } catch {}
-      this.files[id] = { dir, on, summary, notes: notesBody(md) };
+      this.files[id] = { dir, on, summary, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
       cx.notify();
     });
     return this.files[id];
@@ -1689,7 +1702,7 @@ export default class Tasks extends View {
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length ? null
-          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, on: n.machine },
+          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine },
             title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
             agents: reads.map((a) => ({ key: a.address, label: a.label, agent: a.app, cwd: a.cwd, terminal: terminalId(a), on: a.machine, branch: a.branch })) }, 480_000)),
           ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", clearArgs(n)))] : [])] : [],

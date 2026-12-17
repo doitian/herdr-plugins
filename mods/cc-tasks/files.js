@@ -4,7 +4,8 @@
 // to carry on with when it has none yet, `from` is the one taken, and `omit` are the files other agents are still
 // working in. A task's notes are one file, and nothing is asked.
 export const notesArgs = (n, { pick = true, from = null, omit = [] } = {}) => n.prefix
-  ? { root: n.root, file: n.file, heading: n.heading, prefix: n.prefix, legacy: n.legacy, pick, omit, ...(from ? { from } : {}), on: n.machine ?? null }
+  ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
+    ...(from ? { from } : {}), on: n.machine ?? null }
   : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
 export const clearArgs = (n) => ({ root: n.root, key: n.key, on: n.machine ?? null });
 

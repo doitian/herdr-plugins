@@ -156,7 +156,7 @@ export function notesOf(agents, item, teams) {
   if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, heading: id }; }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
-    prefix: `${space}-`, legacy: `${space}.md` };
+    terminal, prefix: `${space}-`, legacy: `${space}.md` };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");

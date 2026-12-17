@@ -5,12 +5,12 @@
 //                            so that two agents in one space keep their notes apart
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
 //
-//   cc-task.mjs notes <json>      create the panel's notes file: {root, file, heading, on, prefix, legacy, pick, omit, from},
-//                                 and print where it is: {file}. `pick` asks for another file of the same space to carry
-//                                 on with when this terminal has none yet, and nothing is written until that is answered:
-//                                 {file, offers: [{file, mtime}]}; `from` is the one taken.
+//   cc-task.mjs notes <json>      create the panel's notes file: {root, file, heading, on, terminal, prefix, legacy,
+//                                 pick, omit, from}, and print where it is: {file}. `pick` asks for another file of the
+//                                 same space to carry on with when this terminal has none yet, and nothing is written
+//                                 until that is answered: {file, offers: [{file, mtime}]}; `from` is the one taken.
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
-//                                 {notes: {root, key, file, on}, title, branch, present: [agent keys],
+//                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
 //   cc-task.mjs clear <json>      delete the stored summary and its error: {root, key, on}
 //   cc-task.mjs draft <json>      draft a ticket (title, description) for an agent's work from its transcript, and
@@ -99,42 +99,59 @@ function ensureIgnored(root) {
 // A space's file kept the notes of its terminals under "## <terminal>" before each had a file of its own: this
 // terminal's own section is its notes, carried into the new file as it was written and asked nothing, and that file is
 // left for the terminals it still names.
-function ensureNotes({ root, file, heading, prefix, legacy, pick, from, omit }) {
+function ensureNotes({ root, file, heading, terminal, prefix, legacy, pick, from, omit }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
-  // The terminal a file belongs to, when it is one terminal's own file and not an issue's, and the notes its space's
-  // file kept for it under "## <terminal>" before each terminal had one: those are its notes, and it is asked nothing.
-  const terminal = oneTerminal(prefix, file) ? file.slice(prefix.length, -3) : null;
-  const kept = legacy && terminal && existsSync(join(dir, legacy)) ? sectionOf(readFileSync(join(dir, legacy), "utf8"), terminal) : "";
+  // The notes its space's old file kept under "## <terminal>", which are this terminal's and are asked nothing.
+  const kept = terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
   const offers = pick && !kept && terminal && !existsSync(notes)
-    ? list(dir).filter((f) => f !== file && oneTerminal(prefix, f) && !(omit ?? []).includes(f))
+    ? list(dir).filter((f) => f !== file && oneTerminal(prefix, f) && !(omit ?? []).includes(f) && isFile(join(dir, f)))
       .map((f) => ({ file: f, mtime: mtime(join(dir, f)) })).sort((a, b) => b.mtime - a.mtime)
     : [];
   if (offers.length) return { file: notes, offers };
   mkdirSync(dir, { recursive: true });
   ensureIgnored(root);
-  const taken = from && oneTerminal(prefix, from) && !existsSync(notes) && existsSync(join(dir, from));
-  if (taken) {
-    renameSync(join(dir, from), notes);
-    const text = readFileSync(notes, "utf8");
-    writeFileSync(notes, text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`);
-  } else if (!existsSync(notes)) {
-    writeFileSync(notes, kept ? `# ${heading}\n\n${kept}\n` : `# ${heading}\n\n`);
+  // A pick is copied to this terminal's own name, and only then removed from where it was: one that appeared meanwhile
+  // is this terminal's notes already, and the file it picked is left as it was. Both writes make their own file, so a
+  // second view of the panel asking at the same time writes nothing over the first's.
+  const source = from && oneTerminal(prefix, from) ? join(dir, from) : null;
+  if (source && isFile(source) && !existsSync(notes)) {
+    const text = readFileSync(source, "utf8");
+    if (writeNew(notes, text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`)) rmSync(source, { force: true });
   }
+  // No notes file, or one left empty by an editor: it gets its title, the space's old file's notes with it when it has
+  // them.
+  if (!existsSync(notes)) writeNew(notes, kept ? `# ${heading}\n\n${kept}\n` : `# ${heading}\n\n`);
+  else if (readFileSync(notes, "utf8") === "") writeFileSync(notes, `# ${heading}\n\n`);
   return { file: notes };
 }
 
+// A terminal's own id, as `hc ls` gives it: "t" and a counter in base 36, so letters are part of it ("t42", "t19x").
+const TERMINAL = /^t[0-9a-z]+$/;
+
 // Whether a name in the notes folder is one terminal's own file of the space `prefix` names: "api-t42.md" is, and
 // "api-server-t7.md" is another space's, whose name only starts the same.
-const oneTerminal = (prefix, file) => typeof file === "string" && Boolean(prefix) && file.startsWith(prefix) && /^t\d+\.md$/.test(file.slice(prefix.length));
+const oneTerminal = (prefix, file) => typeof file === "string" && Boolean(prefix) && file.endsWith(".md")
+  && file.startsWith(prefix) && TERMINAL.test(file.slice(prefix.length, -3));
 
-// What a file kept under "## <terminal>" for that terminal, before each terminal had a file of its own: the first such
+// Whether an entry in the notes folder is a file to read or move at all: a folder named like one is neither.
+const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+
+// Writes the file only when there is none: what another view of the panel writes for the same terminal at the same
+// time is never replaced. False when it was there already, its own text left as it was.
+function writeNew(file, text) {
+  try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
+}
+
+// What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own: that
 // section's text without its heading, and nothing when there is no such section. It runs to the next terminal's
-// heading, so a heading of the notes' own stays in them; lines end either way, and a copy written here has LF.
-function sectionOf(text, terminal) {
-  const lines = text.split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
+// heading rather than to the next heading, so a heading of the notes' own stays in them, and a heading of theirs that
+// is spelled like a terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
+function keptNotes(file, terminal) {
+  if (!isFile(file)) return "";
+  const lines = readFileSync(file, "utf8").split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
   if (at < 0) return "";
-  const next = lines.findIndex((l, i) => i > at && /^## t\d+$/.test(l.trimEnd()));
+  const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && TERMINAL.test(l.trimEnd().slice(3)));
   return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
 }
 
@@ -324,10 +341,12 @@ function read({ agent, cwd, terminal, since }) {
   return { name, transcript, lines, from, ...digest(messages.filter((m) => m.line >= from)) };
 }
 
-// What a summary is written over, where the notes are: the last one, and the developer's notes for the task.
-function context({ root, key, file }) {
+// What a summary is written over, where the notes are: the last one, and the developer's notes for the task. A
+// terminal that has no notes file of its own yet keeps them where its space's old one kept them, which is what is read.
+function context({ root, key, file, terminal, legacy }) {
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  const notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
+  const notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8")
+    : terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
