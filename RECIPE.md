@@ -423,13 +423,11 @@ a summary of its agent's work.
   holds notes the document does not, which is a conflict Upload settles). The document is read before the file, and
   `cc-task.mjs`'s `docwrite` does everything slow — the folders, the notes folder's exclude, the text written aside —
   before it checks the file, mark and draft it planned against, holds a lock beside the cache so one publisher has that
-  check and its renames to itself, and links a new cache into place rather than replacing a file that appeared. A first
-  publication is marked pending before its notes are written and established only once the file reads back holding
-  them: another task refuses the pending text as foreign while it is under way, and a publish that failed its file step
-  (or lost the link to a draft) takes the pending mark away again, so it claims nothing of the draft. A save made while
-  Linear answers, or during the publish's own git work, is never written over. It writes where the file is,
-  another machine's too. The mark carries the notes it belongs to (`lookup`), so a path two tasks' files share is never
-  taken over by the other and never uploads the other's text; an upload leaves the file as the document's whole notes
+  check and its renames to itself, and links a new cache into place rather than replacing a file that appeared; a save
+  made while Linear answers, or during the publish's own git work, is never written over. It writes where the file is,
+  another machine's too. The mark carries the notes it belongs to (`lookup`), so a file carried over from other notes —
+  the accepted owner/dash collision, or an identity changed under it — is never taken over and never uploaded; an
+  upload leaves the file as the document's whole notes
   and the mark with it, a draft in a space's old file making a file of its own then (and staying the source if it was
   written in meanwhile), and an untouched cache is not uploaded again. A cache that cannot be written is the answer's
   `cacheError`, not a failed read. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own

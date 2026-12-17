@@ -197,15 +197,9 @@ const docMark = (dir, file) => join(dir, ".doc", `${file}.json`);
 // the place the read planned against — the file, its mark, and the draft still in a space's old file while the terminal
 // has none of its own — and the write is published only while all of it is still what is there. The folders, the notes
 // folder's git exclude and the text written aside are all done before that check, and one publisher at a time holds the
-// lock beside the cache, so the place checked is the place published.
-//
-// Ownership is a claim the file itself has to bear out. A place with no established mark is first given a **pending**
-// one, which says which notes are publishing what, but attributes nothing unless the file holds that text: a draft that
-// wins the place — or a file step that fails, or a file written in since — is then nobody's cache, and the pending mark
-// is taken away again. Only once the file reads back holding what was written is the mark established. A place that
-// already has its established mark keeps text-then-mark, since that pair is owned already and the window is its own.
-// `ok` says whether the write was published at all, which is false when the place changed under the read, another
-// publisher had it, or the file does not hold what was written.
+// lock beside the cache, so the place checked is the place published: everything slow is out of the window between them.
+// A cache made where no file was is linked into place, never over a file that appeared meanwhile. `ok` says whether the
+// write was published at all, which is false when the place changed under the read or another publisher had it.
 function docWrite({ root, file, terminal, legacy, text = null, cache = null, expect = null }) {
   if (!root || !file) return { ok: false, written: false };
   const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
@@ -216,20 +210,17 @@ function docWrite({ root, file, terminal, legacy, text = null, cache = null, exp
     writeFileSync(tmp, body);
     return tmp;
   };
-  let asideText = null, asideMark = null, asidePending = null;
+  let asideText = null, asideMark = null;
   try {
     if (text !== null) asideText = aside(path, text);
-    if (cache) {
-      asideMark = aside(mark, `${JSON.stringify(cache)}\n`);
-      asidePending = aside(mark, `${JSON.stringify({ ...cache, pending: true })}\n`);
-    }
+    if (cache) asideMark = aside(mark, `${JSON.stringify(cache)}\n`);
   } catch (e) {
-    for (const tmp of [asideText, asideMark, asidePending]) if (tmp) rmSync(tmp, { force: true });
+    for (const tmp of [asideText, asideMark]) if (tmp) rmSync(tmp, { force: true });
     throw e;
   }
   const release = lockCache(dir, file);
   if (!release) {
-    for (const tmp of [asideText, asideMark, asidePending]) if (tmp) rmSync(tmp, { force: true });
+    for (const tmp of [asideText, asideMark]) if (tmp) rmSync(tmp, { force: true });
     return { ok: false, written: false };
   }
   try {
@@ -237,31 +228,15 @@ function docWrite({ root, file, terminal, legacy, text = null, cache = null, exp
     const kept = terminal && legacy && now === null ? keptSection(join(dir, legacy), terminal) : "";
     if (expect && (now !== (expect.text ?? null) || JSON.stringify(had) !== JSON.stringify(expect.cache ?? null)
       || (expect.kept !== undefined && kept !== expect.kept))) return { ok: false, written: false };
-    if (asideText === null) {
-      if (asideMark) renameSync(asideMark, mark);
-      return { ok: true, written: false };
+    if (asideText) {
+      if (now === null) { if (!linkNew(asideText, path)) return { ok: false, written: false }; }
+      else renameSync(asideText, path);
     }
-    // An established mark is ownership already; a pending one, or none, is not.
-    const owned = Boolean(had && !had.pending);
-    let claimed = false;
-    if (!owned && asidePending) {
-      renameSync(asidePending, mark);
-      asidePending = null;
-      claimed = true;
-    }
-    let published;
-    try { published = now === null ? linkNew(asideText, path) : (renameSync(asideText, path), true); }
-    catch (e) { if (claimed) rmSync(mark, { force: true }); throw e; }
-    if (!published) { if (claimed) rmSync(mark, { force: true }); return { ok: false, written: false }; }
-    // The mark may only claim this file once the file is read back holding what was written: a draft that got there
-    // first, or a file changed between the publish and here, is nobody's cache, and the pending mark goes with it.
-    const held = isFile(path) ? readFileSync(path, "utf8") : null;
-    if (held !== text) { if (claimed) rmSync(mark, { force: true }); return { ok: false, written: false }; }
     if (asideMark) renameSync(asideMark, mark);
-    return { ok: true, written: true };
+    return { ok: true, written: Boolean(asideText) };
   } finally {
     release();
-    for (const tmp of [asideText, asideMark, asidePending]) if (tmp) rmSync(tmp, { force: true });
+    for (const tmp of [asideText, asideMark]) if (tmp) rmSync(tmp, { force: true });
   }
 }
 
@@ -877,25 +852,16 @@ async function docRead(t) {
   const where = { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy };
   const mark = (adopt) => (adopt && t.id ? { ...adopt, lookup: t.id } : adopt);
   const planOver = (place) => {
-    // A mark speaks of the file that is here only while it is established, or while it is a pending publication whose
-    // file holds what it says it was publishing. A pending mark whose file is another's draft — a publish that failed
-    // its file step, then a draft — claims nothing.
-    const stored = place.cache, speaks = Boolean(stored) && (!stored.pending || place.text === stored.text);
     // A cache generated for other notes — two tasks whose notes files are one name — stays where it is: this read does
     // not take the shared path over, and shows the document's own notes without a file, so that a half-written pair
     // (a file from one note and the mark of another) can never be made here or read as this task's.
-    if (stored?.lookup && t.id && stored.lookup !== t.id && speaks)
+    if (place.cache?.lookup && t.id && place.cache.lookup !== t.id)
       return { text: found ? linear.cachedNotes(t.heading ?? "", found.content ?? "") : null, write: null, adopt: null,
         conflict: false, gone: false, missing: !found };
-    const plan = linear.notesFrom({ heading: t.heading ?? "", file: place.text, cache: speaks ? stored : null, read });
-    // A pending publication whose file does now hold its text — the file step landed, the mark did not — is established
-    // here, with the document unchanged: ownership follows the verified file.
-    const established = speaks && stored?.pending && place.text === stored.text && plan.write === null && plan.adopt === null
-      ? linear.cacheMark(stored, place.text) : null;
-    const next = established ? { ...plan, adopt: established } : plan;
+    const plan = linear.notesFrom({ heading: t.heading ?? "", file: place.text, cache: place.cache, read });
     // A terminal's own notes still in its space's old file are its draft: no cache file is made over them, or Upload
     // would be left reading the cache instead of the notes it has not sent yet.
-    return !place.text && place.kept.trim() ? { ...next, write: null, adopt: null } : next;
+    return !place.text && place.kept.trim() ? { ...plan, write: null, adopt: null } : plan;
   };
   let local, plan = null, cacheError = null, wrote = false;
   try { local = at(t.on ?? null, "docfile", where); } catch (e) { cacheError = String(e?.message ?? e); }
@@ -933,17 +899,13 @@ async function docUpload(t) {
   const where = { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy };
   const local = t.root && t.file ? at(t.on ?? null, "docfile", where) : null;
   const text = local ? local.text ?? local.kept : "", title = local ? local.text !== null : true;
-  const mark = local?.cache ?? null;
-  // A mark speaks of the file that is here only while it is established, or while it is a pending publication whose
-  // file holds what it says it was publishing; one whose file is another's draft claims nothing.
-  const speaks = Boolean(mark) && (!mark.pending || local.text === mark.text);
+  const cache = local?.cache ?? null;
   // Two tasks whose notes files share a name: a cache that names other notes is not this task's Upload source, and
   // sending it would put another document's notes into this one.
-  if (mark?.lookup && t.id && mark.lookup !== t.id && speaks) {
+  if (cache?.lookup && t.id && cache.lookup !== t.id) {
     console.log(JSON.stringify({ doc: null, added: false, why: "foreign" }));
     return;
   }
-  const cache = speaks ? mark : null;
   // Untouched since the document's cache was written, the file holds no notes of the user's: Linear's own notes are no
   // upload, and a document that changed under the cache is the next read's to refresh.
   const synced = Boolean(cache && local.text === cache.text);

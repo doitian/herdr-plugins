@@ -423,14 +423,11 @@ from disk, and the document refreshes it in the background — once a minute whi
 that acts on it. A refresh writes over the file only while it is still what the last one left there — the mark beside it
 in `.agents/tasks/.doc/<name>.json` says which document and which notes that was — so notes written in the file since
 are kept, and a file and document that both changed is a conflict the section says, which **Upload** settles. A cache
-that cannot be written still shows the document's notes, with the trouble said apart from Linear's. Two tasks whose
-notes files are one name (`alice/api#1` and `bob/api#1` are both `api-1.md`) share the path, and the mark says whose
-cache it is: a cache that belongs to other notes is left where it is, neither shown nor written over, and the task reads
-its document without a file until the path is free — nothing of another task's is ever sent by its Upload. A first
-publish is marked **pending** before its notes are written and only established once the file is read back holding
-them: while it is under way its text is already owned, and an unfinished one — a file step that failed, or a draft that
-got there first — claims nothing, so a draft saved afterwards is still read and uploaded as a draft. A
-Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
+that cannot be written still shows the document's notes, with the trouble said apart from Linear's. The file belongs to
+one task — a GitHub issue's or review's name carries its owner, so two owners' same-named repositories no longer share
+one — and the mark beside it names the notes it was made for. A file whose mark names other notes, carried over by the
+accepted owner/dash collision or by a notes identity changed under it, is left where it is: not shown, not written
+over, and nothing of it is uploaded. A Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
 document named after its project (its key's prefix when the issue carries no project name), a GitHub issue's or review's
 under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
