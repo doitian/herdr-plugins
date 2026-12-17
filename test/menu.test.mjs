@@ -1,6 +1,10 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import { APPS, checkLetters, menuAction, launchArgv } from "../mods/cc-new-menu/apps.js";
 
 const shown = (...keys) => keys.map((key) => ({ key }));
@@ -51,6 +55,60 @@ test("a Windows host runs it in PowerShell and exits after, quoting each argumen
   assert.deepEqual(launchArgv(["nvim"], true), ["Invoke-Expression", "& 'nvim'; exit $LASTEXITCODE"]);
   assert.deepEqual(launchArgv(["claude", "--model", "it's a 'test'"], true),
     ["Invoke-Expression", "& 'claude' '--model' 'it''s a ''test'''; exit $LASTEXITCODE"]);
+});
+
+// A review made on another machine is shown only for the label its terminal has to carry, and the launcher labels it
+// once the program returns: nothing that only starts a program waits, but a review is not left to the window's timing.
+test("a launcher that has to label a review still hands the program its words as arguments, not as shell text", () => {
+  const label = { name: "annotate-t42", space: "sp1" };
+  const argv = ["plannotator-tui", "hc", "open", "--terminal", "t42"];
+  const unix = launchArgv(argv, false, ["HC_TERMINAL_ID"], label);
+  assert.deepEqual(unix.slice(0, 5), ["exec", "sh", "-c", unix[3], "sh"]);
+  assert.match(unix[3], /hc label "\$name" "\$key"/);
+  assert.deepEqual(unix.slice(5), ["annotate-t42", "herdr.space=sp1", "env", "-u", "HC_TERMINAL_ID", ...argv]);
+  const nasty = launchArgv(["plannotator-tui", "t 4; $(rm -rf ~)"], false, [], label);
+  assert.equal(nasty.at(-1), "t 4; $(rm -rf ~)");
+  // The tab still closes when the program returns: Herdr's tab shell is replaced, not left to open a login shell.
+  assert.equal(nasty[0], "exec");
+  const windows = launchArgv(argv, true, ["HC_TERMINAL_ID"], label);
+  assert.deepEqual(windows, ["Invoke-Expression",
+    "$env:HC_TERMINAL_ID = $null; $LASTEXITCODE = 1; & 'plannotator-tui' 'hc' 'open' '--terminal' 't42'; "
+    + "$code = $LASTEXITCODE; if ($code -eq 0) { & hc label 'annotate-t42' 'herdr.space=sp1' *> $null }; exit $code"]);
+  // PowerShell sets no exit code for a program it cannot find, so the wrapper must not start from the shell's last one:
+  // a profile whose last native command succeeded would leave 0 and the label would go on by name anyway.
+  assert.match(windows[1], /\$LASTEXITCODE = 1; & /);
+  assert.ok(windows[1].indexOf("$LASTEXITCODE = 1") < windows[1].indexOf("& 'plannotator-tui'"));
+  assert.ok(windows[1].indexOf("$code = $LASTEXITCODE") < windows[1].indexOf("hc label"));
+});
+
+// Nothing else in the menu changes: an app, an agent or a local review starts exactly as it did.
+test("a launcher with no review to label is the one it was", () => {
+  assert.deepEqual(launchArgv(["nvim", "x"], false, ["A"]), ["exec", "env", "-u", "A", "nvim", "x"]);
+  assert.deepEqual(launchArgv(["nvim"], true, ["A"]),
+    ["Invoke-Expression", "$env:A = $null; & 'nvim'; exit $LASTEXITCODE"]);
+});
+
+// The label goes on a terminal the program it wraps has just made, so a program that failed gets nothing labelled: hc
+// would take any other terminal of that name — one a person made, another agent's — and Herdr would put that in the
+// review's tab. Run the launcher the way a tab does, with an hc that records what it was asked.
+test("a launcher labels nothing when the program it wraps failed", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-new-menu-launch-"));
+  const bin = join(dir, "bin"), log = join(dir, "hc.log");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "hc"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
+  const label = { name: "annotate-t42", space: "sp1" }, env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  // A tab runs the words in its shell, which is what exec first word replaces.
+  const launch = (program) => {
+    rmSync(log, { force: true });
+    const { status } = spawnSync("sh", ["-c", '"$@"', "sh", ...launchArgv(["sh", "-c", program], false, [], label)],
+      { env, encoding: "utf8" });
+    return { status, labelled: existsSync(log) ? readFileSync(log, "utf8").trim() : "" };
+  };
+  assert.deepEqual(launch("exit 0"), { status: 0, labelled: "label annotate-t42 herdr.space=sp1" });
+  assert.deepEqual(launch("exit 3"), { status: 3, labelled: "" });
+  // The refusal plannotator-tui gives for a second review of the same terminal is such a failure.
+  assert.deepEqual(launch("echo 'a review of t42 is already open' >&2; exit 1"), { status: 1, labelled: "" });
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("letters must be one per app and not the menu's own keys", () => {

@@ -71,6 +71,18 @@ hc keeps a background terminal alive only as long as the terminal it was started
 `plannotator-tui` is, without asking first: a `plannotator-tui` the host hasn't got, or one that fails as it starts,
 is named in Herdr's own "Terminal failed to start" notice with the line it printed.
 
+A review of a terminal on another machine runs on that machine, and cannot be put on screen from there: the
+`herdr-app` it asks with `terminal.peek` is that machine's, which has no window, so it refuses and the review is left a
+terminal with no pane. Herdr shows a terminal whose core carries the `herdr.space` label, as a tab of that space, so
+the launcher labels the review with the space the menu was opened from once `plannotator-tui` returns having started
+it — and only then, since a name alone could be any other terminal's — and the menu waits the half second that takes,
+finds the review terminal by that name (`annotate-<terminal>`, `plannotator-tui`'s own for it, taken from the target it
+reviews) and by the program it runs, and brings the tab Herdr gave it forward. The review is a tab of its own in the
+space you were in, full width, the way a review wants it, and it goes when you close it. The labelling is the
+launcher's, on that machine, so a menu that stops waiting (Escape, a machine slower than the wait) leaves the review
+in a tab of the space all the same. On this computer none of that happens: `plannotator-tui` puts its review over the
+tab with `terminal.peek` as before, and the menu closes at once.
+
 The installer gives every app an entry in `~/.config/herdr-app/programs.json`, so Herdr's own new-tab menu lists
 it too. Which apps a menu offers is decided per host: Herdr checks each machine's own shell (PowerShell on
 Windows, the login shell on Unix), so a remote space's menu shows what that machine has installed. The installer
