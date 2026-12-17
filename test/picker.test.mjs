@@ -1,0 +1,205 @@
+// node --test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
+import { HEIGHT, buildRows, arrange, newRows } from "../mods/cc-picker/rows.js";
+
+const tab = (id, name, more = {}) => ({
+  id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
+  settled_at: null, changed_at: null, working_since: null, ...more,
+});
+const space = (id, name, tabs, more = {}) => ({
+  id, index: 1, name, named: true, folder: "", machine: null, branch: null, active: false, status: null, tabs, ...more,
+});
+const pane = (paneTab, more = {}) => ({
+  pane: `p-${paneTab}`, terminal: `t-${paneTab}`, tab: paneTab, title: null, name: null, cwd: null, branch: null,
+  status: null, app: null, program: { key: "shell", name: "zsh" }, focused: false, zoomed: false, movable: true,
+  program_background: null, ...more,
+});
+const agent = (address, tabId, name, more = {}) => ({
+  address, pane: `p-${tabId}`, space: "s1", space_name: "", tab: tabId, tab_index: 1, tab_name: "", status: "idle",
+  since: null, app: null, program: { key: "claude", name }, title: "", pane_name: null, seq: 0, pinned: false,
+  focused: false, ...more,
+});
+
+// Herdr as the picker reads it: a working space on this computer, a blocked one on a machine, and a quiet one.
+function world() {
+  return {
+    spaces: [
+      space("s1", "herdr-plugins", [tab("t1", "fuzzy-picker"), tab("t2", "docs", { status: "done" })],
+        { folder: "/Users/ian/codebase/herdr-plugins", active: true }),
+      space("s2", "platform", [tab("t3", "3")], { machine: "d7l", status: "blocked", branch: "sc-15226-backoffice" }),
+      space("s3", "quiet", [tab("t4", "4")]),
+    ],
+    agents: [agent("t1", "t1", "Claude Code"), agent("d7l/t3", "t3", "pi", { space: "s2" })],
+    panes: [
+      pane("t1", { title: "sc-15226 backoffice mcp", name: "review", cwd: "/Users/ian/.herdr/worktrees/platform/sc-15226-backoffice", branch: "sc-15226-backoffice" }),
+      pane("t3", { cwd: "/home/ian/codebase/gradual-platform", branch: "main", program: { key: "pi", name: "pi" } }),
+      pane("t4", { cwd: "/home/ian/notes" }),
+    ],
+    terminals: [
+      { address: "t1", parent: null, state: "live" },
+      { address: "t1a", parent: "t1", state: "live" },
+      { address: "t1b", parent: "t1a", state: "live" },
+      { address: "t3", parent: null, state: "live" },
+      { address: "t0", parent: null, state: "dead" },
+    ],
+  };
+}
+const machines = ["d7l"];
+
+test("a query is found by its characters in order, and nothing else", () => {
+  assert.equal(score("", "anything"), 0);
+  assert.equal(score("x", ""), null);
+  assert.equal(score("toolong", "sh"), null);
+  assert.equal(score("bfc", "backoffice-feature-flag"), score("bfc", "backoffice-feature-flag"));
+  assert.ok(score("bfc", "backoffice-feature-flag") > 0);
+  assert.equal(score("cbf", "backoffice-feature-flag"), null);
+  assert.equal(score("zzz", "backoffice-feature-flag"), null);
+});
+
+test("case is not part of it, in the query or in the tab", () => {
+  assert.equal(score("SC-15", "sc-15226-backoffice"), score("sc-15", "SC-15226-backoffice"));
+  assert.ok(score("Bofc", "backoffice") > 0);
+});
+
+test("a word's start scores above the middle of one, and a tight match above a scattered one", () => {
+  assert.ok(score("ps", "pane split") > score("ps", "apps"));
+  assert.ok(score("pick", "picker") > score("pick", "p-i-c-k"));
+  assert.ok(score("ab", "abxx") > score("ab", "xxab"));
+  assert.ok(startsWord("pane split", 5));
+  assert.ok(startsWord("backOffice", 4));
+  assert.ok(!startsWord("apps", 2));
+  assert.ok(startsWord("mods/cc-picker", 5));
+});
+
+test("a match spread over the whole text is still found, below a tighter one", () => {
+  const scattered = score("abc", "a-123456789-b-123456789-c");
+  assert.ok(scattered !== null && scattered > 0);
+  assert.ok(scattered < score("abc", "abc"));
+});
+
+test("text that is the query, or starts with it, comes first", () => {
+  assert.ok(score("go", "go") > score("go", "go-to"));
+  assert.ok(score("go", "go-to") > score("go", "ago"));
+});
+
+test("the query is read as words, each of which has to be found", () => {
+  assert.deepEqual(words("  Docs   Fuzzy "), ["docs", "fuzzy"]);
+  assert.deepEqual(words(""), []);
+});
+
+test("without a query it is Herdr's own list: a space's rows under its name, quiet ones folded, then new work", () => {
+  const { rows, matched } = arrange(buildRows(world(), { machines }), {});
+  assert.deepEqual(rows.map((r) => r.kind), ["head", "ctx", "earlier", "new", "space", "space"]);
+  assert.equal(rows[0].space.id, "s2");
+  assert.equal(rows[1].tab.id, "t3");
+  assert.equal(rows[2].count, 2);
+  assert.deepEqual(rows.slice(3).map((r) => r.label), ["new tab", "new space", "new space on d7l"]);
+  // The one tab that is drawn above the fold: the quiet space's row is the "earlier" row until it is out.
+  assert.equal(matched, 1);
+  assert.deepEqual(rows.map((r) => HEIGHT[r.kind] > 0), rows.map(() => true));
+});
+
+test("a quiet space is listed once they are out, and the row that unfolds them stays", () => {
+  const { rows } = arrange(buildRows(world(), { machines }), { showEarlier: true });
+  assert.deepEqual(rows.map((r) => r.id), [
+    "head:s2", "ctx:t3", "earlier",
+    "head:s1", "ctx:t1", "ctx:t2",
+    "head:s3", "ctx:t4",
+    "new", "space", "space:d7l",
+  ]);
+  assert.equal(rows.find((r) => r.kind === "earlier").count, 2);
+});
+
+test("a space that needs you is listed before one that works", () => {
+  const data = world();
+  data.spaces[0].status = "working";
+  const { rows } = arrange(buildRows(data, { machines }));
+  assert.equal(rows[0].kind, "head");
+  assert.equal(rows[0].space.status, "blocked");
+  const heads = rows.filter((r) => r.kind === "head").map((r) => r.space.id);
+  assert.deepEqual(heads, ["s2", "s1"]);
+});
+
+test("a row is found by its name, its space, its machine, its agents, its folder, its branch and its panes", () => {
+  const { rows } = arrange(buildRows(world(), { machines }), { showEarlier: true });
+  const fields = (id) => rows.find((r) => r.id === id).fields.map((f) => f.text);
+  const first = fields("ctx:t1");
+  for (const text of ["fuzzy-picker", "herdr-plugins", "Claude Code", "sc-15226-backoffice", "/Users/ian/.herdr/worktrees/platform/sc-15226-backoffice", "review", "sc-15226 backoffice mcp"]) {
+    assert.ok(first.includes(text), `${text} in ${first}`);
+  }
+  assert.ok(fields("ctx:t3").includes("d7l"));
+});
+
+test("a tab says who is in it and how many work under them", () => {
+  const { rows } = arrange(buildRows(world(), { machines }), { showEarlier: true });
+  const row = rows.find((r) => r.id === "ctx:t1");
+  assert.equal(row.who, "Claude Code");
+  assert.equal(row.team, 2);
+  assert.equal(row.here, false);
+  assert.equal(rows.find((r) => r.id === "ctx:t2").team, 0);
+});
+
+test("typing narrows to the tabs that match, best first, with the space they are in said beside them", () => {
+  const base = buildRows(world(), { machines });
+  const { rows, matched } = arrange(base, { query: "backoffice" });
+  assert.equal(matched, 1);
+  assert.equal(rows[0].id, "ctx:t1");
+  assert.equal(rows[0].why, "sc-15226-backoffice");
+  assert.ok(rows.every((r) => r.kind !== "head"), "no space headings while searching");
+});
+
+test("what matched is said on the row that matched it, and nothing is said when it was the tab's own name", () => {
+  const base = buildRows(world(), { machines });
+  // Found by its name: the row says its space instead, which is how two tabs called "1" are told apart.
+  assert.equal(arrange(base, { query: "fuzzy" }).rows[0].why, null);
+  assert.equal(arrange(base, { query: "fuzzy" }).rows[0].space.name, "herdr-plugins");
+  assert.equal(arrange(base, { query: "worktrees" }).rows[0].why, "platform/sc-15226-backoffice");
+  assert.equal(arrange(base, { query: "claude" }).rows[0].why, "Claude Code");
+  assert.equal(arrange(base, { query: "d7l" }).rows[0].why, "d7l");
+});
+
+test("a tab's own name beats the same word in someone's folder", () => {
+  const data = world();
+  data.panes.push(pane("t2", { cwd: "/Users/ian/codebase/docs-site" }));
+  const { rows } = arrange(buildRows(data, { machines }), { query: "docs" });
+  assert.equal(rows[0].id, "ctx:t2");
+  assert.equal(rows[0].why, null);
+  assert.equal(rows[0].space.name, "herdr-plugins");
+});
+
+test("every word has to be found, in whichever field holds it", () => {
+  const base = buildRows(world(), { machines });
+  // "docs" is the tab's name, "claude" its neighbour's agent: one row holds both words.
+  assert.equal(arrange(base, { query: "fuzzy claude" }).rows[0].id, "ctx:t1");
+  assert.equal(arrange(base, { query: "docs herdr-plugins" }).rows[0].id, "ctx:t2");
+  assert.equal(arrange(base, { query: "docs nvim" }).matched, 0);
+});
+
+test("new work is listed whatever is typed, and found by its words too", () => {
+  const base = buildRows(world(), { machines });
+  const none = arrange(base, { query: "zzz" });
+  assert.equal(none.matched, 0);
+  assert.deepEqual(none.rows.map((r) => r.id), ["new", "space", "space:d7l"]);
+  const typed = arrange(base, { query: "space" });
+  const ids = typed.rows.map((r) => r.id);
+  assert.ok(ids.indexOf("space") < ids.indexOf("new") && ids.indexOf("space:d7l") < ids.indexOf("new"), "the rows for new work come first: " + ids);
+  assert.equal(new Set(ids).size, ids.length, "no row twice");
+  const machine = arrange(base, { query: "d7l" }).rows.map((r) => r.id);
+  assert.deepEqual(machine.slice(0, 2).sort(), ["ctx:t3", "space:d7l"], "the tab on that machine and a new space there");
+  assert.ok(machine.indexOf("space:d7l") < machine.indexOf("space"), "both before the rows that did not match");
+});
+
+test("rows that match as well as each other keep Herdr's order", () => {
+  const { rows } = arrange(buildRows(world(), { machines }), { query: "herdr-plugins" });
+  const ids = rows.map((r) => r.id).filter((id) => id.startsWith("ctx:"));
+  assert.deepEqual(ids, ["ctx:t1", "ctx:t2"]);
+});
+
+test("the rows for new work name the machines they were given", () => {
+  assert.deepEqual(newRows().map((r) => r.label), ["new tab", "new space"]);
+  assert.deepEqual(newRows(["d7l", "vps"]).map((r) => r.label), ["new tab", "new space", "new space on d7l", "new space on vps"]);
+  assert.equal(newRows(["d7l"])[2].machine, "d7l");
+  assert.equal(newRows()[1].machine, null);
+});

@@ -1,0 +1,46 @@
+// One throwaway app home and an installer run against it, for the tests that read what `install.mjs` writes: the live
+// home holds tokens and is never the install's target.
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const root = dirname(dirname(fileURLToPath(import.meta.url)));
+export const POSIX = process.platform !== "win32";
+export const settingsPath = (app) => join(app, "command-center.json");
+
+// A throwaway app home holding `text` as the settings file, and nothing where `text` is null.
+export function appHome(text = null) {
+  const app = mkdtempSync(join(tmpdir(), "cc-install-"));
+  if (text !== null) writeFileSync(settingsPath(app), text);
+  return app;
+}
+
+// The installer checks each mod with herdr-app. A stub that passes every check keeps its exit code the settings step's
+// own; PATH points nowhere else, so asking for `agent` or `grok` finds nothing, as on a machine without them.
+function stubHerdr(app) {
+  const bin = join(app, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "herdr-app"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  return bin;
+}
+
+function installer(app, limit, args) {
+  const env = { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app) : "" };
+  const run = limit
+    // A file-size limit makes a bigger write fail with EFBIG like a full disk does, rather than half-write it.
+    ? ["/bin/sh", ["-c", 'trap "" XFSZ 2>/dev/null; ulimit -f "$1" || exit 1; shift; exec "$@"', "sh", String(limit), process.execPath, join(root, "install.mjs"), ...args]]
+    : [process.execPath, [join(root, "install.mjs"), ...args]];
+  try { return { said: execFileSync(run[0], run[1], { encoding: "utf8", env, stdio: "pipe" }), status: 0 }; }
+  catch (e) { return { said: `${e.stdout ?? ""}${e.stderr ?? ""}`, status: e.status }; }
+}
+
+export const install = (app, limit = null) => installer(app, limit, []);
+export const uninstall = (app) => installer(app, null, ["--uninstall"]);
+
+export const read = (app, name) => readFileSync(join(app, name), "utf8");
+export const mode = (app, name) => statSync(join(app, name)).mode & 0o777;
+// No staged write was left behind.
+export const temps = (app) => readdirSync(app).filter((name) => name.endsWith(".tmp"));
