@@ -194,8 +194,8 @@ function rank(task, day, agents = task.agents) {
 const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0);
 
 // data: { linear, jira, github, repos, git, chosen, starred, stages, ignore, parents } from shared state (and `now`, which
-// the tests set to keep To do's due dates still), with settings' `documents` (the notes kept in Linear documents) and
-// `holdHours`; live: { agents, panes, spaces, links, closed } from
+// the tests set to keep To do's due dates still), with settings' `documents` (the notes kept in Linear documents), `notes`
+// (the machine names their terminal documents carry) and `holdHours`; live: { agents, panes, spaces, links, closed } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
 // task whatever its branch, or with "none" to no task but its own. closed: the agents Herdr no longer runs, as the sidebar last
 // saw them ({ address, app, program, programKey, icon, tint, space, spaceName, tab, tabName, machine, label, cwd, branch, repo, link }).
@@ -230,6 +230,7 @@ export function buildTasks(data, live) {
     sources[prefix] = prefix in sources && sources[prefix] !== i.provider ? null : i.provider;
   }
   const documents = Boolean(data.documents);
+  const notes = data.notes ?? {};
   const tasks = items.map((item) => ({ key: `${item.provider}:${item.identifier}`, item, title: item.title, agents: [] }));
   const own = new Map();
 
@@ -281,7 +282,7 @@ export function buildTasks(data, live) {
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
     Object.assign(task, stand(agents, data.chosen?.[task.key], merged(task)),
-      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources }), parent: null, children: [] });
+      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources, notes }), parent: null, children: [] });
     task.rank = rank(task, day);
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.

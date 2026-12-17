@@ -86,6 +86,21 @@ test("an agent with no task keeps its notes in its own file, named by its termin
   assert.deepEqual([there.notes.terminal, there.notes.prefix, there.notes.legacy], ["t9", "box-", "box.md"]);
 });
 
+// The settings' machine names are what buildTasks hands a non-task agent's document: the title carries them, and the
+// file beside it does not.
+test("the settings' machine names reach the document title buildTasks gives a non-task agent", () => {
+  const notes = { machine: "d7l", machines: { d7r: "d7l" } };
+  const [own] = buildTasks({ repos: repos(1), documents: true, notes }, live(["idle", "main"]));
+  assert.deepEqual(own.notes.doc, { parent: "api", title: "d7l/t0" });
+  assert.equal(own.notes.file, "api-t0.md");
+  const far = live(["idle", "main"]);
+  far.spaces.push({ id: "r", name: "box", machine: "d7r", tabs: [{ id: "rt", name: "tab 0", named: true }] });
+  far.panes = [{ pane: "rp", tab: "rt", cwd: "/srv/api", branch: "main" }];
+  far.agents = [{ address: "d7r/t9", pane: "rp", space: "r", tab: "rt", status: "idle", title: "far" }];
+  const [there] = buildTasks({ repos: { "d7r:/srv/api": { root: "/srv/api", main: "/srv/api", slugs: ["acme/api"] } }, documents: true, notes }, far);
+  assert.deepEqual([there.notes.doc.title, there.notes.file], ["d7l/t9", "box-t9.md"]);
+});
+
 // Where the notes go when the settings keep them in Linear documents: the organization the task belongs to and the
 // notes' own document under it, or, for a Linear issue, the document titled notes in the issue itself.
 test("a task's notes name the Linear document they are kept in, by organization", () => {
