@@ -24,6 +24,20 @@ test("a terminal's notes ask for its space's files, and say which one was picked
   assert.deepEqual(notesArgs(REMOTE, { pick: false, from: "A-2.md" }), notesArgs(REMOTE));
 });
 
+// Notes kept in a Linear document name the document, and nothing on any machine: Linear is reached from here, with
+// this computer's key. The setting that keeps them there is what picks the form, not the task.
+test("notes kept in a Linear document are the document's, with no file and no machine", () => {
+  const DOC = { ...REMOTE, doc: { parent: "Solopreneur", title: "SOL-12" } };
+  assert.deepEqual(notesArgs(DOC, {}, true), { doc: { parent: "Solopreneur", title: "SOL-12" }, pick: false, omit: [] });
+  // An agent on no task may carry on with another document of its space, as it may with another file.
+  const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
+  assert.deepEqual(notesArgs(own, { omit: ["t7"] }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t7"] });
+  assert.deepEqual(notesArgs(own, { pick: false, from: "d2" }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: [], from: "d2" });
+  // Off, the file is the notes as it always was.
+  assert.deepEqual(notesArgs(DOC, {}), notesArgs(REMOTE));
+  assert.deepEqual(notesArgs(own, {}), notesArgs(SPACE));
+});
+
 test("a summary is cleared on the machine it is on", () => {
   assert.deepEqual(clearArgs(REMOTE), { root: "/Users/me/repo", key: "A-1", on: "d9l" });
   assert.equal(clearArgs({ ...REMOTE, machine: null }).on, null);
@@ -97,6 +111,14 @@ test("a UNC root's server and folders are read without case too", () => {
   assert.equal(promptOf(unc, "\\\\server\\share"), "@Repo/.agents/tasks/SC-15153.md");
   assert.equal(promptPath(unc, "//SERVER/SHARE/Repo/"), ".agents/tasks/SC-15153.md");
   assert.equal(promptPath(unc, "//server/share/Repo-old"), "//Server/Share/Repo/.agents/tasks/SC-15153.md");
+});
+
+// Notes kept in a document are no file an agent can open: the line is the document's own address, once it is known.
+test("a document is pasted as its address, and a file as the @ reference it always was", () => {
+  assert.equal(promptOf(NOTE, null, { url: "https://linear.app/doitian/document/notes-1" }), "https://linear.app/doitian/document/notes-1");
+  assert.equal(promptOf(NOTE, "/Users/me/repo", null), "@.agents/tasks/SC-15153.md");
+  // A document that has not been read yet has no address: the file's line is what is left to copy.
+  assert.equal(promptOf(NOTE, null, {}), "@/Users/me/repo/.agents/tasks/SC-15153.md");
 });
 
 // A relative path is a path like any other: a space in it takes the quotes, and the `@` stays outside them.

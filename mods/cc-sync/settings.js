@@ -19,7 +19,12 @@ export const DEFAULTS = {
     { id: "ready", name: "Ready", color: "ansi2" },
     { id: "shipped", name: "Shipped", color: "ansi5" },
   ],
-  notes: { editor: "nvim" }, // the command and arguments for Open notes and for this file; the file goes last
+  // `editor` is the command and arguments for Open notes and for this file; the file goes last. `documents` keeps the
+  // notes in Linear instead of the files in <repo>/.agents/tasks/ (see Notes and summary): `team` is the key of the
+  // Linear team whose documents hold the notes of everything that is not a Linear issue — Jira and GitHub tasks, and
+  // agents on no task — one document per organization with the notes as children under it, an issue's own notes being
+  // the document titled "notes" in the issue.
+  notes: { editor: "nvim", documents: { enabled: false, team: "" } },
   // How long, in hours, a stage picked by hand holds a task with no agent left (its agents all closed, or it never had
   // one): after that the task stands where it would without the choice — To do, or the first stage when its PR is
   // merged. 0 holds it not at all. A task with a live agent on it keeps its stage until one of them works.

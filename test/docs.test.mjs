@@ -1,0 +1,153 @@
+// node --test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { documentsSetting, docOf, docLabel, ensureNotes, readNotes } from "../mods/cc-tasks/docs.js";
+import { answer } from "./fake-linear.mjs";
+
+const SETTINGS = { linear: { apiKey: "key" }, notes: { editor: "nvim", documents: { enabled: true, team: "SOL" } } };
+const STATE = () => ({ teams: [{ id: "t1", key: "SOL", name: "Solopreneur" }], issues: ["SOL-43"], documents: [] });
+
+// A Linear that answers from `state` and records what it was asked, as the API is asked it: one GraphQL query at a time.
+function linear(state = STATE()) {
+  const original = globalThis.fetch, asked = [];
+  globalThis.fetch = async (_url, init) => {
+    const { query, variables } = JSON.parse(init.body);
+    asked.push({ query, variables });
+    return { ok: true, status: 200, json: async () => answer(state, query, variables) };
+  };
+  return { state, asked, done: () => { globalThis.fetch = original; } };
+}
+// The state as the test reads it: the documents' titles, in their parent's shape.
+const tree = (state) => state.documents.map((d) => (d.parentId ? `${state.documents.find((x) => x.id === d.parentId).title}/${d.title}` : d.title));
+
+test("the notes are files until notes.documents is on, and on it says what it lacks", () => {
+  assert.deepEqual(documentsSetting({ notes: { editor: "nvim" } }), { on: false, team: "", apiKey: "", problem: null });
+  assert.equal(documentsSetting({ ...SETTINGS, notes: { documents: { enabled: false, team: "SOL" } } }).on, false);
+  // On, and what the setting lacks said in the words the panel shows: the team the documents of other tasks live in,
+  // and the key cc-sync already reads.
+  assert.deepEqual(documentsSetting(SETTINGS), { on: true, team: "SOL", apiKey: "key", problem: null });
+  assert.match(documentsSetting({ ...SETTINGS, notes: { documents: { enabled: true } } }).problem, /notes\.documents\.team names no team/);
+  assert.match(documentsSetting({ linear: { apiKey: "" }, notes: SETTINGS.notes }).problem, /linear\.apiKey is empty/);
+});
+
+test("a Linear issue keeps its notes in the document named notes in the issue", () => {
+  const item = { provider: "linear", identifier: "SOL-43", title: "Revoke sessions", project: "Auth", team: "Solopreneur" };
+  assert.deepEqual(docOf({ item, key: "SOL-43" }), { issue: "SOL-43", title: "notes" });
+  assert.equal(docLabel(docOf({ item })), "SOL-43 · notes");
+});
+
+// Jira's organization is its project's name, which is what a project is called. Without one, the ticket's key prefix
+// is the project's key, so the notes still go under the project rather than under one document for all of Jira.
+test("a Jira ticket's notes go under its project's name, and by its key without one", () => {
+  assert.deepEqual(docOf({ item: { provider: "jira", identifier: "SOL-12", project: "Solopreneur" } }), { parent: "Solopreneur", title: "SOL-12" });
+  assert.deepEqual(docOf({ item: { provider: "jira", identifier: "SOL-12", project: "" } }), { parent: "SOL", title: "SOL-12" });
+  assert.deepEqual(docOf({ item: { provider: "jira", identifier: "ENG-3" } }), { parent: "ENG", title: "ENG-3" });
+  // No project and no key: plainly Jira.
+  assert.deepEqual(docOf({ item: { provider: "jira", identifier: "3" } }), { parent: "3", title: "3" });
+});
+
+test("a GitHub issue's notes go under its owner's document, an organization or a user", () => {
+  const item = { provider: "github", identifier: "nervosnetwork/fiber#931", repo: "nervosnetwork/fiber" };
+  assert.deepEqual(docOf({ item, key: "fiber-931" }), { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" });
+  assert.deepEqual(docOf({ item: { ...item, provider: "review" } }), { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" });
+  assert.deepEqual(docOf({ item: { provider: "github", identifier: "a/repo#1", repo: "a" } }), { parent: "a", title: "a/repo#1" });
+  assert.deepEqual(docOf({ item: { provider: "github", identifier: "repo#1" } }), { parent: "GitHub", title: "repo#1" });
+});
+
+// An agent on no task has the space's document, and its own document under it named by its terminal: an id hc hands to
+// one terminal only, so that a resumed agent starts with notes of its own.
+test("an agent on no task has its space's document and its terminal's document under it", () => {
+  assert.deepEqual(docOf({ space: "api server", terminal: "t42" }), { parent: "api server", title: "t42" });
+  // An issue the branch names, with no item to say which tracker it is in: the key's prefix is its team or project.
+  assert.deepEqual(docOf({ key: "SOL-7" }), { parent: "SOL", title: "SOL-7" });
+  assert.deepEqual(docOf({ key: "t42", space: "api", terminal: "t42" }), { parent: "api", title: "t42" });
+  assert.equal(docOf({}), null);
+});
+
+test("the organization's document and the notes' child are made as they are needed, the child under the parent", async () => {
+  const api = linear();
+  try {
+    const made = await ensureNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" });
+    assert.deepEqual(tree(api.state), ["Solopreneur", "Solopreneur/SOL-12"]);
+    assert.equal(made.document.parentDocument.title, "Solopreneur");
+    // Asked again, the same two are found: the notes are one document, as one file was.
+    const again = await ensureNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" });
+    assert.equal(again.document.id, made.document.id);
+    assert.deepEqual(tree(api.state), ["Solopreneur", "Solopreneur/SOL-12"]);
+    // A document made empty: Linear's own editor is where it is written, and there is no title line to keep.
+    assert.equal(api.state.documents[1].content, "");
+  } finally { api.done(); }
+});
+
+test("notes already there are read as they are, and an organization with no document of its own is read as none", async () => {
+  const api = linear({ ...STATE(), documents: [{ id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "notes as written\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" }] });
+  try {
+    assert.equal((await readNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" })).content, "notes as written\n");
+    // Nothing to read is not nothing to read badly: no document is made by a read.
+    assert.equal(await readNotes("key", { doc: { parent: "Tickets", title: "SOL-12" }, team: "SOL" }), null);
+    assert.deepEqual(tree(api.state), ["Solopreneur", "Solopreneur/SOL-12"]);
+  } finally { api.done(); }
+});
+
+// A terminal with no document of its own yet, and its space's documents beside it, picks one: the one picked takes its
+// terminal's name, and nothing is made before it answers. A document that went meanwhile is made afresh.
+test("an agent with no notes yet is offered its space's documents, and the one it picks is renamed into place", async () => {
+  const api = linear({ ...STATE(), documents: [{ id: "d1", title: "api", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "t7", content: "earlier\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "t19", content: "other\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:03.000Z" }] });
+  try {
+    const offered = await ensureNotes("key", { doc: { parent: "api", title: "t42" }, team: "SOL", pick: true, omit: ["t19"] });
+    assert.deepEqual(offered.offers.map((o) => o.title), ["t7"]);
+    assert.deepEqual(tree(api.state), ["api", "api/t7", "api/t19"]);
+    const taken = await ensureNotes("key", { doc: { parent: "api", title: "t42" }, team: "SOL", pick: true, from: "d2" });
+    assert.equal(taken.document.title, "t42");
+    assert.deepEqual(tree(api.state), ["api", "api/t42", "api/t19"]);
+    // The notes it carried on with are the document's own.
+    assert.equal(taken.document.content, "earlier\n");
+    // The document it picked is gone: this terminal is given one of its own rather than nothing.
+    const gone = await ensureNotes("key", { doc: { parent: "api", title: "t43" }, team: "SOL", pick: true, from: "d9" });
+    assert.equal(gone.document.title, "t43");
+    assert.deepEqual(tree(api.state), ["api", "api/t42", "api/t19", "api/t43"]);
+  } finally { api.done(); }
+});
+
+test("a Linear issue's notes are the document in the issue, made there when it has none", async () => {
+  const api = linear();
+  try {
+    assert.equal((await readNotes("key", { doc: { issue: "SOL-43", title: "notes" }, team: "SOL" })), null);
+    const made = await ensureNotes("key", { doc: { issue: "SOL-43", title: "notes" }, team: "SOL" });
+    assert.deepEqual([made.document.title, made.document.issue.identifier], ["notes", "SOL-43"]);
+    // No team is asked for: the issue is where the document is.
+    assert.deepEqual(api.asked.filter((a) => /teams\(filter/.test(a.query)), []);
+    api.state.documents[0].content = "what I wrote\n";
+    assert.equal((await readNotes("key", { doc: { issue: "SOL-43", title: "notes" }, team: "SOL" })).content, "what I wrote\n");
+  } finally { api.done(); }
+});
+
+// Linear allows two documents of one title, and keeps a deleted one where it can be asked again: the notes are the
+// oldest document that is still there.
+test("a deleted or archived document is not the notes, and the oldest of a repeated title is", async () => {
+  const api = linear({ ...STATE(), documents: [
+    { id: "d1", title: "Solopreneur", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z", trashed: true },
+    { id: "d3", title: "SOL-12", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:03.000Z", archivedAt: "2026-01-02T00:00:00.000Z" },
+    { id: "d4", title: "SOL-12", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:04.000Z" },
+  ] });
+  try {
+    const found = await readNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" });
+    assert.deepEqual([found.id, found.content], ["d4", "the notes\n"]);
+    // A title only deleted documents carry is made afresh rather than written into the trash.
+    const made = await ensureNotes("key", { doc: { parent: "Solopreneur", title: "SOL-13" }, team: "SOL" });
+    assert.equal(made.document.title, "SOL-13");
+  } finally { api.done(); }
+});
+
+test("a team Linear doesn't have, or an issue it doesn't, says which, and names what set it", async () => {
+  const api = linear({ ...STATE(), teams: [] });
+  try {
+    await assert.rejects(ensureNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL" }),
+      /Linear has no team with the key "SOL".*notes\.documents\.team/);
+    await assert.rejects(readNotes("key", { doc: { issue: "SOL-999", title: "notes" }, team: "SOL" }), /Linear doesn't have the issue SOL-999/);
+  } finally { api.done(); }
+});

@@ -2,6 +2,8 @@
 // longer runs stays on its task, in `task.closed`, and decides nothing of it. No Herdr imports: the sidebar passes the
 // live data in, and test/tasks.test.mjs runs this under Node.
 
+import { docOf } from "./docs.js";
+
 // The workflow: start a task with an agent (To do → In progress), review what it did, mark it ready, get its PR merged
 // and out. A task its tracker calls done is not listed. To do is shown last, under the work that is under way; before
 // it, Offline: tasks whose agents are all on a machine that can't be reached now.
@@ -141,22 +143,23 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // folder counts too: the notes are the task's, and its worktree may still be there. A branch named after an issue that
 // is no longer listed (finished, or out of the sprint) keeps that issue's file: `teams` are the known key prefixes
 // ("eng", "sc"). `prefix` is what the files of one space share: an agent without a task may carry on with another
-// one of them, and `legacy` is the file that space's terminals shared before each had its own.
+// one of them, and `legacy` is the file that space's terminals shared before each had its own. `doc` is where the same
+// notes go when settings keep them in Linear documents instead of these files (docs.js).
 export function notesOf(agents, item, teams) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root);
   if (!lead) return null;
   const base = { root: lead.repo.root, agent: lead, machine: lead.machine };
   if (item?.provider === "linear" || item?.provider === "jira")
-    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}` };
+    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}`, doc: docOf({ item }) };
   if (item) {
     const key = `${slug(item.repo.split("/").pop())}-${item.number}`;
-    return { ...base, key, file: `${key}.md`, heading: `${item.identifier}: ${item.title}` };
+    return { ...base, key, file: `${key}.md`, heading: `${item.identifier}: ${item.title}`, doc: docOf({ item, key }) };
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
-  if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, heading: id }; }
+  if (m) { const id = `${m[1].toUpperCase()}-${m[2]}`; return { ...base, key: id, file: `${id}.md`, heading: id, doc: docOf({ key: id }) }; }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
-    terminal, prefix: `${space}-`, legacy: `${space}.md` };
+    terminal, prefix: `${space}-`, legacy: `${space}.md`, doc: docOf({ space: lead.spaceName, terminal }) };
 }
 
 const needsYou = (agents) => agents.some((a) => !a.offline && a.status === "blocked");

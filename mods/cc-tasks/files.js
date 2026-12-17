@@ -3,10 +3,16 @@
 // An agent without a task keeps its notes in a file of its own, beside others of its space: `pick` asks which of them
 // to carry on with when it has none yet, `from` is the one taken, and `omit` are the files other agents are still
 // working in. A task's notes are one file, and nothing is asked.
-export const notesArgs = (n, { pick = true, from = null, omit = [] } = {}) => n.prefix
-  ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
-    ...(from ? { from } : {}), on: n.machine ?? null }
-  : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+// Notes kept in Linear documents are not files: their document is named instead (`doc`, from docs.js), and there is
+// nothing `on` a machine to do — Linear is reached from here, with this computer's key. `documents` is whether the
+// settings keep the notes in documents; off, the notes are the files they always were.
+export const notesArgs = (n, { pick = true, from = null, omit = [] } = {}, documents = false) => documents && n.doc
+  ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}) }
+  : n.prefix
+    ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
+      ...(from ? { from } : {}), on: n.machine ?? null }
+    : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+
 export const clearArgs = (n) => ({ root: n.root, key: n.key, on: n.machine ?? null });
 
 // `/` on every OS, and not the separator this computer joins a path with: a Windows root comes with backslashes, and a
@@ -28,8 +34,10 @@ export const promptPath = (n, cwd) => {
 };
 
 // A task's notes as one line to paste into an agent's terminal: the file as an `@` reference. A path with a space
-// takes quotes, the `@` outside them as a prompt reads it, and the relative form takes them too.
-export const promptOf = (n, cwd) => {
+// takes quotes, the `@` outside them as a prompt reads it, and the relative form takes them too. Notes kept in a
+// Linear document are no file an agent can open: the document's own address is the line, once it is known.
+export const promptOf = (n, cwd, doc = null) => {
+  if (doc?.url) return doc.url;
   const path = promptPath(n, cwd);
   return path.includes(" ") ? `@"${path}"` : `@${path}`;
 };

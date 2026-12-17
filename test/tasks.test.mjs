@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
+import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
@@ -84,6 +84,21 @@ test("an agent with no task keeps its notes in its own file, named by its termin
   // A terminal on another computer is named no differently there: the machine is no part of its file.
   assert.deepEqual([there.notes.file, there.notes.key, there.notes.heading], ["box-t9.md", "t9", "box · t9"]);
   assert.deepEqual([there.notes.terminal, there.notes.prefix, there.notes.legacy], ["t9", "box-", "box.md"]);
+});
+
+// Where the notes go when the settings keep them in Linear documents: the organization the task belongs to and the
+// notes' own document under it, or, for a Linear issue, the document titled notes in the issue itself.
+test("a task's notes name the Linear document they are kept in, by organization", () => {
+  const agent = { address: "t1", space: "s", spaceName: "api", pane: "p", tab: "tab", status: "idle", repo: { root: "/code/0" } };
+  const doc = (item, extra = {}) => notesOf([{ ...agent, ...extra }], item, []).doc;
+  assert.deepEqual(doc(linear("SOL-43")), { issue: "SOL-43", title: "notes" });
+  assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "Solopreneur", title: "SOL-12" });
+  assert.deepEqual(doc({ provider: "github", identifier: "nervosnetwork/fiber#931", number: 931, repo: "nervosnetwork/fiber", title: "i" }),
+    { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" });
+  // An agent on no task: its space's document, and its own document under it named by its terminal.
+  assert.deepEqual(notesOf([agent], null, []).doc, { parent: "api", title: "t1" });
+  // An issue its branch names, with no item to say which tracker it is in: its key's prefix is the team or project.
+  assert.deepEqual(notesOf([{ ...agent, branch: "sol-7-x" }], null, ["sol"]).doc, { parent: "SOL", title: "SOL-7" });
 });
 
 // A space's name is a slug in the file, and the terminal is kept as it is: none of what the two spell is ambiguous.

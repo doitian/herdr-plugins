@@ -4,11 +4,16 @@
 //   <space>-<terminal>.md    the same without an issue: one file per terminal ("api-t42.md"), the terminal's own id
 //                            so that two agents in one space keep their notes apart
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
+// A user who sets notes.documents in command-center.json keeps the notes in Linear documents instead, and no file is
+// made: the issue's own document titled "notes", or a child document under the organization's (docs.js says which).
 //
 //   cc-task.mjs notes <json>      create the panel's notes file: {root, file, heading, on, terminal, prefix, legacy,
 //                                 pick, omit, from}, and print where it is: {file}. `pick` asks for another file of the
 //                                 same space to carry on with when this terminal has none yet, and nothing is written
 //                                 until that is answered: {file, offers: [{file, mtime}]}; `from` is the one taken.
+//                                 With the notes in Linear ({doc, pick, omit, from}) it makes the documents it needs and
+//                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from.
+//   cc-task.mjs docread <json>    the notes as Linear has them, making nothing: {doc}, {doc: null} while there is none.
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
 //                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
@@ -28,6 +33,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { documentsSetting, ensureNotes as ensureDocNotes, readNotes as readDocNotes } from "./docs.js";
 
 const HOME = homedir();
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
@@ -40,6 +46,8 @@ const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "notebookedit"]);
 const ASK_TOOLS = new Set(["askuserquestion", "ask_user", "question"]);
 const MODEL = "haiku";
 const BUDGET = 24_000;
+// Command Center settings, as cc-sync reads them: the notes provider, and Linear's key for the documents it keeps.
+const SETTINGS = () => readJson(join(APP, "command-center.json")) ?? {};
 
 const run = (cmd, args, cwd) => {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 20_000 });
@@ -360,10 +368,14 @@ function read({ agent, cwd, terminal, since }) {
 
 // What a summary is written over, where the notes are: the last one, and the developer's notes for the task. A
 // terminal that has no notes file of its own yet keeps them where its space's old one kept them, which is what is read.
-function context({ root, key, file, terminal, legacy }) {
+// Notes kept in a Linear document are no file of this computer's: their text comes in with the ask (`text`, as the
+// panel read it), and only the summary is read here.
+function context({ root, key, file, terminal, legacy, text }) {
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  const notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8")
-    : terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "";
+  let notes = "";
+  if (typeof text === "string") notes = text;
+  else if (existsSync(notesFile)) notes = readFileSync(notesFile, "utf8");
+  else if (terminal && legacy) notes = keptNotes(join(dir, legacy), terminal);
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
@@ -674,20 +686,48 @@ function clear(t) {
   console.log("Summary cleared.");
 }
 
-const COMMANDS = { notes: (t) => console.log(JSON.stringify(ensureNotes(t))), summarize, clear, draft, prompt: firstPrompt, branch, standup };
-// notes and clear are file work only: with `on` the whole command runs there.
+// The panel's notes, in the file a task's notes have always been, or in Linear's document when settings keep them
+// there: the document the task's own notes are in, and, for an agent on no task with none of its own yet, the
+// documents of its space to carry on with, which it picks one of.
+async function notes(t) {
+  if (!t.doc) return console.log(JSON.stringify(ensureNotes(t)));
+  const linear = documentsSetting(SETTINGS());
+  // A document named while the settings keep the notes in files: the panel names the file instead, and one that names
+  // a document anyway is told which setting decides it.
+  if (!linear.on) throw new Error("Notes are files: notes.documents is off in command-center.json.");
+  if (linear.problem) throw new Error(linear.problem);
+  const made = await ensureDocNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null, omit: t.omit ?? [] });
+  if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));
+  const { id, title, url } = made.document;
+  console.log(JSON.stringify({ doc: { id, title, url } }));
+}
+
+// The notes as Linear has them, for the panel to show: nothing is made here. {doc: {id, title, url, text}} once the task
+// has some, {doc: null} while it has none.
+async function docRead(t) {
+  const linear = documentsSetting(SETTINGS());
+  if (!linear.on) throw new Error("Notes are files: notes.documents is off in command-center.json.");
+  if (linear.problem) throw new Error(linear.problem);
+  const found = await readDocNotes(linear.apiKey, { doc: t.doc, team: linear.team });
+  console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url, text: found.content ?? "" } : null }));
+}
+
+const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead };
+// notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
+// machine's file, so `notes` is run here — Linear is reached from this computer, with its own key — and `docread` is
+// never sent anywhere.
 const FORWARD = new Set(["notes", "clear"]);
 
 const [cmd, arg] = process.argv.slice(2);
 try {
   const t = arg ? JSON.parse(arg) : {};
-  if (FORWARD.has(cmd) && t.on) {
+  if (FORWARD.has(cmd) && t.on && !t.doc) {
     const r = elsewhere(t.on, cmd, { ...t, on: null });
     process.stdout.write(r.stdout);
     if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
   } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
   else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
-  else console.log("usage: cc-task.mjs notes <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
+  else console.log("usage: cc-task.mjs notes <json> | docread <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;
