@@ -12,6 +12,8 @@ import { POSIX, appHome, install, installFailing, read, uninstall } from "./inst
 
 // These rules are one function's, so both platforms are asked here rather than only the host's.
 const MAC = "darwin", PC = "linux"; // the Windows and Linux rules are the same one; linux stands for both.
+// Whether this host is one of them, for the tests that run the installer itself.
+const ON_MAC = process.platform === "darwin";
 
 test("a key is read where Herdr reads it: the terminal's first, then a layout's, then the keymap's", () => {
   const keys = { global: { "cmd-alt-p": "app.help" } };
@@ -269,7 +271,7 @@ test("an update that fails takes the key back off the mod it no longer loads", {
   assert.equal(existsSync(join(app, KEYS_STATE)), false);
 });
 
-test("a hand-written Ctrl+Shift+K is not adopted, and neither a failed update nor an uninstall takes it", { skip: !POSIX || MAC }, () => {
+test("a hand-written Ctrl+Shift+K is not adopted, and neither a failed update nor an uninstall takes it", { skip: !POSIX || ON_MAC }, () => {
   // The Windows and Linux counterpart of the manual ⌘P case: no record, so nothing here is the installer's to undo.
   const app = keysHome({ "ctrl-shift-k": PICKER, "cmd-q": "app.quit" });
   assert.equal(install(app).status, 0);
@@ -282,7 +284,7 @@ test("a hand-written Ctrl+Shift+K is not adopted, and neither a failed update no
   assert.equal(keys(app).global["cmd-q"], "app.quit");
 });
 
-test("a hand-written ⌘P is not adopted, and an uninstall takes it away from no one", { skip: !POSIX || !MAC }, () => {
+test("a hand-written ⌘P is not adopted, and an uninstall takes it away from no one", { skip: !POSIX || !ON_MAC }, () => {
   const app = keysHome({ "cmd-p": PICKER, "cmd-q": "app.quit" });
   assert.equal(install(app).status, 0);
   assert.deepEqual(pickerKeysOf(app), { "cmd-p": PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
