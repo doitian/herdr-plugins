@@ -25,28 +25,31 @@ test("a key is read where Herdr reads it: the terminal's first, then a layout's,
 
 test("macOS: ⌘P opens the picker mod, and Herdr's picker moves to a key of its own", () => {
   const keys = { global: { "cmd-p": HERDR_PICKER, "cmd-q": "app.quit" } };
-  const { said, fallback } = bindPicker(keys, { platform: MAC });
+  const { said, fallback, taken } = bindPicker(keys, { platform: MAC });
   assert.equal(pickerKey(MAC), "cmd-p");
   assert.deepEqual(keys.global, { "cmd-p": PICKER, "cmd-q": "app.quit", "cmd-alt-p": HERDR_PICKER });
   assert.equal(fallback, FALLBACK);
+  assert.equal(taken, "cmd-p");
   assert.match(said.join("\n"), /cmd-p opens cc-picker, Herdr's picker is on cmd-alt-p/);
 });
 
 test("macOS: with the key Herdr's picker would move to taken, ⌘P stays the picker's and the install says so", () => {
   const keys = { global: { "cmd-p": HERDR_PICKER, "cmd-alt-p": "app.help" } };
-  const { said, fallback } = bindPicker(keys, { platform: MAC });
+  const { said, fallback, taken } = bindPicker(keys, { platform: MAC });
   // Taking ⌘P here would leave Herdr's picker with no key at all, on the strength of a key it never got.
   assert.deepEqual(keys.global, { "cmd-p": HERDR_PICKER, "cmd-alt-p": "app.help" });
   assert.equal(fallback, null);
+  assert.equal(taken, null);
   assert.match(said.join("\n"), /cmd-alt-p is already bound to app\.help, so cmd-p stays Herdr's picker's/);
 });
 
 test("macOS: a fallback the terminal's keys take is no fallback, so ⌘P stays Herdr's picker's", () => {
   // A `terminal` binding wins over the keymap's: the fallback would go to the program whenever a terminal has focus.
   const keys = { global: { "cmd-p": HERDR_PICKER }, terminal: { "cmd-alt-p": "terminal.search" } };
-  const { said, fallback } = bindPicker(keys, { platform: MAC });
+  const { said, fallback, taken } = bindPicker(keys, { platform: MAC });
   assert.deepEqual(keys, { global: { "cmd-p": HERDR_PICKER }, terminal: { "cmd-alt-p": "terminal.search" } });
   assert.equal(fallback, null);
+  assert.equal(taken, null);
   assert.match(said.join("\n"), /cmd-alt-p is bound for the terminal, so cmd-p stays Herdr's picker's/);
 });
 
@@ -68,44 +71,58 @@ test("a key of ours that a section of the keymap takes says so", () => {
 
 test("macOS: a ⌘P of the person's own is left alone", () => {
   const keys = { global: { "cmd-p": "app.palette" } };
-  const { said } = bindPicker(keys, { platform: MAC });
+  const { said, taken } = bindPicker(keys, { platform: MAC });
   assert.deepEqual(keys.global, { "cmd-p": "app.palette" });
+  assert.equal(taken, null);
   assert.match(said.join("\n"), /cmd-p is already bound to app\.palette; left it/);
 });
 
 test("macOS: with no picker on ⌘P nothing moves, so no fallback is recorded", () => {
   const keys = { global: { "cmd-q": "app.quit" } };
-  const { said, fallback } = bindPicker(keys, { platform: MAC });
+  const { said, fallback, taken } = bindPicker(keys, { platform: MAC });
   assert.deepEqual(keys.global, { "cmd-q": "app.quit", "cmd-p": PICKER });
   assert.equal(fallback, null);
+  assert.equal(taken, "cmd-p");
   assert.match(said.join("\n"), /^cmd-p opens cc-picker$/m);
 });
 
-test("macOS: a second install changes nothing, and still owns the fallback it recorded", () => {
+test("macOS: a second install changes nothing, and still owns the key and fallback it recorded", () => {
   const keys = { global: { "cmd-p": HERDR_PICKER } };
   const first = bindPicker(keys, { platform: MAC });
   const once = JSON.stringify(keys);
-  const again = bindPicker(keys, { platform: MAC, owned: first.fallback });
+  const again = bindPicker(keys, { platform: MAC, key: first.taken, picker: first.fallback });
   assert.equal(JSON.stringify(keys), once);
   assert.equal(again.fallback, FALLBACK);
+  assert.equal(again.taken, "cmd-p");
+});
+
+test("macOS: a ⌘P already this mod's is claimed only when an install recorded taking it", () => {
+  // The person may have bound it themselves, with no install behind it: then nothing here is this installer's to give
+  // back later, so it records nothing.
+  const theirs = { global: { "cmd-p": PICKER } };
+  assert.equal(bindPicker(theirs, { platform: MAC }).taken, null);
+  const ours = { global: { "cmd-p": PICKER } };
+  assert.equal(bindPicker(ours, { platform: MAC, key: "cmd-p" }).taken, "cmd-p");
 });
 
 test("macOS: a fallback the person already had is not claimed, and a round trip leaves it", () => {
   // Both keys on Herdr's picker: the installer writes neither, so neither is its to take away.
   const keys = { global: { "cmd-p": HERDR_PICKER, "cmd-alt-p": HERDR_PICKER } };
-  const { fallback } = bindPicker(keys, { platform: MAC });
+  const { fallback, taken } = bindPicker(keys, { platform: MAC });
   assert.equal(fallback, null);
+  assert.equal(taken, "cmd-p");
   assert.deepEqual(keys.global, { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER });
-  unbindPicker(keys, { owned: fallback });
+  unbindPicker(keys, { key: taken, picker: fallback });
   assert.deepEqual(keys.global, { "cmd-p": HERDR_PICKER, "cmd-alt-p": HERDR_PICKER });
 });
 
 test("Windows and Linux: Ctrl+Shift+K opens the picker mod, and Herdr's picker keeps ⌘P", () => {
   const keys = { global: { "cmd-p": HERDR_PICKER, "cmd-q": "app.quit" } };
-  const { said, fallback } = bindPicker(keys, { platform: PC });
+  const { said, fallback, taken } = bindPicker(keys, { platform: PC });
   assert.equal(pickerKey(PC), "ctrl-shift-k");
   assert.deepEqual(keys.global, { "cmd-p": HERDR_PICKER, "cmd-q": "app.quit", "ctrl-shift-k": PICKER });
   assert.equal(fallback, null);
+  assert.equal(taken, "ctrl-shift-k");
   assert.doesNotMatch(said.join("\n"), /Herdr's picker is on/);
 });
 
@@ -116,39 +133,39 @@ test("Windows and Linux: a Ctrl+Shift+K of the person's own is left alone, and s
   assert.match(said.join("\n"), /ctrl-shift-k is already bound to app\.palette; left it/);
 });
 
-test("a keymap carried from the other platform is put back, but only with the takeover it belongs to", () => {
-  // A Mac's install wrote both of these, and it recorded the fallback: on Windows and Linux they do nothing, so they go.
+test("a keymap carried from the other platform is put back, but only with the record and the takeover it belongs to", () => {
+  // A Mac's install recorded taking both of these: on Windows and Linux they do nothing, so they go.
   const carried = { global: { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER } };
-  const { fallback } = bindPicker(carried, { platform: PC, owned: FALLBACK });
+  const { fallback, taken } = bindPicker(carried, { platform: PC, key: "cmd-p", picker: FALLBACK });
   assert.deepEqual(carried.global, { "cmd-p": HERDR_PICKER, "ctrl-shift-k": PICKER });
   assert.equal(fallback, null);
-  // ⌘P here is the person's, not the Mac install's, so ⌘⌥P is not this installer's to decide about: it stays, as the
-  // only binding the builtin picker has in this keymap.
-  const theirs = { global: { "cmd-p": "app.palette", "cmd-alt-p": HERDR_PICKER } };
-  bindPicker(theirs, { platform: PC, owned: FALLBACK });
-  assert.deepEqual(theirs.global, { "cmd-p": "app.palette", "cmd-alt-p": HERDR_PICKER, "ctrl-shift-k": PICKER });
+  assert.equal(taken, "ctrl-shift-k");
+  // Without that record, a ⌘P on this mod and a ⌘⌥P on Herdr's picker are the person's: nothing is undone.
+  const theirs = { global: { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER } };
+  bindPicker(theirs, { platform: PC });
+  assert.deepEqual(theirs.global, { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER, "ctrl-shift-k": PICKER });
 });
 
 test("an uninstall gives ⌘P back to Herdr's picker and takes only the fallback it recorded writing", () => {
   const keys = { global: { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER, "cmd-q": "app.quit" } };
-  const { said } = unbindPicker(keys, { owned: FALLBACK });
+  const { said } = unbindPicker(keys, { key: "cmd-p", picker: FALLBACK });
   assert.deepEqual(keys.global, { "cmd-p": HERDR_PICKER, "cmd-q": "app.quit" });
   assert.match(said.join("\n"), /cmd-p is Herdr's picker's again/);
-  // A ⌘⌥P the person already had is not ours to remove: no record says otherwise.
+  // A ⌘⌥P the person already had is not ours to remove: no record says otherwise. Nor is a ⌘P that looks like ours.
   const theirs = { global: { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER } };
-  unbindPicker(theirs, { owned: null });
-  assert.deepEqual(theirs.global, { "cmd-p": HERDR_PICKER, "cmd-alt-p": HERDR_PICKER });
+  assert.deepEqual(unbindPicker(theirs, { picker: FALLBACK }).said, []);
+  assert.deepEqual(theirs.global, { "cmd-p": PICKER, "cmd-alt-p": HERDR_PICKER });
 });
 
 test("an uninstall on Windows and Linux frees Ctrl+Shift+K and touches nothing else", () => {
   const keys = { global: { "ctrl-shift-k": PICKER, "cmd-p": HERDR_PICKER, "cmd-alt-p": "app.help" } };
-  unbindPicker(keys, { owned: null });
+  unbindPicker(keys, { key: "ctrl-shift-k" });
   assert.deepEqual(keys.global, { "cmd-p": HERDR_PICKER, "cmd-alt-p": "app.help" });
 });
 
-test("an uninstall leaves a keymap the picker never touched alone", () => {
+test("an uninstall leaves a keymap the picker never took anything from alone", () => {
   const keys = { global: { "cmd-p": "app.palette", "cmd-alt-p": HERDR_PICKER } };
-  const { said } = unbindPicker(keys, { owned: FALLBACK });
+  const { said } = unbindPicker(keys, { picker: FALLBACK });
   assert.deepEqual(keys.global, { "cmd-p": "app.palette", "cmd-alt-p": HERDR_PICKER });
   assert.deepEqual(said, []);
 });
@@ -198,16 +215,21 @@ test("a mod that fails its check does not get the key", { skip: !POSIX }, () => 
   assert.match(said, /cc-picker didn't check, so ((cmd-p|ctrl-shift-k) is left as it is|its key goes back)/);
 });
 
-test("a folder of that name that isn't ours does not get the key either", { skip: !POSIX }, () => {
-  const app = keysHome({ "cmd-p": HERDR_PICKER, "cmd-q": "app.quit" });
-  // An unrelated mod already sits where cc-picker would go: nothing was installed, so there is nothing to point a key at.
+test("a folder of that name that isn't ours takes no key and loses none", { skip: !POSIX }, () => {
+  // An unrelated mod already sits where cc-picker would go, and the person has a shortcut to it of their own. The
+  // installer skips the folder, and must not touch that shortcut: it took nothing, so it has nothing to give back.
+  const app = keysHome({ "cmd-p": PICKER, "cmd-q": "app.quit" });
   mkdirSync(join(app, "mods", "cc-picker"), { recursive: true });
   writeFileSync(join(app, "mods", "cc-picker", "mod.json"), "{ \"place\": \"none\" }\n");
   const { said, status } = install(app);
   assert.notEqual(status, 0);
-  assert.deepEqual(pickerKeysOf(app), { "cmd-p": HERDR_PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
+  assert.deepEqual(pickerKeysOf(app), { "cmd-p": PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
   assert.match(said, /cc-picker: a folder of that name exists and isn't ours; skipped/);
   assert.match(said, /cc-picker wasn't installed, so ((cmd-p|ctrl-shift-k) is left as it is|its key goes back)/);
+  assert.equal(existsSync(join(app, KEYS_STATE)), false);
+  // The uninstall leaves it too: the folder isn't ours to remove, and neither is the shortcut.
+  assert.equal(uninstall(app).status, 0);
+  assert.deepEqual(pickerKeysOf(app), { "cmd-p": PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
   rmSync(join(app, "mods", "cc-picker"), { recursive: true, force: true });
 });
 
@@ -232,8 +254,9 @@ test("a fallback the person already had survives a full install and uninstall", 
   const app = keysHome({ "cmd-p": HERDR_PICKER, "cmd-alt-p": HERDR_PICKER });
   assert.equal(install(app).status, 0);
   assert.equal(keys(app).global["cmd-alt-p"], HERDR_PICKER);
-  // Nothing of the fallback's was written, so nothing about it is recorded.
-  assert.equal(existsSync(join(app, KEYS_STATE)), false);
+  // Nothing of the fallback's was written, so nothing about it is recorded; the key it did take is.
+  assert.equal(JSON.parse(read(app, KEYS_STATE)).picker, undefined);
+  assert.equal(JSON.parse(read(app, KEYS_STATE)).key, pickerKey(process.platform));
   assert.equal(uninstall(app).status, 0);
   assert.deepEqual(keys(app).global, { "cmd-p": HERDR_PICKER, "cmd-alt-p": HERDR_PICKER });
 });

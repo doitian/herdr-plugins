@@ -34,8 +34,9 @@ const bindings = (keys) => ({
   global: { [keys.menu]: "mod.open:cc-new-menu" },
 });
 const KEYS = bindings(KEY), OTHER_KEYS = bindings(OTHER_KEY);
-// The picker mod's key is written last, once the mod is installed and its check passed, and what that install recorded
-// writing — a fallback Herdr's picker was moved to — is kept here, so an uninstall gives back only its own.
+// The picker mod's key is written last, once the mod is installed and its check passed. What that install took — the key
+// it bound, and a fallback Herdr's picker was moved to — is recorded here, so an uninstall, or an update that fails,
+// gives back only what this installer actually took.
 const KEYS_STATE = join(app, "command-center-keys.json");
 const PICKER_MOD = "cc-picker";
 // Windows and Linux first had the toggle on Alt+Shift+T and the menu on Alt+T.
@@ -75,22 +76,26 @@ function editKeys(add) {
 
 // The picker mod's key: ⌘P on macOS, Ctrl+Shift+K on Windows and Linux. It takes Herdr's own Go to… key on macOS, so it
 // is written only after cc-picker is installed by this installer and its check passed — a mod that didn't load must not
-// hold a working shortcut. keys.js decides the rest, and what it wrote is recorded in KEYS_STATE.
+// hold a working shortcut. keys.js decides the rest; what it took is recorded in KEYS_STATE, and only that is ever
+// given back.
 function editPickerKey(add) {
   const file = join(app, "keys.json");
   if (!add && !existsSync(file)) return false;
   const keys = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   let state = {};
   try { state = JSON.parse(readFileSync(KEYS_STATE, "utf8")); } catch {}
-  const { said, fallback } = add
-    ? bindPicker(keys, { platform: process.platform, owned: state.picker ?? null })
-    : unbindPicker(keys, { owned: state.picker ?? null });
-  for (const line of said) console.log(`  keys: ${line}`);
+  const owned = { key: state.key ?? null, picker: state.picker ?? null };
+  // With nothing recorded there is nothing of ours to take back: a shortcut to a mod this installer didn't install may
+  // be the person's own, and is left alone however it looks.
+  if (!add && !owned.key && !owned.picker) return false;
+  const result = add ? bindPicker(keys, { platform: process.platform, ...owned }) : unbindPicker(keys, owned);
+  for (const line of result.said) console.log(`  keys: ${line}`);
   if (keys.global && !Object.keys(keys.global).length) delete keys.global;
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
-  if (add && fallback) writeFileSync(KEYS_STATE, JSON.stringify({ picker: fallback }, null, 2) + "\n");
+  const { taken, fallback } = result;
+  if (add && (taken || fallback)) writeFileSync(KEYS_STATE, JSON.stringify({ ...(taken ? { key: taken } : {}), ...(fallback ? { picker: fallback } : {}) }, null, 2) + "\n");
   else rmSync(KEYS_STATE, { force: true });
-  return said.length > 0;
+  return result.said.length > 0;
 }
 
 function bindKeys(keys, section, wanted, add) {

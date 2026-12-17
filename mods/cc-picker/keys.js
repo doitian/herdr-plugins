@@ -31,19 +31,21 @@ export function boundIn(keys, name) {
 const left = (key, held) => `key ${key} is already bound to ${held}; left it, so cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`;
 const noRoom = (where) => `key ${FALLBACK} is bound for ${where}, so cmd-p stays Herdr's picker's; cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`;
 
-// Binds the picker mod's key by editing `keys` in place. `owned` is the fallback key an earlier install recorded
-// writing; the answer's `fallback` is the one this install owns — written here, or written earlier and still its — for
-// the caller to record, and `said` is what to tell the person.
-export function bindPicker(keys, { platform, owned = null } = {}) {
+// Binds the picker mod's key by editing `keys` in place. `key` and `picker` are what an earlier install recorded taking
+// and writing; the answer's `taken` and `picker` are what this one owns — bound or written here, or kept from that
+// record — for the caller to record, and `said` is what to tell the person. A key this installer never bound is never
+// claimed, so nothing of the person's is given back on the strength of looking like ours.
+export function bindPicker(keys, { platform, key: ownedKey = null, picker: ownedPicker = null } = {}) {
   const said = [];
   const global = (keys.global ??= {});
   const key = pickerKey(platform);
-  let fallback = owned;
+  let fallback = ownedPicker;
+  let taken = null;
   const free = (name) => !global[name] || global[name] === PICKER;
-  // What the other platform's install wrote does nothing here: our own action goes, and the fallback Herdr's picker was
-  // moved to goes with the takeover it belongs to, never on its own.
+  // A key another platform's install recorded taking does nothing here: it goes back, with the fallback Herdr's picker
+  // was moved to — never on its own, and never a key no install recorded taking.
   for (const name of PICKER_KEYS.filter((each) => each !== key)) {
-    if (global[name] !== PICKER) continue;
+    if (name !== ownedKey || global[name] !== PICKER) continue;
     if (name === "cmd-p") global[name] = HERDR_PICKER;
     else delete global[name];
     if (fallback === FALLBACK && global[FALLBACK] === HERDR_PICKER) { delete global[FALLBACK]; fallback = null; }
@@ -51,22 +53,25 @@ export function bindPicker(keys, { platform, owned = null } = {}) {
   const held = global[key];
   if (platform !== "darwin") {
     // Herdr's picker on those platforms keeps the key it has; only this key changes.
-    if (free(key)) { global[key] = PICKER; said.push(`${key} opens cc-picker`); }
+    if (free(key)) { global[key] = PICKER; taken = key; said.push(`${key} opens cc-picker`); }
+    else if (held === PICKER && ownedKey === key) taken = key;
     else said.push(left(key, held));
     noteAlias(keys, key, said);
-    return { said, fallback };
+    return { said, fallback, taken };
   }
   if (!held) {
     // Nobody's key: nothing of Herdr's picker's to move.
     global[key] = PICKER;
+    taken = key;
     said.push(`${key} opens cc-picker`);
   } else if (held !== HERDR_PICKER && held !== PICKER) {
     said.push(left(key, held));
   } else if (held === PICKER) {
-    // Taken by an earlier install: nothing left to move, so just say where Herdr's picker stands.
+    // Already this mod's. Only an install that recorded taking it may claim it, and only then is it given back later.
+    if (ownedKey === key) taken = key;
     if (shadowed(keys, FALLBACK)) said.push(`key ${FALLBACK} is bound for ${boundIn(keys, FALLBACK).where}, so Herdr's picker has no key of its own; ${key} is still cc-picker's`);
     else if (global[FALLBACK] === HERDR_PICKER) {
-      if (owned === FALLBACK) fallback = FALLBACK;
+      if (ownedPicker === FALLBACK) fallback = FALLBACK;
       said.push(`${key} opens cc-picker, Herdr's picker is on ${FALLBACK}`);
     }
   } else if (shadowed(keys, FALLBACK)) {
@@ -74,20 +79,22 @@ export function bindPicker(keys, { platform, owned = null } = {}) {
     said.push(noRoom(boundIn(keys, FALLBACK).where));
   } else if (global[FALLBACK] === HERDR_PICKER) {
     // Already there: an earlier install recorded writing it, or it is the person's own, and either way it stays.
-    if (owned === FALLBACK) fallback = FALLBACK;
+    if (ownedPicker === FALLBACK) fallback = FALLBACK;
     global[key] = PICKER;
+    taken = key;
     said.push(`${key} opens cc-picker, Herdr's picker is on ${FALLBACK}`);
   } else if (free(FALLBACK)) {
     global[FALLBACK] = HERDR_PICKER;
     fallback = FALLBACK;
     global[key] = PICKER;
+    taken = key;
     said.push(`${key} opens cc-picker, Herdr's picker is on ${FALLBACK}`);
   } else {
     // The fallback is someone else's key, so ⌘P stays where it is rather than leaving the person without a switcher.
     said.push(`key ${FALLBACK} is already bound to ${global[FALLBACK]}, so ${key} stays Herdr's picker's; cc-picker has no key (herdr-app do mod.open --name cc-picker opens it)`);
   }
   noteAlias(keys, key, said);
-  return { said, fallback };
+  return { said, fallback, taken };
 }
 
 // Our own key can be shadowed the same way, by a section that wins over the keymap's: it is still worth taking (the
@@ -102,23 +109,23 @@ const shadowed = (keys, name) => {
   return Boolean(bound) && bound.where !== "the keymap";
 };
 
-// Takes the picker mod's key back: ⌘P returns to Herdr's picker, the other key goes, and so does the fallback this
-// installer recorded writing — while it still holds what was written, and only once our own key has been given back.
-export function unbindPicker(keys, { owned = null } = {}) {
+// Takes back what this installer recorded taking: the key it bound — ⌘P returning to Herdr's picker, the other key going
+// — and the fallback it wrote, while that still holds what was written. A key no record accounts for is the person's,
+// however it looks, and is left where it is.
+export function unbindPicker(keys, { key = null, picker = null } = {}) {
   const said = [];
   const global = keys.global;
   if (!global) return { said };
   let released = false;
-  for (const name of PICKER_KEYS) {
-    if (global[name] !== PICKER) continue;
-    if (name === "cmd-p") global[name] = HERDR_PICKER;
-    else delete global[name];
+  if (key && global[key] === PICKER) {
+    if (key === "cmd-p") global[key] = HERDR_PICKER;
+    else delete global[key];
     released = true;
-    said.push(name === "cmd-p" ? `${name} is Herdr's picker's again` : `${name} is free again`);
+    said.push(key === "cmd-p" ? `${key} is Herdr's picker's again` : `${key} is free again`);
   }
-  if (released && owned && global[owned] === HERDR_PICKER) {
-    delete global[owned];
-    said.push(`${owned} is free again`);
+  if (released && picker && global[picker] === HERDR_PICKER) {
+    delete global[picker];
+    said.push(`${picker} is free again`);
   }
   return { said };
 }
