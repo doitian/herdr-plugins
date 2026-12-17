@@ -36,6 +36,13 @@ test("the menu's own keys, and the ones it ignores", () => {
   assert.equal(menuAction("g", [], 0), null);
 });
 
+test("the plannotator entries' letters pick their command, whatever the case", () => {
+  assert.deepEqual(menuAction("v", [], 0), { plannotator: "review" });
+  assert.deepEqual(menuAction("i", [], 0), { plannotator: "open" });
+  assert.deepEqual(menuAction("l", [], 0), { plannotator: "last" });
+  assert.deepEqual(menuAction("L", [], 0), { plannotator: "last" });
+});
+
 test("a Unix host starts a program with exec, so quitting it closes the tab", () => {
   assert.deepEqual(launchArgv(["nvim", "file name"], false), ["exec", "nvim", "file name"]);
 });
@@ -50,6 +57,8 @@ test("letters must be one per app and not the menu's own keys", () => {
   assert.doesNotThrow(() => checkLetters());
   assert.throws(() => checkLetters({ one: { letter: "x" }, two: { letter: "x" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: { letter: "n" } }), /needs a letter/);
+  // The plannotator entries' letters are taken too.
+  assert.throws(() => checkLetters({ one: { letter: "v" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: { letter: "A" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: {} }), /needs a letter/);
 });

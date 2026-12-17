@@ -49,10 +49,26 @@ for Cursor yourself is left alone, and `--uninstall` removes the installer's.
 
 The new-tab menu (⌘⇧T, Alt+Shift+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the
 apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`r`), Neovim (`e`), Lazygit (`g`) and
-Yazi (`y`) — then the agents installed on the space's host (`1`–`9`), then New space (`n`), New worktree (`w`) and
-Open worktree (`o`).
+Yazi (`y`) — then the agents installed on the space's host (`1`–`9`), then the plannotator entries below, then New
+space (`n`), New worktree (`w`) and Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
 left alone by the other apps and the menu's own keys.
+
+Three entries in `mods/cc-new-menu/plannotator.js` — Review (`v`), Open (`i`) and Last (`l`), each with the same
+glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run
+`plannotator-tui hc review --pick`, `hc open` and `hc last`, each with `--terminal <id>`, where the id is the terminal
+that was active when the menu opened: the review lands in the terminal you were reading, not in the tab the menu
+starts. That terminal is the one Herdr's focus names, a `terminal.show` replacement included, so a terminal block
+focused on the layout counts and a whole tab of terminals is never guessed at. The id is written into the command as
+the menu opens, not left as `${HC_TERMINAL_ID}`, which in that new tab would be the new tab's own; a pane of another
+machine's space names its terminal bare on that machine, so the qualifier goes, while a terminal of any other machine
+— an id of this computer read while a remote space is active — leaves the three entries out, since that machine may
+know the same id as another agent's terminal. They stay out too when nothing has the focus, since a command run
+without `--terminal` would fall back to the id of the tab it starts in. The tab also drops `HC_TERMINAL_ID` from its
+environment, so the review is no child of it:
+hc keeps a background terminal alive only as long as the terminal it was started from. The entries are there wherever
+`plannotator-tui` is, without asking first: a `plannotator-tui` the host hasn't got, or one that fails as it starts,
+is named in Herdr's own "Terminal failed to start" notice with the line it printed.
 
 The installer gives every app an entry in `~/.config/herdr-app/programs.json`, so Herdr's own new-tab menu lists
 it too. Which apps a menu offers is decided per host: Herdr checks each machine's own shell (PowerShell on
