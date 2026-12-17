@@ -115,27 +115,33 @@ test("an agent with no notes yet is offered its space's documents, and the one i
 });
 
 // The picker offers only a space's terminal notes, never a ticket's notes that share the document's name with the
-// space (a Jira project called "api", say): renaming one of those would take that ticket's notes away from it.
+// space (a Jira project called "api", say): renaming one of those would take that ticket's notes away from it. The
+// answer is checked again where it arrives — the space as it is then, and the title the picker showed — since a rename
+// here is final.
 test("the picker offers terminal documents only, and a pick that is no longer one is refused", async () => {
-  const api = linear({ ...STATE(), documents: [doc("d1", "Acme"), doc("d2", "ACME-2", { parentId: "d1" }), doc("d3", "t7", { parentId: "d1" })] });
+  const api = linear({ ...STATE(), documents: [doc("d1", "Acme"), doc("d2", "ACME-2", { parentId: "d1" }), doc("d3", "t7", { parentId: "d1", content: "earlier\n" })] });
+  const pick = { doc: { parent: "Acme", title: "t42" }, team: "SOL", pick: true };
   try {
-    assert.deepEqual((await ensureNotes("key", { doc: { parent: "Acme", title: "t42" }, team: "SOL", pick: true })).offers.map((o) => o.title), ["t7"]);
-    // A ticket's document, one under another parent, one another agent works in: none is this terminal's to take.
-    const wrong = [
-      { from: "d2", why: /no longer one of this space's terminal notes/ },
-      { from: "d99", why: /no longer one of this space's terminal notes/ },
-    ];
-    for (const { from, why } of wrong) {
-      await assert.rejects(ensureNotes("key", { doc: { parent: "Acme", title: "t42" }, team: "SOL", pick: true, from }), why);
-    }
-    await assert.rejects(ensureNotes("key", { doc: { parent: "Acme", title: "t42" }, team: "SOL", pick: true, from: "d3", omit: ["t7"] }),
-      /no longer one of this space's terminal notes/);
+    assert.deepEqual((await ensureNotes("key", pick)).offers.map((o) => o.title), ["t7"]);
+    // A ticket's document, one gone, one another agent of the space works in, one renamed since the picker showed it:
+    // none is this terminal's to take.
+    const refused = /no longer one this terminal can take/;
+    await assert.rejects(ensureNotes("key", { ...pick, from: "d2" }), refused);
+    await assert.rejects(ensureNotes("key", { ...pick, from: "d99" }), refused);
+    await assert.rejects(ensureNotes("key", { ...pick, from: "d3", omit: ["t7"] }), refused);
+    await assert.rejects(ensureNotes("key", { ...pick, from: "d3", fromTitle: "t8" }), refused);
     assert.deepEqual(tree(api.state), ["Acme", "Acme/ACME-2", "Acme/t7"]);
-    // One that appeared meanwhile is this terminal's notes already: the picked one is left as it was.
-    api.state.documents.push(doc("d4", "t42", { parentId: "d1", content: "mine\n" }));
-    const appeared = await ensureNotes("key", { doc: { parent: "Acme", title: "t42" }, team: "SOL", pick: true, from: "d3" });
-    assert.deepEqual([appeared.document.id, appeared.document.content], ["d4", "mine\n"]);
-    assert.deepEqual(tree(api.state), ["Acme", "Acme/ACME-2", "Acme/t7", "Acme/t42"]);
+    // One that appeared meanwhile is this terminal's notes already, chosen as reading chooses it — the oldest of two
+    // duplicates, listed newest first — and the one it picked is left as it was.
+    api.state.documents.push(doc("d5", "t42", { parentId: "d1", content: "newer\n", createdAt: "2026-01-01T00:00:09.000Z" }));
+    api.state.documents.push(doc("d4", "t42", { parentId: "d1", content: "older\n", createdAt: "2026-01-01T00:00:04.000Z" }));
+    const appeared = await ensureNotes("key", { ...pick, from: "d3", fromTitle: "t7" });
+    assert.deepEqual([appeared.document.id, appeared.document.content], ["d4", "older\n"]);
+    const read = await readNotes("key", { doc: pick.doc, team: "SOL" });
+    assert.deepEqual([read.id, read.content], ["d4", "older\n"]);
+    assert.deepEqual(tree(api.state), ["Acme", "Acme/ACME-2", "Acme/t7", "Acme/t42", "Acme/t42"]);
+    // The picked document is still there under its own title, its notes untouched.
+    assert.equal(api.state.documents.find((d) => d.id === "d3").title, "t7");
   } finally { api.done(); }
 });
 

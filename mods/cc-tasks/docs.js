@@ -207,7 +207,7 @@ export async function readNotes(apiKey, { doc, team: key }) {
 // on no task whose own document is not there yet, and whose space has documents to carry on with, is offered those
 // instead of being given one: `{ offers }`, until it answers with `from`, the id of one to rename into place. Nothing
 // is made before that is answered, as no file is written before a file is picked.
-export async function ensureNotes(apiKey, { doc, team: key, pick = false, from = null, omit = [] }) {
+export async function ensureNotes(apiKey, { doc, team: key, pick = false, from = null, fromTitle = null, omit = [] }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
   if (doc.issue) {
     const found = await issueDocument(apiKey, { issue: doc.issue, title: doc.title });
@@ -217,14 +217,16 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
   // A picked document takes this terminal's title, if it is still one to take: it must still be under this parent, be
-  // a terminal's own, and not one another agent of the space works in. Anything renamed from here is renamed for good,
-  // so the answer is checked where it arrives, against the documents as they are now, not only where it was offered.
+  // a terminal's own, still be titled what the picker showed — one another terminal has already carried on with is not
+  // — and not one another agent of the space works in. Anything renamed from here is renamed for good, so the answer
+  // is checked where it arrives, against the documents as they are now, not only where it was offered.
   if (from) {
     const kids = await childDocuments(apiKey, parent.id), picked = kids.find((n) => n.id === from);
-    if (!picked || !isTerminalTitle(picked.title) || (omit ?? []).includes(picked.title))
-      throw new Error(`The document to carry on with is no longer one of this space's terminal notes (${picked?.title ?? from}): Open notes offers them again.`);
-    // This terminal's own that appeared meanwhile is its notes already: the one it picked is left as it was.
-    return { document: kids.find((n) => n.title === doc.title) ?? await updateDocument(apiKey, picked.id, { title: doc.title }) };
+    if (!picked || !isTerminalTitle(picked.title) || (omit ?? []).includes(picked.title) || (fromTitle != null && picked.title !== fromTitle))
+      throw new Error(`The document to carry on with is no longer one this terminal can take (${picked ? picked.title : from}): Open notes offers them again.`);
+    // This terminal's own that appeared meanwhile is its notes already, chosen as reading it would be; the one it
+    // picked is left as it was.
+    return { document: oldest(kids.filter((n) => n.title === doc.title)) ?? await updateDocument(apiKey, picked.id, { title: doc.title }) };
   }
   const found = await childDocument(apiKey, { parent: parent.id, title: doc.title });
   if (found) return { document: found };

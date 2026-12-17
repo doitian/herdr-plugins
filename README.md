@@ -423,11 +423,13 @@ the Notes section shows it as it was read, once a minute while the task is shown
 Resources reads the list it marks as a file's would be. A terminal with no document of its own yet is offered the ones
 under its space's document instead, the one written last first, and the one picked is renamed for this terminal. Only a
 terminal's own documents are offered — a child named `SOL-12` is a ticket's notes — and a pick is checked once more when
-it is taken: one that went, one another agent of the space works in, or one that is no longer a terminal's is refused
-with the reason instead of being renamed or replaced. A document deleted in Linear reads as no notes and says so, and
+it is taken, against the space as it is then: one that went, one another agent of the space works in, one another
+terminal has already taken (its title is no longer the one the row showed), or one that is no longer a terminal's is
+refused with the reason instead of being renamed or replaced. A document deleted in Linear reads as no notes and says so, and
 **Open in Linear** makes one afresh; a document cleared there is simply empty. **Notes** in Properties copies the
 document's address, which is what a terminal can be given, and Summarize reads the document when you press it — the text
-as it stands, not what the panel last showed — so a document it can't read stops the summary with Linear's words. Notes
+as it stands, not what the panel last showed — so a document it can't read stops the summary with Linear's words. A
+task whose document was never made has no developer notes yet, and is summarized over its work alone. Notes
 kept in documents need no git repo: an agent in none has them. A summary does need one, since it is kept beside the
 repo's notes, and the Summary section says so. `notes.documents.team` is the Linear team the documents live
 in — its key, `"SOL"` — and Notes says so where it is missing rather than making notes nowhere; so does a team, an issue

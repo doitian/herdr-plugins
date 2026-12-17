@@ -408,9 +408,12 @@ a summary of its agent's work.
   document under the organization's (a Jira project's name, a GitHub owner, a space's name) — and Linear's GraphQL API
   is called from here with `linear.apiKey`, read from the same settings file: shared state still carries no token.
   `notes` makes the documents as they are needed, or offers a terminal with none of its own the child documents of its
-  space and renames the one picked into place — only a terminal's own, checked again by id when it is taken, since a
-  rename here is final; `docread` reads one without making anything, and is what the panel shows each minute and after
-  each action. Every lookup is filtered by title where Linear allows it and follows `pageInfo`, so a document behind an
+  space and renames the one picked into place — only a terminal's own, and checked again when it is taken (still under
+  the parent, still a terminal's, still titled what the row showed, not one another agent works in), since a rename here
+  is final; `docread` reads one without making anything, and is what the panel shows each minute and after each action.
+  The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
+  identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —
+  else the file's. Every lookup is filtered by title where Linear allows it and follows `pageInfo`, so a document behind an
   organization's first page is still found. A document opens in Linear, not in the editor; the prompt the Properties row
   copies is its address; and a summary reads it when Summarize is pressed. `./docs.js` is imported dynamically, only in
   those handlers: a forwarded command is this file's own source run on another machine by `node --input-type=module -`,

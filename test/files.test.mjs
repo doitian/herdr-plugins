@@ -1,7 +1,7 @@
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath } from "../mods/cc-tasks/files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -36,6 +36,31 @@ test("notes kept in a Linear document are the document's, with no file and no ma
   // Off, the file is the notes as it always was.
   assert.deepEqual(notesArgs(DOC, {}), notesArgs(REMOTE));
   assert.deepEqual(notesArgs(own, {}), notesArgs(SPACE));
+});
+
+// A pick is answered with the title its row showed and the notes in use now: a document another agent has taken since
+// the popup opened is not renamed again, and one renamed since is not the one the row named.
+test("a document picked is answered with its shown title and the notes in use now", () => {
+  const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
+  assert.deepEqual(notesArgs(own, { pick: false, from: "d2", fromTitle: "t7", omit: ["t19"] }, true),
+    { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t19"], from: "d2", fromTitle: "t7" });
+});
+
+// The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
+// files would share a name (`alice/api#1` and `bob/api#1` both `api-1`) are different documents — else the file's.
+test("notes are cached under the document's own identity, and the file's otherwise", () => {
+  const alice = { ...SPACE, key: "api-1", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1" } };
+  const bob = { ...alice, doc: { parent: "bob", title: "bob/api#1" } };
+  assert.equal(notesCacheId(alice, true, "SOL"), "SOL:document:alice/alice/api#1");
+  assert.notEqual(notesCacheId(alice, true, "SOL"), notesCacheId(bob, true, "SOL"));
+  // An issue's notes are the issue's, and the team they are kept in is part of it: the same issue in another team is
+  // another place, and no repo is needed to name it.
+  const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes" } };
+  assert.equal(notesCacheId(issue, true, "SOL"), "SOL:document:issue:SOL-43");
+  assert.notEqual(notesCacheId(issue, true, "SOL"), notesCacheId(issue, true, "ENG"));
+  // Off, the file's own key, as before.
+  assert.equal(notesCacheId(alice, false, "SOL"), "d9l:/code/repo/.agents/tasks/api-1");
+  assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/api-1");
 });
 
 test("a summary is cleared on the machine it is on", () => {

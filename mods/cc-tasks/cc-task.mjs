@@ -705,12 +705,12 @@ async function documentsHere() {
 }
 
 // The notes a task keeps in a Linear document, as they are: read when they are used, so that a summary is written over
-// the notes as they stand, not over what the panel last showed.
+// the notes as they stand, not over what the panel last showed. A task with no document yet simply has no notes, which
+// is a summary of the work without them; what Linear or the setting gets wrong is thrown, and stops the summary.
 async function documentsText(doc) {
   const linear = await documentsHere();
   const found = await linear.readNotes(linear.apiKey, { doc, team: linear.team });
-  if (!found) throw new Error("The task's notes document is not in Linear: there is nothing to read.");
-  return found.content ?? "";
+  return found?.content ?? "";
 }
 
 // The panel's notes, in the file a task's notes have always been, or in Linear's document when settings keep them
@@ -719,7 +719,8 @@ async function documentsText(doc) {
 async function notes(t) {
   if (!t.doc) return console.log(JSON.stringify(ensureNotes(t)));
   const linear = await documentsHere();
-  const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null, omit: t.omit ?? [] });
+  const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null,
+    fromTitle: t.fromTitle ?? null, omit: t.omit ?? [] });
   if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));
   const { id, title, url } = made.document;
   console.log(JSON.stringify({ doc: { id, title, url } }));

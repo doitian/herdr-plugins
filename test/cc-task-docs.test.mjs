@@ -146,6 +146,19 @@ test("summarize reads the task's document itself, and a read that fails stops it
   });
 });
 
+// A task whose document was never made has no notes yet, which is not a read failure: the summary is written over the
+// work without them, and only what Linear or the setting gets wrong stops it.
+test("summarize with no notes document yet summarizes without notes", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    const said = ask("summarize", { notes: { root, key: "SOL-12", file: "SOL-12.md", doc: { parent: "Solopreneur", title: "SOL-12" } },
+      title: "SOL-12", present: ["t1"], agents: [{ key: "t1", label: "one", agent: "claude-code", cwd: root, on: null }] });
+    // It got past the notes and stopped where the transcript should have been.
+    assert.equal(said.code, 1);
+    assert.doesNotMatch(said.said, /notes document/);
+    assert.match(said.said, /transcript/);
+  });
+});
+
 test("docread with the notes in files says so, and a team Linear can't see says which", () => {
   withApp(SETTINGS, TEAM, ({ ask, doc }) => {
     const said = ask("docread", doc);

@@ -8,12 +8,19 @@
 // settings keep the notes in documents; off, the notes are the files they always were.
 import { docLabel } from "./docs.js";
 
-export const notesArgs = (n, { pick = true, from = null, omit = [] } = {}, documents = false) => documents && n.doc
-  ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}) }
+export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [] } = {}, documents = false) => documents && n.doc
+  ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
   : n.prefix
     ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
       ...(from ? { from } : {}), on: n.machine ?? null }
     : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
+
+// The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
+// the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
+// different documents — else the file's, as it always was.
+export const notesCacheId = (n, documents = false, team = "") => documents && n.doc
+  ? `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
+  : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.key}`;
 
 export const clearArgs = (n) => ({ root: n.root, key: n.key, on: n.machine ?? null });
 

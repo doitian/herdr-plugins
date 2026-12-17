@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, promptPath } from "./files.js";
+import { notesArgs, clearArgs, promptOf, promptPath, notesCacheId } from "./files.js";
 import { docLabel, readState } from "./docs.js";
 import { resourcesIn, rowLead } from "./links.js";
 
@@ -32,8 +32,9 @@ const TITLE = () => `${appHome()}/mods/cc-tasks/title.mjs`;
 const taskScript = (command, arg, opts) => exec("node", [SCRIPT(), command, JSON.stringify(arg)], opts);
 // HC_TERMINAL_ID as the agent's own computer sets it: d9l/t42 from here is t42 there.
 const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : agent.address);
-// An agent outside a git repo has no folder to keep a file or a summary in: its notes can still be a Linear document.
-const filesId = (n) => `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.key}`;
+// An agent outside a git repo has no folder to keep a file or a summary in: its notes can still be a Linear document,
+// and are cached under the document's own identity (files.js), not under a file name two tasks can share.
+const filesId = (n) => notesCacheId(n, docOn(), docTeam());
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
 const PROVIDER_ICON = { linear: "linear", jira: "jira", github: "github", review: "github" };
 // The one column a Resources row's text stands after, and the row's own padding. One thing fills it: a check box's mark,
@@ -158,8 +159,10 @@ function cycleTasks(cx) {
 // A task's notes without their title: what the Notes section shows.
 const notesBody = (text) => (text ? text.replace(/^# .*\n?/, "").trim() : "");
 
-// Whether settings keep a task's notes in Linear documents (notes.documents) instead of the files in the repo.
+// Whether settings keep a task's notes in Linear documents (notes.documents) instead of the files in the repo, and the
+// team those documents live in.
 const docOn = () => Boolean(shared("cc.settings")?.notes?.documents?.enabled);
+const docTeam = () => String(shared("cc.settings")?.notes?.documents?.team ?? "").trim();
 
 // The notes a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own:
 // the cut `cc-task.mjs` makes (`keptNotes`), which the panel reads for itself so that a terminal's notes show before
@@ -551,7 +554,7 @@ export default class Tasks extends View {
   copyPrompt(n, cx) {
     const doc = docOn() && n.doc ? { ...n.doc, url: this.files[filesId(n)]?.url ?? null } : null;
     cx.write_to_clipboard(promptOf(n, focusedCwd(), doc));
-    this.message[n.key] = { text: "Copied the prompt.", command: "prompt" };
+    this.message[filesId(n)] = { text: "Copied the prompt.", command: "prompt" };
     cx.notify();
   }
 
@@ -559,14 +562,15 @@ export default class Tasks extends View {
   // opens it, `summarize` is one Haiku run over the agent's transcript since the last summary, `clear` deletes the
   // summary. Notes kept in a Linear document open there instead: Linear's own editor is where a document is written.
   script(cx, n, command, arg, timeout) {
-    if (this.running[n.key]) return;
-    this.running[n.key] = command;
-    delete this.message[n.key];
+    const id = filesId(n);
+    if (this.running[id]) return;
+    this.running[id] = command;
+    delete this.message[id];
     cx.notify();
     cx.spawn(async (cx) => {
       const r = await taskScript(command, arg, { timeout })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
-      delete this.running[n.key];
+      delete this.running[id];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
         // An agent without a task may have none of its own yet, and files of its space to carry on with: the popup
@@ -577,9 +581,9 @@ export default class Tasks extends View {
         if (made?.offers?.length) this.offerNotes(n, made.offers);
         else if (r.code === 0 && made?.doc) this.openDoc(n, made.doc);
         else if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
-        else if (said) this.message[n.key] = { text: said, error: true, command };
-      } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
-      delete this.files[filesId(n)];
+        else if (said) this.message[id] = { text: said, error: true, command };
+      } else if (said) this.message[id] = { text: said, error: r.code !== 0, command };
+      delete this.files[id];
       cx.notify();
     });
   }
@@ -610,7 +614,7 @@ export default class Tasks extends View {
   openDoc(n, doc) {
     const url = /^https?:\/\//i.test(String(doc?.url ?? "")) ? doc.url : null;
     if (url) return browse(url);
-    this.message[n.key] = { text: "Linear gave the notes document no address to open.", error: true, command: "notes" };
+    this.message[filesId(n)] = { text: "Linear gave the notes document no address to open.", error: true, command: "notes" };
     return null;
   }
 
@@ -639,7 +643,12 @@ export default class Tasks extends View {
     this.busy = true;
     cx.notify();
     cx.spawn(async () => {
-      const r = await taskScript("notes", notesArgs(n, { pick: false, from: choice.fresh ? null : (choice.id ?? choice.file) }, docOn()))
+      // The offer is answered with the space as it is now, not as it was when the popup opened: a document another agent
+      // has taken since is no longer this terminal's to take, and one renamed since is not the one this row named.
+      const r = await taskScript("notes", notesArgs(n, {
+        pick: false, omit: this.notesInUse(n),
+        from: choice.fresh ? null : (choice.id ?? choice.file), fromTitle: choice.fresh ? null : (choice.title ?? choice.label),
+      }, docOn()))
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       closeOverlay(props().overlay);
       if (r.code !== 0) {
@@ -1158,9 +1167,9 @@ export default class Tasks extends View {
     const { n, files } = props().notes;
     const doc = Boolean(n.doc && docOn());
     const rows = files.map((f) => (doc
-      ? { fresh: false, id: f.id, label: f.title, at: Date.parse(f.updatedAt ?? "") || 0 }
-      : { fresh: false, file: f.file, label: f.file, at: f.mtime }));
-    return [{ fresh: true, doc, id: null, label: doc ? n.doc.title : n.file, at: 0 },
+      ? { fresh: false, id: f.id, title: f.title, label: f.title, at: Date.parse(f.updatedAt ?? "") || 0 }
+      : { fresh: false, file: f.file, title: f.file, label: f.file, at: f.mtime }));
+    return [{ fresh: true, doc, id: null, title: doc ? n.doc.title : n.file, label: doc ? n.doc.title : n.file, at: 0 },
       ...rows.filter((r) => !this.query || String(r.label).toLowerCase().includes(this.query))];
   }
 
@@ -1531,7 +1540,7 @@ export default class Tasks extends View {
   details(cx, t, task, tasks, ui) {
     const { item, prs, notes: n } = task;
     const cwd = focusedCwd();
-    const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[n.key], said = n && this.message[n.key];
+    const files = n ? this.load(cx, n) : null, s = files?.summary, busy = n && this.running[filesId(n)], said = n && this.message[filesId(n)];
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
