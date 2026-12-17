@@ -25,9 +25,3 @@ export function terminalAt(panes) {
   if (focused?.terminal) return focused.terminal;
   return panes.find((p) => p.tab === focused?.tab && p.terminal)?.terminal ?? null;
 }
-
-// How a machine is asked whether it has a program at all, as install.mjs asks it: on its PATH, through the shell a
-// Unix host runs it in or Windows' own where.exe, running neither.
-export function presenceArgv(program, windows) {
-  return windows ? ["where.exe", [program]] : ["sh", ["-c", `command -v ${program}`]];
-}

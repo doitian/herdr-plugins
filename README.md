@@ -58,10 +58,10 @@ Three entries in `mods/cc-new-menu/plannotator.js` — Review (`v`), Open (`i`) 
 `plannotator-tui hc review --pick`, `hc open` and `hc last`, each with `--terminal <id>`, where the id is the terminal
 that was active when the menu opened: the review lands in the terminal you were reading, not in the tab the menu
 starts. The id is written into the command as the menu opens, not left as `${HC_TERMINAL_ID}`, which in that new tab
-would be the new tab's own. With no terminal active at that moment, or no `plannotator-tui` on the space's host
-(checked through that machine's shell when the menu opens), the three entries are left out rather than run a command
-that would point at the wrong terminal; install the program and open the menu again. A command that fails says so in
-its own tab, which closes when it exits, as every app started here does.
+would be the new tab's own. With no terminal active at that moment the three entries are left out, since a command run
+without `--terminal` would fall back to the id of the tab it starts in. The entries are there wherever
+`plannotator-tui` is, without asking first: a `plannotator-tui` the host hasn't got, or one that fails as it starts,
+is named in Herdr's own "Terminal failed to start" notice with the line it printed.
 
 The installer gives every app an entry in `~/.config/herdr-app/programs.json`, so Herdr's own new-tab menu lists
 it too. Which apps a menu offers is decided per host: Herdr checks each machine's own shell (PowerShell on

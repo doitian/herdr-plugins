@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PLANNOTATOR, plannotatorArgv, presenceArgv, terminalAt } from "../mods/cc-new-menu/plannotator.js";
+import { PLANNOTATOR, plannotatorArgv, terminalAt } from "../mods/cc-new-menu/plannotator.js";
 import { launchArgv } from "../mods/cc-new-menu/apps.js";
 
 test("each entry names the terminal the menu was opened from, with the flags that command takes", () => {
@@ -36,11 +36,6 @@ test("an id that reads like shell text stays one argument, quoted on Windows too
   assert.deepEqual(launchArgv(argv, false), ["exec", ...argv]);
   assert.deepEqual(launchArgv(argv, true), ["Invoke-Expression",
     "& 'plannotator-tui' 'hc' 'review' '--pick' '--terminal' 't 4; $(rm -rf ~)'; exit $LASTEXITCODE"]);
-});
-
-test("a machine is asked whether it has the program, the way install.mjs asks", () => {
-  assert.deepEqual(presenceArgv("plannotator-tui", false), ["sh", ["-c", "command -v plannotator-tui"]]);
-  assert.deepEqual(presenceArgv("plannotator-tui", true), ["where.exe", ["plannotator-tui"]]);
 });
 
 // A menu key pressed while the Tasks column has the focus focuses a mod pane: the terminal beside it is the one being
