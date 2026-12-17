@@ -427,7 +427,10 @@ it is taken, against the space as it is then: one that went, one another agent o
 terminal has already taken (its title is no longer the one the row showed), or one that is no longer a terminal's is
 refused with the reason instead of being renamed or replaced. A document deleted in Linear reads as no notes and says so, and
 **Open in Linear** makes one afresh; a document cleared there is simply empty. **Notes** in Properties copies the
-document's address, which is what a terminal can be given, and Summarize reads the document when you press it — the text
+document's address, which is what a terminal can be given, or — while Linear has no document for the task at all —
+offers **Create in Linear**, which makes it where the hierarchy above puts it, finds one that appeared meanwhile rather
+than making a second, and says so under the row; a row that failed to make one says why, and keeps offering it. It opens
+nothing, since **Open in Linear** is where a document is written. Summarize reads the document when you press it — the text
 as it stands, not what the panel last showed — so a document it can't read stops the summary with Linear's words. A
 task whose document was never made has no developer notes yet, and is summarized over its work alone. The summary
 itself is the lead agent's checkout's, as it always was: a lead that moves to another checkout shows that checkout's
@@ -453,7 +456,7 @@ files again, and the documents stay in Linear.
   `@.agents/tasks/SC-15153.md` in `C:/Users/me/codebase/herdr-plugins`; from anywhere else, and with no terminal of a
   folder to measure from, the whole path
   (`@C:/Users/me/codebase/herdr-plugins/.agents/tasks/SC-15153.md`), and `@"<path>"` when the path it carries has a
-  space. The row shows that path, and the click says "Copied the prompt." in the Notes section. A task's notes and a
+  space. The row shows that path, and the click says "Copied the prompt." under the row. A task's notes and a
   terminal's own are both one file, `@.agents/tasks/api-t42.md` for the terminal. The row is there exactly when
   **Open notes** is.
 - **Summarize** reads the transcripts of the task's agents (Claude Code: the session `~/.claude/sessions` names
