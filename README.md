@@ -31,8 +31,9 @@ Edit here, then run `node install.mjs` again: Herdr reloads the mods in place. T
 it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, adds and takes away options in
 `command-center.json` to match this version (see Settings), and binds ⌘⌥T (the toggle
 of the Tasks sidebar: the list when the sidebar is hidden or shows a task, hidden when the list shows), ⌘⌃T for the
-same toggle, and ⌘⇧T (the new-tab menu) in `keys.json`, leaving a key you already use. On Windows and Linux the toggle
-is Ctrl+Alt+T and the menu Alt+Shift+T: ⌘ is the Windows key there, and Ctrl+Shift+T is Herdr's new tab. Ctrl+Alt is
+same toggle, ⌘⇧T (the new-tab menu) and ⌘P (Go to, below) in `keys.json`, leaving a key you already use. On Windows and Linux the toggle
+is Ctrl+Alt+T, the menu Alt+Shift+T and Go to Ctrl+Shift+K: ⌘ is the Windows key there, where ⌘P is the system's
+projection switcher, Ctrl+P is every shell's history, and Ctrl+Shift+T is Herdr's new tab. Ctrl+Alt is
 AltGr on Windows, so Ctrl+Alt+T takes AltGr+T from typing, and a Linux desktop that opens its terminal on Ctrl+Alt+T
 takes the key before Herdr sees it.
 
@@ -66,6 +67,33 @@ The layout uses `catppuccin-latte` in light mode and Herdr's `graphite` in dark 
 (`themes/<name>.json`), installed into `themes/` next to your own. One you edited is kept as
 `<name>.json.before-command-center` when the installer replaces it, and `--uninstall` only deletes theme files
 still byte-for-byte the ones it copied.
+
+## Go to (⌘P, Ctrl+Shift+K on Windows and Linux)
+
+Herdr's own Go to… switcher, with a search box that is fuzzy. Type any part of a tab's name, its folder, its branch, its
+space, its machine or its agents, in any order and without finishing a word: `bofc` finds `sc-15226-backoffice`, and
+`herdr fz` the fuzzy-picker tab in herdr-plugins. The characters have to come in order, anywhere; one at the start of a
+word scores above one inside it, a run of them above the same characters spread out, and the row that scores highest is
+the one Enter takes. A row says beside it what it matched when that isn't the tab's own name, so a hit on a folder or a
+branch is not a mystery. The scoring is `mods/cc-picker/fuzzy.js` (its tests are `test/picker.test.mjs`), and `rows.js`
+makes the rows, both of them plain JavaScript the tests run without a window.
+
+Everything ⌘P does today is still there and still works: a row per tab under the name of its space (with the space's
+avatar, in the colour the Herdr mods give it), spaces that need you first, quiet spaces (no agent running) folded under
+`earlier: 3 quiet spaces ▾`, each tab's status (a spinner while an agent works, "needs you", "finished"), who is in it
+and how many agents work under them, then `new tab`, `new space` and `new space on <machine>` for each connected machine.
+↑ ↓ move, Enter goes to the tab, ctrl+d closes it, `earlier` unfolds, Esc leaves, the wheel scrolls. The commands behind
+the rows are the ones Herdr's picker runs: `tab.select`, `tab.close`, `tab.new` and `space.new`.
+
+A mod can't bind a key, so `node install.mjs` writes it into `~/.config/herdr-app/keys.json`: `cmd-p` opens
+`mod.open:cc-picker` on macOS, where Herdr's own picker moves to `cmd-alt-p` (⌘⌥P) first, so you are never left without
+a switcher. On Windows and Linux the app's own `cmd-p` is the Windows key's, which Windows keeps for its projection
+switcher, so there it is `ctrl-shift-k` — a key Herdr ships unbound — and Herdr's picker keeps the key it has. A key
+bound to something of your own is left alone and the install says so; the picker is then still a
+`herdr-app do mod.open --name cc-picker` away, or one line in the `global` section of `keys.json`:
+`"cmd-p": "mod.open:cc-picker"` (`"ctrl-shift-k": "mod.open:cc-picker"` on Windows and Linux). To go back to Herdr's
+picker, `node install.mjs --uninstall` gives `⌘P` back to it and takes `⌘⌥P` away, and takes `ctrl-shift-k` away where
+that was the key; putting `"cmd-p": "mod.open:picker"` in `keys.json` does the same by hand.
 
 ## Tasks
 
@@ -691,8 +719,9 @@ new, then twice as long after each run in a row that failed or brought nothing n
 | `cc-start` | dialog | Start: repo, agent, model, effort, first message |
 
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
-stages and parents are merged (`mods/cc-sync/state.js`), and of how an install brings `command-center.json` up to date
-(`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home). `node scripts/check-syntax.mjs`
+stages and parents are merged (`mods/cc-sync/state.js`), of how an install brings `command-center.json` up to date and
+where it puts ⌘P (`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home), and of the picker's
+matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`). `node scripts/check-syntax.mjs`
 checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26
