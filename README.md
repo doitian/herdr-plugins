@@ -395,7 +395,9 @@ in the repo, in `.agents/tasks/` (added to
 listed, as long as the branch carries its key), `<repo>-<number>.md` for a GitHub issue or review, else
 `<space>-<terminal>.md`, the agent's terminal id and no machine (`api-t42.md`): `hc` never hands
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
-another agent's, and the same file read from another computer names the terminal the same. A resumed agent is a new
+another agent's, and the same file read from another computer names the terminal the same. The file keeps the machine
+out of its name: it is in one machine's checkout, and a file made before is still found by the terminal that made it;
+the document's title, which the machines share, is where the machine goes (below). A resumed agent is a new
 terminal, so it starts with notes of its own: while its file is not there, Open notes offers the other note files of
 its space, the one written last first, and the one you pick is renamed for this terminal, its title with it. A file
 another agent of that space is still working in is not offered. A space's notes from before this are one file,
@@ -418,14 +420,25 @@ notes are the document titled **notes** in the issue. Every other task's are a c
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
 document named after its project (its key's prefix when the issue carries no project name), a GitHub issue's or review's
 under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
-space, its own named by the terminal's id (`t42`). **Open in Linear** opens the document in Linear, where it is written;
+space, its own named by the machine it is on and the terminal's id (`d7l/t42`): a terminal's id is unique on its
+machine only, and two machines' spaces of one name share the space's document, so the title carries the machine. This
+computer's name is `notes.machine`, which you set — no hostname is guessed, and without it an agent on no task makes
+nothing and its Notes row says **Set notes.machine**. Another machine's is its canonical name from `notes.machines`,
+which maps the name `hc machine ls` gives it to the name its titles carry: `{ "d7r": "d7l" }` makes d7r's terminals
+titles of `d7l`'s, while a machine the map leaves out carries its hc name as it is. The map is one way — a name it gives
+is the title's, and is not looked up again. **Open in Linear** opens the document in Linear, where it is written;
 the Notes section shows it as it was read, once a minute while the task is shown and after anything that acts on it, and
 Resources reads the list it marks as a file's would be. A terminal with no document of its own yet is offered the ones
 under its space's document instead, the one written last first, and the one picked is renamed for this terminal. Only a
-terminal's own documents are offered — a child named `SOL-12` is a ticket's notes — and a pick is checked once more when
+terminal's own documents are offered — a child named `SOL-12` is a ticket's notes, another machine's terminal document
+is another machine's notes — and one made before machines named them, titled with the bare id (`t19s`), is offered too,
+and takes this machine's name when it is picked. A pick is checked once more when
 it is taken, against the space as it is then: one that went, one another agent of the space works in, one another
-terminal has already taken (its title is no longer the one the row showed), or one that is no longer a terminal's is
-refused with the reason instead of being renamed or replaced. A document deleted in Linear reads as no notes and says so, and
+terminal has already taken (its title is no longer the one the row showed), or one that is no longer a terminal's, or
+another machine's, is refused with the reason instead of being renamed or replaced. A document made before this stays in
+Linear under its old bare title: it is not renamed, so the terminal it named no longer finds it as its own — it is
+offered as one to carry on with, and picking it gives it the machine's title with the notes it holds. A document deleted
+in Linear reads as no notes and says so, and
 **Open in Linear** makes one afresh; a document cleared there is simply empty. **Notes** in Properties copies the
 document's address, which is what a terminal can be given, or — while Linear has no document for the task at all —
 offers **Create in Linear**, which makes it where the hierarchy above puts it (or, for an agent on no task whose space
@@ -607,6 +620,8 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
 | `notes.editor` | `"nvim"` | the command and arguments; the file goes last |
 | `notes.documents` | `{ "enabled": false, "team": "" }` | keep the notes in Linear documents instead of the files in `.agents/tasks/`, the documents of the team `team` names (its key, `"SOL"`): see Notes and summary |
+| `notes.machine` | `""` | the name this computer goes by in an agent's notes document title (`d7l/t42`): you set it, since no hostname is guessed, and an agent on no task makes nothing without it |
+| `notes.machines` | `{}` | another machine's canonical name, by the name `hc machine ls` gives it: `{ "d7r": "d7l" }` puts d7r's terminals under d7l's titles; a machine the map leaves out carries its hc name |
 | `branch` | `{ "lowercase": true, "overrides": {} }` | how Start writes a ticket's key in a branch name: lower case, with a rule per ticket prefix for the ones a repo wants kept as written: `"overrides": { "SC": { "lowercase": false } }` |
 | `worktree.setup` | `git-wta --setup "$ROOT_WORKTREE_PATH" .` | see Worktree setup |
 | `github` | `{ "enabled": true, "everyMin": 8, "reviews": "direct" }` | `"reviews": "all"` adds your teams' review requests; `everyMin` is the longest wait between reads |
