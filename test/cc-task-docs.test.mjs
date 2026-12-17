@@ -64,7 +64,8 @@ test("documents on without a team says so, and makes nothing", () => {
 
 test("a Jira ticket's notes are a document under its project's, made as they are needed", () => {
   withApp(LIN_DOCS, TEAM, ({ ask, doc, linear }) => {
-    const made = ask("notes", doc);
+    // A document is no machine's file: one asked for with a machine named is still made from here, not sent there.
+    const made = ask("notes", { ...doc, on: "d9l" });
     assert.equal(made.code, 0);
     assert.equal(made.out.doc.title, "SOL-12");
     assert.match(made.out.doc.url, /^https:\/\/linear\.app\//);
@@ -115,9 +116,13 @@ test("docread with the notes in files says so, and a team Linear can't see says 
     assert.equal(said.code, 1);
     assert.match(said.said, /notes\.documents is off/);
   });
+  // A team Linear can't see says which, when the notes are made and when they are only read.
   withApp(LIN_DOCS, { ...TEAM, teams: [] }, ({ ask, doc }) => {
     const said = ask("notes", doc);
     assert.equal(said.code, 1);
     assert.match(said.said, /no team with the key "SOL"/);
+    const read = ask("docread", doc);
+    assert.equal(read.code, 1);
+    assert.match(read.said, /no team with the key "SOL"/);
   });
 });
