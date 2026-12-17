@@ -8,11 +8,16 @@
 // settings keep the notes in documents; off, the notes are the files they always were. `create` is the Notes row asking
 // for a document and only a document: a picker still open when notes.documents is turned off sends the document's args
 // anyway, so that cc-task.mjs refuses and says why rather than writing the files of a provider that was not asked for.
+// `team` is the team the ask was made for, which a create names: the command refuses one whose team has changed since,
+// before making anything, so a document is never made for another team than the notes it will be kept under.
+// `pick` is whether an agent's own notes may be another document of its space's, which an answer — a picker's choice —
+// turns off: it is the space's documents that were already offered and answered.
 import { docLabel } from "./docs.js";
 
-export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [], create = false } = {}, documents = false) =>
+export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit = [], create = false, team = "" } = {}, documents = false) =>
   (documents || create) && n.doc
-    ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
+    ? { doc: n.doc, pick: Boolean(n.prefix) && pick, omit, ...(team ? { team } : {}),
+      ...(from ? { from } : {}), ...(fromTitle ? { fromTitle } : {}) }
     : n.prefix
       ? { root: n.root, file: n.file, heading: n.heading, terminal: n.terminal, prefix: n.prefix, legacy: n.legacy, pick, omit,
         ...(from ? { from } : {}), on: n.machine ?? null }

@@ -431,8 +431,9 @@ document's address, which is what a terminal can be given, or — while Linear h
 offers **Create in Linear**, which makes it where the hierarchy above puts it (or, for an agent on no task whose space
 has documents to carry on with, offers those first, as Open in Linear does), finds one that appeared meanwhile rather
 than making a second, and says so under the row; a row that failed to make one says why, and keeps offering it. A create
-asks for a document and only a document: `notes.documents` turned off while its picker is open makes the ask fail with
-the setting's own words under the row, and writes no file. It opens
+is one ask about one team: `notes.documents` turned off, or `notes.documents.team` naming another team, while its picker
+is open makes the ask fail with both names under the row, and makes nothing there or in the new team — ask again to make
+it there. It opens
 nothing, since **Open in Linear** is where a document is written. Summarize reads the document when you press it — the text
 as it stands, not what the panel last showed — so a document it can't read stops the summary with Linear's words. A
 task whose document was never made has no developer notes yet, and is summarized over its work alone. The summary

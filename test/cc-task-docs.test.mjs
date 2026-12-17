@@ -124,6 +124,43 @@ test("an agent with no notes of its own is offered its space's documents, and ta
   });
 });
 
+// "Start a new document" in a picker answers the offers it was shown with no document named and no further offers: this
+// terminal's own document is made even while other documents of its space are still there to carry on with, and none of
+// them is taken.
+test("a picker's fresh choice makes this terminal's own document, the space's others untouched", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "api", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "t7", content: "earlier\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, linear }) => {
+    const space = { doc: { parent: "api", title: "t42" } };
+    // The offers the picker showed came first; the answer names no document of them.
+    assert.deepEqual(ask("notes", { ...space, pick: true, omit: [] }).out.offers.map((o) => o.title), ["t7"]);
+    const made = ask("notes", { ...space, pick: false, omit: [] });
+    assert.equal(made.code, 0);
+    assert.equal(made.out.doc.title, "t42");
+    assert.deepEqual(linear().documents.map((d) => d.title), ["api", "t7", "t42"]);
+    // And the panel reads it as the notes from then on.
+    assert.equal(ask("docread", space).out.doc.title, "t42");
+  });
+});
+
+// A create names the team it was asked for. One asked for in another team than the configured one — a team changed while
+// its picker was open — is refused before anything is made, rather than making the document there and keeping its
+// address under the team the row is about.
+test("a create asked for in another team than the configured one is refused, and makes nothing", () => {
+  const state = { ...TEAM, teams: [{ id: "t1", key: "SOL", name: "Solopreneur" }, { id: "t2", key: "ENG", name: "Engineering" }] };
+  withApp(LIN_DOCS, state, ({ ask, doc, linear }) => {
+    const said = ask("notes", { ...doc, team: "ENG" });
+    assert.equal(said.code, 1);
+    assert.match(said.said, /asked for in the team "ENG", and notes\.documents\.team names "SOL"/);
+    assert.deepEqual(linear().documents, []);
+    // The team it was asked in makes it, as it always did.
+    assert.equal(ask("notes", { ...doc, team: "SOL" }).code, 0);
+    assert.deepEqual(linear().documents.map((d) => d.title), ["Solopreneur", "SOL-12"]);
+  });
+});
+
 // The Notes row while a task has no document: docread says so and makes nothing, the row's `notes` makes the one the
 // settings' hierarchy puts it in, and the row reads that document from then on. Asking again — a second click, or Open
 // in Linear — finds the document it made rather than making a second one.

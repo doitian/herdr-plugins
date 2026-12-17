@@ -32,7 +32,9 @@ test("notes kept in a Linear document are the document's, with no file and no ma
   // An agent on no task may carry on with another document of its space, as it may with another file.
   const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
   assert.deepEqual(notesArgs(own, { omit: ["t7"] }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t7"] });
-  assert.deepEqual(notesArgs(own, { pick: false, from: "d2" }, true), { doc: { parent: "api", title: "t42" }, pick: true, omit: [], from: "d2" });
+  // A picker's answer names the document it chose: the offers were the space's documents, and this is the one of them,
+  // or "Start a new document", which asks for none of them.
+  assert.deepEqual(notesArgs(own, { pick: false, from: "d2" }, true), { doc: { parent: "api", title: "t42" }, pick: false, omit: [], from: "d2" });
   // Off, the file is the notes as it always was.
   assert.deepEqual(notesArgs(DOC, {}), notesArgs(REMOTE));
   assert.deepEqual(notesArgs(own, {}), notesArgs(SPACE));
@@ -43,7 +45,10 @@ test("notes kept in a Linear document are the document's, with no file and no ma
 test("a document picked is answered with its shown title and the notes in use now", () => {
   const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
   assert.deepEqual(notesArgs(own, { pick: false, from: "d2", fromTitle: "t7", omit: ["t19"] }, true),
-    { doc: { parent: "api", title: "t42" }, pick: true, omit: ["t19"], from: "d2", fromTitle: "t7" });
+    { doc: { parent: "api", title: "t42" }, pick: false, omit: ["t19"], from: "d2", fromTitle: "t7" });
+  // "Start a new document" is the same answer with nothing named: this terminal's own document is made, and the
+  // space's other documents, still there to carry on with, are not asked for again.
+  assert.deepEqual(notesArgs(own, { pick: false }, true), { doc: { parent: "api", title: "t42" }, pick: false, omit: [] });
 });
 
 // The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
@@ -224,6 +229,11 @@ test("a create asks for the document whatever the settings now say", () => {
   // An agent on no task carries on with another document of its space, and its own document is the one it asks for.
   const own = { ...SPACE, doc: { parent: "api", title: "t42" } };
   assert.deepEqual(notesArgs(own, { omit: ["t7"], create: true }, false), { doc: own.doc, pick: true, omit: ["t7"] });
+  // A create names the team it asks in, and the answer to its picker asks for no other document: the offers were its
+  // own answer, and cc-task.mjs refuses a team that has changed since before it makes anything.
+  assert.deepEqual(notesArgs(own, { omit: [], create: true, team: "SOL", pick: false }, false),
+    { doc: own.doc, pick: false, omit: [], team: "SOL" });
+  assert.deepEqual(notesArgs(DOC, { create: true, team: "SOL" }, true), { doc: DOC.doc, pick: false, omit: [], team: "SOL" });
   // Without the intent, off is files — the Open flow is unchanged.
   assert.equal(notesArgs(DOC, { omit: [] }, false).root, REMOTE.root);
 });

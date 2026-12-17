@@ -715,10 +715,14 @@ async function documentsText(doc) {
 
 // The panel's notes, in the file a task's notes have always been, or in Linear's document when settings keep them
 // there: the document the task's own notes are in, and, for an agent on no task with none of its own yet, the
-// documents of its space to carry on with, which it picks one of.
+// documents of its space to carry on with, which it picks one of. A create names the team it was asked for: one whose
+// team has changed since — a picker may wait any length of time — is refused here, before anything is made, rather
+// than making the document in another team than the one the row will keep its address under.
 async function notes(t) {
   if (!t.doc) return console.log(JSON.stringify(ensureNotes(t)));
   const linear = await documentsHere();
+  if (t.team && t.team !== linear.team)
+    throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to make it there.`);
   const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null,
     fromTitle: t.fromTitle ?? null, omit: t.omit ?? [] });
   if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));

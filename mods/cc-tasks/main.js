@@ -620,9 +620,13 @@ export default class Tasks extends View {
   // The Notes row's own action while the task has no document: `cc-task.mjs notes` makes the one the settings' hierarchy
   // puts the notes in, and the row that was clicked reports it rather than Linear opening — the Notes section's Open in
   // Linear stays how a document is written. It asks as Open does, so an agent on no task with its space's documents to
-  // carry on with is offered those first, and nothing is made before that is answered.
+  // carry on with is offered those first, and nothing is made before that is answered. The team it asks for is the one
+  // the row is about, so that a team changed while the answer is being picked refuses the write instead of making a
+  // document in another team, which the row would then keep the address of under this one.
   createNotes(cx, n) {
-    return this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n, true), create: true }, docOn()), undefined, true);
+    const team = docTeam();
+    return this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n, true), create: true, team }, docOn()), undefined,
+      { create: true, team });
   }
 
   // A document the notes have, kept under the notes it was made for before they are read again: the row names its
@@ -654,9 +658,10 @@ export default class Tasks extends View {
   // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file before the editor
   // opens it, `summarize` is one Haiku run over the agent's transcript since the last summary, `clear` deletes the
   // summary. Notes kept in a Linear document open there instead: Linear's own editor is where a document is written.
-  // `create` is the Notes row making that document: it opens nothing, and the row says what Linear did.
-  script(cx, n, command, arg, timeout, create = false) {
-    const id = filesId(n);
+  // `create` is the Notes row making that document — it opens nothing, and the row says what Linear did — and `team` is
+  // the team it asked for: both say which notes this request is for, and the cache it completes into is that one's.
+  script(cx, n, command, arg, timeout, { create = false, team = "" } = {}) {
+    const id = create ? notesCacheId(n, true, team) : filesId(n);
     if (this.running[id]) return;
     this.running[id] = create ? "create" : command;
     delete this.message[id];
@@ -674,7 +679,7 @@ export default class Tasks extends View {
         let made = null;
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: a file was made */ }
         done = notesAnswer({ answer: made, error: r.code === 0 ? null : said, create });
-        if (done.offers) this.offerNotes(n, id, done.offers, create);
+        if (done.offers) this.offerNotes(n, id, team, done.offers, create);
         else if (done.made) this.completed(cx, n, { id, doc: done.made, text: done.text });
         else if (done.open) this.openDoc(cx, n, done.open);
         else if (done.file) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
@@ -733,10 +738,11 @@ export default class Tasks extends View {
   // An agent without a task whose own notes are not there yet, and whose space has some: the popup picks one to carry
   // on with, and it takes this terminal's name where it lives (`cc-task.mjs` does it, here or on its machine). `create`
   // is the Notes row asking for a document rather than for one to be opened: what the popup makes is that row's, and
-  // goes there (see `leftNotes`). `id` is the notes the request was made for, which the popup keys its answer by: the
-  // settings may name another team, or files, by the time it answers.
-  offerNotes(n, id, files, create = false) {
-    openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { notes: { n, id, files, create } } });
+  // goes there (see `leftNotes`). `id` and `team` are the notes the request was made for, which the popup answers with:
+  // the settings may name another team, or files, by the time it does, and the command refuses that rather than making
+  // a document the panel would keep under the wrong address.
+  offerNotes(n, id, team, files, create = false) {
+    openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { notes: { n, id, team, files, create } } });
   }
 
   // The file picked takes this terminal's name, and the editor opens on it: the `notes` the panel asks for, run from
@@ -746,17 +752,18 @@ export default class Tasks extends View {
   // document rather than for it to be opened: then nothing opens, and what the popup made is left for that row.
   takeNotes(cx, choice) {
     if (!choice || this.busy) return;
-    const { n, id, create } = props().notes;
+    const { n, id, team, create } = props().notes;
     this.busy = true;
     cx.notify();
     cx.spawn(async () => {
       // The offer is answered with the space as it is now, not as it was when the popup opened: a document another agent
       // has taken since is no longer this terminal's to take, and one renamed since is not the one this row named. What
-      // the notes are is the ask's own, though: a Create goes on asking for a document (`create` in notesArgs) if the
-      // settings turn documents off while this is open, and cc-task.mjs refuses it rather than writing the files of a
-      // provider nobody asked for.
+      // the notes are is the ask's own, though: a Create goes on asking for a document (`create` in notesArgs) for the
+      // team it was made in if the settings moved while this was open, and cc-task.mjs refuses that rather than writing
+      // files or a document of another team nobody asked for. `pick: false` is the answer to the offers — the space's
+      // documents were offered and this one was chosen from them, or "Start a new document" asked for none of them.
       const r = await taskScript("notes", notesArgs(n, {
-        pick: false, omit: this.notesInUse(n, create || docOn()), create,
+        pick: false, omit: this.notesInUse(n, create || docOn()), create, team,
         from: choice.fresh ? null : (choice.id ?? choice.file), fromTitle: choice.fresh ? null : (choice.title ?? choice.label),
       }, docOn()))
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
