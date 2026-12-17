@@ -19,14 +19,14 @@ const LIN_DOCS = { ...SETTINGS, notes: { ...SETTINGS.notes, documents: { enabled
 // An app home with a settings file and a Linear with the state the test gives it, and the `notes` a panel asks for: one
 // file, or the document the settings keep them in. `ask` runs cc-task.mjs with that Linear standing in for the API;
 // `askAsync` runs one whose answer the test waits for itself, so that it can act while the request is in flight.
-function withApp(settings, state, fn) {
+function withApp(settings, state, fn, extraEnv = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cc-docs-")), clean = () => rmSync(dir, { recursive: true, force: true });
   let result;
   try {
     mkdirSync(join(dir, "app"));
     writeFileSync(join(dir, "app", "command-center.json"), JSON.stringify(settings));
     writeFileSync(join(dir, "linear.json"), JSON.stringify(state));
-    const env = { ...process.env, HERDR_APP_HOME: join(dir, "app"), FAKE_LINEAR: join(dir, "linear.json") };
+    const env = { ...process.env, HERDR_APP_HOME: join(dir, "app"), FAKE_LINEAR: join(dir, "linear.json"), ...extraEnv };
     const answer = (out) => ({ code: 0, out: JSON.parse(out.trim().split("\n").pop()) });
     const ask = (command, arg) => {
       try {
@@ -386,9 +386,10 @@ test("a cache write is not published over a file that changed after the read", (
   });
 });
 
-// Two tasks whose notes files share a name have different documents, and the cache says which notes it was made for: an
-// untouched cache of the other's is replaced by this task's own, and each task reads its own document from then on.
-test("a cache generated for other notes is not this task's, and is replaced while untouched", () => {
+// Two tasks whose notes files share a name have different documents, and the cache says which notes it was made for:
+// a read of the other notes leaves it and its path alone, and shows its own document without a file rather than take
+// the shared path over — so a file from one note and a mark from another are never made, or read as a local edit here.
+test("a cache generated for other notes is left alone, and its task's notes are read without a file", () => {
   const state = { ...TEAM, documents: [
     { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
     { id: "d2", title: "api#1", content: "alice's notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
@@ -398,16 +399,15 @@ test("a cache generated for other notes is not this task's, and is replaced whil
   withApp(LIN_DOCS, state, ({ ask, root }) => {
     const file = join(root, ".agents", "tasks", "api-1.md"), mark = join(root, ".agents", "tasks", ".doc", "api-1.md.json");
     const read = (parent, id) => ask("docread", { doc: { parent, title: "api#1" }, id, root, file: "api-1.md", heading: "api#1", on: null });
-    const alice = read("alice", "SOL:document:alice/api#1");
-    assert.equal(alice.out.text, "# api#1\n\nalice's notes\n");
-    const bob = read("bob", "SOL:document:bob/api#1");
-    // Bob's document is what he sees, not Alice's cache, and his cache is the one at the shared path now.
-    assert.equal(bob.out.text, "# api#1\n\nbob's notes\n");
-    assert.equal(readFileSync(file, "utf8"), "# api#1\n\nbob's notes\n");
-    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:document:bob/api#1");
-    // Alice's next read replaces Bob's untouched cache with her own, as the file is the cache's to share.
     assert.equal(read("alice", "SOL:document:alice/api#1").out.text, "# api#1\n\nalice's notes\n");
-    assert.equal(readFileSync(file, "utf8"), "# api#1\n\nalice's notes\n");
+    const aliceFile = readFileSync(file, "utf8"), aliceMark = readFileSync(mark, "utf8");
+    // Bob's document is what he sees, and Alice's cache is left exactly as it was.
+    const bob = read("bob", "SOL:document:bob/api#1");
+    assert.deepEqual([bob.out.text, bob.out.wrote], ["# api#1\n\nbob's notes\n", false]);
+    assert.equal(readFileSync(file, "utf8"), aliceFile);
+    assert.equal(readFileSync(mark, "utf8"), aliceMark);
+    // Alice's own read is still hers.
+    assert.equal(read("alice", "SOL:document:alice/api#1").out.text, aliceFile);
   });
 });
 
@@ -475,7 +475,7 @@ test("a read does not make a cache file over a draft in the space's old file", (
     const empty = read("t42");
     assert.deepEqual([empty.out.text, empty.out.wrote], ["# api · t42\n\n", false]);
     assert.ok(!existsSync(join(root, ".agents", "tasks", "api-t42.md")));
-    assert.equal(ask("notesfile", { root, file: "api-t42.md", terminal: "t42", legacy: "api.md" }).out.text.trim(), "my draft");
+    assert.equal(ask("docfile", { root, file: "api-t42.md", terminal: "t42", legacy: "api.md" }).out.kept.trim(), "my draft");
     // One that holds notes is no reason to make the file either.
     const some = read("t8");
     assert.deepEqual([some.out.text, some.out.wrote], ["# api · t8\n\ntheir notes\n", false]);
@@ -501,6 +501,88 @@ test("an unwritable cache still returns the document's notes", () => {
     assert.ok(read.out.cacheError);
     // Without the notes' file, the document reads as it always did.
     assert.equal(ask("docread", { doc: { parent: "Solopreneur", title: "SOL-12" } }).out.text, "the notes\n");
+  });
+});
+
+// Everything slow in a publish — the notes folder's git exclude — is done before the place is checked, so a save made
+// while that subprocess runs is seen by the check and kept, not replaced by the notes the read planned to write.
+test("a save made during the publish's git work is not written over", { skip: process.platform === "win32" ? "a shell git shim" : false }, () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "what I wrote\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  const dir = mkdtempSync(join(tmpdir(), "cc-shim-")), bin = join(dir, "bin");
+  try {
+    mkdirSync(bin);
+    withApp(LIN_DOCS, state, ({ ask, root, linear, setLinear }) => {
+      const file = join(root, ".agents", "tasks", "SOL-12.md");
+      // A git that answers the notes folder's exclude check, and saves into the notes file while it does: the save lands
+      // after the plan was made and before the publish checks the place.
+      writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ -f '${file}' ]; then printf '\\nmy save\\n' >> '${file}'; fi\necho .git\n`, { mode: 0o755 });
+      const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id: "SOL:document:Solopreneur/SOL-12",
+        root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+      ask("docread", args);
+      const docs = linear().documents;
+      setLinear({ ...linear(), documents: [docs[0], { ...docs[1], content: "what I wrote\n\nfrom Linear\n", updatedAt: "2026-01-01T00:05:00.000Z" }] });
+      const read = ask("docread", args);
+      // Both changed by the time the publish checked: the save is shown and kept, and nothing was written.
+      assert.match(read.out.text, /my save/);
+      assert.deepEqual([read.out.conflict, read.out.wrote], [true, false]);
+      assert.equal(readFileSync(file, "utf8"), read.out.text);
+    }, { PATH: `${bin}:${process.env.PATH}` });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// One publisher at a time: a publish that finds another's lock does not write, and the place is left for the read that
+// asked to look at again.
+test("a publish under another publisher's lock writes nothing", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    const file = join(root, ".agents", "tasks", "SOL-12.md"), lock = join(root, ".agents", "tasks", ".doc", "SOL-12.md.lock");
+    wrote(root, "SOL-12.md", "# SOL-12\n\nmine\n");
+    mkdirSync(join(root, ".agents", "tasks", ".doc"), { recursive: true });
+    writeFileSync(lock, "1");
+    const cache = { id: "d2", updatedAt: "2026-01-01T00:00:02.000Z", content: "theirs", text: "# SOL-12\n\ntheirs\n" };
+    assert.deepEqual(ask("docwrite", { root, file: "SOL-12.md", text: "# SOL-12\n\ntheirs\n", cache,
+      expect: { text: "# SOL-12\n\nmine\n", cache: null } }).out, { ok: false, written: false });
+    assert.equal(readFileSync(file, "utf8"), "# SOL-12\n\nmine\n");
+    assert.ok(existsSync(lock));
+    // The lock gone, the same write lands.
+    rmSync(lock);
+    assert.deepEqual(ask("docwrite", { root, file: "SOL-12.md", text: "# SOL-12\n\ntheirs\n", cache,
+      expect: { text: "# SOL-12\n\nmine\n", cache: null } }).out, { ok: true, written: true });
+    assert.equal(readFileSync(file, "utf8"), "# SOL-12\n\ntheirs\n");
+  });
+});
+
+// A draft in a space's old file is part of what an upload publishes against: more text saved into that section while
+// the upload runs leaves it the source — no cache file is made over it, and the next Upload sends the newer text.
+test("a draft saved during its upload is not shadowed by the migrated cache", async () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "api", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "t42", content: "their notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  await withApp(LIN_DOCS, state, async ({ ask, askAsync, root, dir, linear, setLinear }) => {
+    const legacy = join(root, ".agents", "tasks", "api.md"), file = join(root, ".agents", "tasks", "api-t42.md"), gate = join(dir, "gate");
+    wrote(root, "api.md", "# api\n\n## t42\n\nmy draft\n");
+    const args = { doc: { parent: "api", title: "t42" }, id: "SOL:document:api/t42", root,
+      file: "api-t42.md", heading: "api · t42", terminal: "t42", legacy: "api.md", on: null };
+    setLinear({ ...linear(), gate });
+    writeFileSync(gate, "");
+    const pending = askAsync("docupload", args);
+    for (let i = 0; i < 500 && !existsSync(`${gate}.waiting`); i++) await new Promise((r) => setTimeout(r, 10));
+    // More notes in the old file's section while the upload is in flight.
+    writeFileSync(legacy, "# api\n\n## t42\n\nmy draft\n\nnewer draft\n");
+    rmSync(gate, { force: true });
+    const up = await pending;
+    assert.equal(up.out.added, true);
+    assert.equal(linear().documents[1].content, "their notes\n\nmy draft\n");
+    // The newer draft is still the Upload source: no cache file was made over it.
+    assert.ok(!existsSync(file));
+    assert.equal(ask("docfile", { root, file: "api-t42.md", terminal: "t42", legacy: "api.md" }).out.kept.trim(), "my draft\n\nnewer draft");
+    // And the next Upload sends it, migrating it then.
+    assert.equal(ask("docupload", args).out.added, true);
+    assert.equal(linear().documents[1].content, "their notes\n\nmy draft\n\nmy draft\n\nnewer draft\n");
+    assert.match(readFileSync(file, "utf8"), /newer draft/);
   });
 });
 

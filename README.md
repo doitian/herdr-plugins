@@ -423,7 +423,8 @@ in `.agents/tasks/.doc/<name>.json` says which document and which notes that was
 are kept, and a file and document that both changed is a conflict the section says, which **Upload** settles. A cache
 that cannot be written still shows the document's notes, with the trouble said apart from Linear's. Two tasks whose
 notes files are one name (`alice/api#1` and `bob/api#1` are both `api-1.md`) share the path, and the mark says whose
-cache it is: an untouched cache of the other's is replaced, one written in since is neither shown nor written over. A
+cache it is: a cache that belongs to other notes is left where it is, neither shown nor written over, and the task reads
+its document without a file until the path is free — nothing of another task's is ever sent by its Upload. A
 Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
 document named after its project (its key's prefix when the issue carries no project name), a GitHub issue's or review's
@@ -478,7 +479,8 @@ end of the one the task has, and into a new one where the hierarchy above puts i
 the document's cache holds no notes of yours, so an Upload of it appends nothing: already there, or changed under the
 cache and left for the next read to refresh. An upload brings the file up to the whole document it went into, and a
 draft in a space's old file is carried into a file of its own, which is the document's cache from then on; a read does
-not make that file over the draft before it is sent. The title line a whole notes file opens with is not sent, since the
+not make that file over the draft before it is sent, and text saved into that draft while the upload runs leaves the
+newer text as the source, for the next Upload. The title line a whole notes file opens with is not sent, since the
 document is titled already, and neither are the blank lines at either end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes, and it
 is sent as it was written, an indented code block's own spaces and a last line's hard break included. A file holding
 nothing but its title, or only whitespace below it, has nothing to upload, and offers no Upload.
