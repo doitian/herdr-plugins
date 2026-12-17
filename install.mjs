@@ -78,19 +78,19 @@ function editKeys(add) {
 // hold a working shortcut. keys.js decides the rest, and what it wrote is recorded in KEYS_STATE.
 function editPickerKey(add) {
   const file = join(app, "keys.json");
-  if (!add && !existsSync(file)) return;
+  if (!add && !existsSync(file)) return false;
   const keys = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
-  const global = (keys.global ??= {});
   let state = {};
   try { state = JSON.parse(readFileSync(KEYS_STATE, "utf8")); } catch {}
   const { said, fallback } = add
-    ? bindPicker(global, { platform: process.platform, owned: state.picker ?? null })
-    : unbindPicker(global, { owned: state.picker ?? null });
+    ? bindPicker(keys, { platform: process.platform, owned: state.picker ?? null })
+    : unbindPicker(keys, { owned: state.picker ?? null });
   for (const line of said) console.log(`  keys: ${line}`);
-  if (!Object.keys(global).length) delete keys.global;
+  if (keys.global && !Object.keys(keys.global).length) delete keys.global;
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
   if (add && fallback) writeFileSync(KEYS_STATE, JSON.stringify({ picker: fallback }, null, 2) + "\n");
   else rmSync(KEYS_STATE, { force: true });
+  return said.length > 0;
 }
 
 function bindKeys(keys, section, wanted, add) {
@@ -355,9 +355,13 @@ for (const m of tabs ? [...mods, tabs] : mods) {
     console.log(`  ${m}: FAILED\n${(e.stderr || e.stdout || e.message).trim()}`);
   }
 }
-// ⌘P is Herdr's own picker's key, and a mod that isn't here or doesn't load must not have it.
+// ⌘P is Herdr's own picker's key, and a mod that isn't here or doesn't load must not have it — not on a first install,
+// and not after an update that replaced a copy which did load. Where an earlier install had the key, it goes back.
 if (installed.has(PICKER_MOD) && checked.has(PICKER_MOD)) editPickerKey(true);
-else if (mods.includes(PICKER_MOD)) console.log(`  keys: ${installed.has(PICKER_MOD) ? `${PICKER_MOD} didn't check` : `${PICKER_MOD} wasn't installed`}, so ${pickerKey(process.platform)} is left as it is`);
+else if (mods.includes(PICKER_MOD)) {
+  const undone = editPickerKey(false);
+  console.log(`  keys: ${installed.has(PICKER_MOD) ? `${PICKER_MOD} didn't check` : `${PICKER_MOD} wasn't installed`}, so ${undone ? "its key goes back" : `${pickerKey(process.platform)} is left as it is`}`);
+}
 
 if (args.has("--switch") && !failed) herdr("do", "layout.switch", JSON.stringify({ name: LAYOUT }));
 process.exit(failed ? 1 : 0);
