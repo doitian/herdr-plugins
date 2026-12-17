@@ -6,6 +6,8 @@
 // Notes kept in Linear documents are not files: their document is named instead (`doc`, from docs.js), and there is
 // nothing `on` a machine to do — Linear is reached from here, with this computer's key. `documents` is whether the
 // settings keep the notes in documents; off, the notes are the files they always were.
+import { docLabel } from "./docs.js";
+
 export const notesArgs = (n, { pick = true, from = null, omit = [] } = {}, documents = false) => documents && n.doc
   ? { doc: n.doc, pick: Boolean(n.prefix), omit, ...(from ? { from } : {}) }
   : n.prefix
@@ -35,9 +37,10 @@ export const promptPath = (n, cwd) => {
 
 // A task's notes as one line to paste into an agent's terminal: the file as an `@` reference. A path with a space
 // takes quotes, the `@` outside them as a prompt reads it, and the relative form takes them too. Notes kept in a
-// Linear document are no file an agent can open: the document's own address is the line, once it is known.
+// Linear document are no file an agent can open: the line is the document's own address, or its name while it has not
+// been read yet.
 export const promptOf = (n, cwd, doc = null) => {
-  if (doc?.url) return doc.url;
+  if (doc) return doc.url || docLabel(doc);
   const path = promptPath(n, cwd);
   return path.includes(" ") ? `@"${path}"` : `@${path}`;
 };

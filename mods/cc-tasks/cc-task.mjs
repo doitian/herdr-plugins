@@ -33,7 +33,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { documentsSetting, ensureNotes as ensureDocNotes, readNotes as readDocNotes } from "./docs.js";
 
 const HOME = homedir();
 const APP = process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app");
@@ -48,6 +47,10 @@ const MODEL = "haiku";
 const BUDGET = 24_000;
 // Command Center settings, as cc-sync reads them: the notes provider, and Linear's key for the documents it keeps.
 const SETTINGS = () => readJson(join(APP, "command-center.json")) ?? {};
+// The document module, loaded only where Linear's documents are used: a forwarded command is this file's source run
+// on another machine by `node --input-type=module -`, where a static import of ./docs.js would be resolved against
+// that machine's folder instead of this mod's and fail before the command runs. Nothing forwarded here loads it.
+const DOCS = () => import(new URL("./docs.js", import.meta.url).href);
 
 const run = (cmd, args, cwd) => {
   const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout: 20_000 });
@@ -371,6 +374,8 @@ function read({ agent, cwd, terminal, since }) {
 // Notes kept in a Linear document are no file of this computer's: their text comes in with the ask (`text`, as the
 // panel read it), and only the summary is read here.
 function context({ root, key, file, terminal, legacy, text }) {
+  // An agent outside a git repo has no summary kept anywhere: only the notes it was asked to summarize, if any.
+  if (!root) return { prev: null, notes: String(text ?? "").slice(0, 4000), notesFile: null };
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
   let notes = "";
   if (typeof text === "string") notes = text;
@@ -503,7 +508,9 @@ async function summarize(t) {
   if (existsSync(lock) && Date.now() - mtime(lock) < 10 * 60_000) throw new Error("A summary of this task is already being written.");
   writeAtomic(lock, String(process.pid));
   try {
-    const { prev, notes, notesFile } = at(n.on, "context", n);
+    // The notes as they are now, read here where the key is; the summary itself is kept where the repo is.
+    const text = n.doc ? await documentsText(n.doc) : undefined;
+    const { prev, notes, notesFile } = at(n.on, "context", text === undefined ? n : { ...n, text });
     const parts = Object.fromEntries(Object.entries(prev?.parts ?? {}).filter(([key]) => (t.present ?? []).includes(key)));
     const done = [], missed = [];
     for (const a of t.agents) {
@@ -681,9 +688,29 @@ async function standup(t) {
 }
 
 function clear(t) {
+  if (!t.root) return console.log("Nothing to clear.");
   const dir = join(t.root, ".agents", "tasks", ".summary");
   for (const f of [`${t.key}.json`, `${t.key}.error`]) rmSync(join(dir, f), { force: true });
   console.log("Summary cleared.");
+}
+
+// Linear's documents, with the setting that keeps the notes in them checked: what is wrong with it is said here, where
+// the notes would be, rather than a pair of wrong documents made.
+async function documentsHere() {
+  const docs = await DOCS();
+  const linear = docs.documentsSetting(SETTINGS());
+  if (!linear.on) throw new Error("Notes are files: notes.documents is off in command-center.json.");
+  if (linear.problem) throw new Error(linear.problem);
+  return { ...linear, ...docs };
+}
+
+// The notes a task keeps in a Linear document, as they are: read when they are used, so that a summary is written over
+// the notes as they stand, not over what the panel last showed.
+async function documentsText(doc) {
+  const linear = await documentsHere();
+  const found = await linear.readNotes(linear.apiKey, { doc, team: linear.team });
+  if (!found) throw new Error("The task's notes document is not in Linear: there is nothing to read.");
+  return found.content ?? "";
 }
 
 // The panel's notes, in the file a task's notes have always been, or in Linear's document when settings keep them
@@ -691,12 +718,8 @@ function clear(t) {
 // documents of its space to carry on with, which it picks one of.
 async function notes(t) {
   if (!t.doc) return console.log(JSON.stringify(ensureNotes(t)));
-  const linear = documentsSetting(SETTINGS());
-  // A document named while the settings keep the notes in files: the panel names the file instead, and one that names
-  // a document anyway is told which setting decides it.
-  if (!linear.on) throw new Error("Notes are files: notes.documents is off in command-center.json.");
-  if (linear.problem) throw new Error(linear.problem);
-  const made = await ensureDocNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null, omit: t.omit ?? [] });
+  const linear = await documentsHere();
+  const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null, omit: t.omit ?? [] });
   if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));
   const { id, title, url } = made.document;
   console.log(JSON.stringify({ doc: { id, title, url } }));
@@ -705,10 +728,8 @@ async function notes(t) {
 // The notes as Linear has them, for the panel to show: nothing is made here. {doc: {id, title, url, text}} once the task
 // has some, {doc: null} while it has none.
 async function docRead(t) {
-  const linear = documentsSetting(SETTINGS());
-  if (!linear.on) throw new Error("Notes are files: notes.documents is off in command-center.json.");
-  if (linear.problem) throw new Error(linear.problem);
-  const found = await readDocNotes(linear.apiKey, { doc: t.doc, team: linear.team });
+  const linear = await documentsHere();
+  const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
   console.log(JSON.stringify({ doc: found ? { id: found.id, title: found.title, url: found.url, text: found.content ?? "" } : null }));
 }
 

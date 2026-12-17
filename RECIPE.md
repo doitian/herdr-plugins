@@ -408,10 +408,15 @@ a summary of its agent's work.
   document under the organization's (a Jira project's name, a GitHub owner, a space's name) — and Linear's GraphQL API
   is called from here with `linear.apiKey`, read from the same settings file: shared state still carries no token.
   `notes` makes the documents as they are needed, or offers a terminal with none of its own the child documents of its
-  space and renames the one picked into place; `docread` reads one without making anything, and is what the panel shows
-  each minute and after each action. A document opens in Linear, not in the editor, and the prompt the Properties row
-  copies is the document's address. `test/fake-linear.mjs` answers these queries in the tests (`--import`ed ahead of
-  cc-task.mjs), so no test reaches the real API. Each AI job — a task's summary, a ticket draft, an agent's first message, a
+  space and renames the one picked into place — only a terminal's own, checked again by id when it is taken, since a
+  rename here is final; `docread` reads one without making anything, and is what the panel shows each minute and after
+  each action. Every lookup is filtered by title where Linear allows it and follows `pageInfo`, so a document behind an
+  organization's first page is still found. A document opens in Linear, not in the editor; the prompt the Properties row
+  copies is its address; and a summary reads it when Summarize is pressed. `./docs.js` is imported dynamically, only in
+  those handlers: a forwarded command is this file's own source run on another machine by `node --input-type=module -`,
+  where a static import of a sibling module would be resolved against that machine's folder and fail before the command
+  runs. `test/fake-linear.mjs` answers these queries in the tests (`--import`ed ahead of cc-task.mjs), pages them as
+  Linear does, and throws on any it doesn't know, so no test reaches the real API. Each AI job — a task's summary, a ticket draft, an agent's first message, a
   branch name from a task's title — is one run without tools of the agent settings' `ai` entry that names it
   (`ai.summary`, `ai.ticket`, `ai.prompt`, `ai.branch`: `claude -p --json-schema`, `pi -p --no-session --no-tools`,
   or `opencode run --archived`), Claude Code with Haiku when nothing is set.

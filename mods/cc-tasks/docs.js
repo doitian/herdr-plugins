@@ -31,17 +31,20 @@ export function documentsSetting(settings) {
 
 // The document a task's notes are in: `{ issue, title }` for a Linear issue, whose own document is its notes, else
 // `{ parent, title }`, a child document under the organization's. `item` is the task's issue, PR or review as the
-// sidebar has it; without one, `key` is the ticket a branch names, or `space` and `terminal` name an agent's own notes.
-export function docOf({ item, key, space, terminal }) {
+// sidebar has it; without one, `key` is the ticket a branch names — `provider` the tracker that key belongs to, when
+// the listed tasks say — or `space` and `terminal` name an agent's own notes.
+export function docOf({ item, key, provider, space, terminal }) {
   const id = String(item?.identifier ?? key ?? "").trim();
+  const at = String(space ?? "").trim(), own = String(terminal ?? id).trim();
   if (item?.provider === "linear") return { issue: item.identifier, title: NOTES };
-  if (item) return { parent: organization(item, id), title: id };
-  // An issue named by the branch, without the item to say which tracker it is in: its key's prefix is the team or
-  // project it belongs to, as the file's name is its key.
+  if (item) return { parent: organization(item, id), title: id || own };
+  // An issue its branch names, whose own item is gone from the list: a prefix the listed tasks call Linear's is a
+  // Linear issue, so that the notes stay the document it had while it was listed; any other prefix is its own
+  // organization's document.
+  if (provider === "linear" && id) return { issue: id, title: NOTES };
   const m = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id);
   if (m) return { parent: m[1].toUpperCase(), title: id };
-  const at = String(space ?? "").trim();
-  if (at) return { parent: at, title: String(terminal ?? id).trim() };
+  if (at) return { parent: at, title: own };
   return null;
 }
 
@@ -60,14 +63,64 @@ const prefixOf = (key) => String(key ?? "").trim().split("-")[0];
 // A document as one line names it: the issue it is in, or the organization's document it is under.
 export const docLabel = (doc) => (doc?.issue ? `${doc.issue} · ${doc.title}` : doc ? `${doc.parent} / ${doc.title}` : "");
 
+// A terminal's own document is titled with its id, as `hc ls` gives it ("t42", letters and digits after a "t"): the
+// picker offers only those, since a child named "SOL-12" is a ticket's notes and not a terminal's to take.
+export const isTerminalTitle = (title) => typeof title === "string" && /^t[0-9a-z]+$/.test(title);
+
 // One document's fields. `content` is the Markdown the notes read as, `null` for one made empty.
 const FIELDS = "id title url content createdAt updatedAt trashed archivedAt parentDocument { id title } issue { identifier }";
 // A document Linear keeps but the notes are not in: one deleted here, or archived. A document's own trash is its
 // `trashed` flag.
 const live = (doc) => doc && !doc.trashed && !doc.archivedAt;
 // The oldest of the documents a title matches: Linear allows two documents to share a title, and the notes are the one
-// that was made first, so that a second panel reading the same task finds the same document as the first.
+// that was made first, so that every path — reading, opening, making — finds the same document.
 const oldest = (docs) => (docs ?? []).filter(live).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0] ?? null;
+
+const PAGE = 100;
+const PAGES = 50;
+
+// One connection's documents, a page at a time, until Linear says there are no more: an organization with more notes
+// than one page must still find a document that exists, or Open would make a second one. `list` reads the connection
+// out of the answer, which is an issue's for a query that asks through one.
+async function pages(apiKey, query, variables, list = (data) => data.documents) {
+  const nodes = [];
+  let after = null;
+  for (let page = 0; page < PAGES; page++) {
+    const data = await gql(apiKey, query, { ...variables, first: PAGE, after });
+    const found = list(data);
+    nodes.push(...(found?.nodes ?? []));
+    if (!found?.pageInfo?.hasNextPage || !found.pageInfo.endCursor) break;
+    after = found.pageInfo.endCursor;
+  }
+  return nodes;
+}
+
+const CHILD = `query($parent: ID!, $first: Int, $after: String) {
+  documents(first: $first, after: $after, filter: { parentDocument: { id: { eq: $parent } } }) {
+    nodes { ${FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const CHILD_TITLED = `query($parent: ID!, $title: String!, $first: Int, $after: String) {
+  documents(first: $first, after: $after, filter: { parentDocument: { id: { eq: $parent } }, title: { eq: $title } }) {
+    nodes { ${FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const TEAM_TITLED = `query($key: String!, $title: String!, $first: Int, $after: String) {
+  documents(first: $first, after: $after, filter: { team: { key: { eq: $key } }, title: { eq: $title } }) {
+    nodes { ${FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
+const ISSUE_TITLED = `query($issue: String!, $title: String!, $first: Int, $after: String) {
+  issue(id: $issue) {
+    documents(first: $first, after: $after, filter: { title: { eq: $title } }) {
+      nodes { ${FIELDS} }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
 
 // Linear's API, with the same retry cc-sync's reads make: a read that never got an answer ("error sending request") is
 // sent again, twice at most, where a write may have landed. Linear's own words come back as the error, so that a team,
@@ -99,25 +152,29 @@ export async function findTeam(apiKey, key) {
 // The organization's document in a team: the one of that title at the top of the team's documents, and null when the
 // team has none.
 export async function rootDocument(apiKey, { team, title }) {
-  const data = await gql(apiKey, `query($key: String!, $title: String!) {
-    documents(first: 50, filter: { team: { key: { eq: $key } }, title: { eq: $title } }) { nodes { ${FIELDS} } }
-  }`, { key: team, title });
-  return oldest((data.documents?.nodes ?? []).filter((n) => !n.parentDocument && n.title === title));
+  const nodes = await pages(apiKey, TEAM_TITLED, { key: team, title });
+  return oldest(nodes.filter((n) => !n.parentDocument && n.title === title));
 }
 
-// The documents under one, of which the notes are one named as the notes file is.
-export async function childDocuments(apiKey, parentId) {
-  const data = await gql(apiKey, `query($parent: ID!) {
-    documents(first: 250, filter: { parentDocument: { id: { eq: $parent } } }) { nodes { ${FIELDS} } }
-  }`, { parent: parentId });
-  return (data.documents?.nodes ?? []).filter(live);
+// The notes' own document under a parent, by its title: the oldest of the documents that title matches, as every path
+// chooses it.
+export async function childDocument(apiKey, { parent, title }) {
+  return oldest((await pages(apiKey, CHILD_TITLED, { parent, title })).filter((n) => n.title === title));
 }
 
-// The document titled `title` in an issue: the notes, and null while the issue has none.
+// The documents under one, of which a terminal's own is one: what the picker offers, and all of them a page at a time.
+export async function childDocuments(apiKey, parent) {
+  return (await pages(apiKey, CHILD, { parent })).filter(live);
+}
+
+// The document titled `title` in an issue: the notes, and null while the issue has none. An issue Linear doesn't have
+// is an error rather than no notes, so that a task whose issue went says so.
 export async function issueDocument(apiKey, { issue, title }) {
-  const data = await gql(apiKey, `query($issue: String!) { issue(id: $issue) { documents(first: 50) { nodes { ${FIELDS} } } } }`, { issue });
-  if (!data.issue) throw new Error(`Linear doesn't have the issue ${issue} this task's notes belong to.`);
-  return oldest((data.issue.documents?.nodes ?? []).filter((n) => n.title === title));
+  const nodes = await pages(apiKey, ISSUE_TITLED, { issue, title }, (data) => {
+    if (!data.issue) throw new Error(`Linear doesn't have the issue ${issue} this task's notes belong to.`);
+    return data.issue.documents;
+  });
+  return oldest(nodes.filter((n) => n.title === title));
 }
 
 export async function createDocument(apiKey, { title, content = "", teamId, parentId, issueId }) {
@@ -143,7 +200,7 @@ export async function readNotes(apiKey, { doc, team: key }) {
   const team = await findTeam(apiKey, key);
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
   if (!parent) return null;
-  return oldest((await childDocuments(apiKey, parent.id)).filter((n) => n.title === doc.title));
+  return childDocument(apiKey, { parent: parent.id, title: doc.title });
 }
 
 // The document the notes are in, making the organization's document and the notes' child as they are needed. An agent
@@ -159,20 +216,34 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
   const team = await findTeam(apiKey, key);
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
-  const kids = await childDocuments(apiKey, parent.id);
-  // A document picked takes this terminal's title; one that went meanwhile is made afresh, as a file would be.
-  const picked = from ? kids.find((n) => n.id === from) : null;
-  if (picked) return { document: picked.title === doc.title ? picked : await updateDocument(apiKey, picked.id, { title: doc.title }) };
-  const found = kids.find((n) => n.title === doc.title);
+  // A picked document takes this terminal's title, if it is still one to take: it must still be under this parent, be
+  // a terminal's own, and not one another agent of the space works in. Anything renamed from here is renamed for good,
+  // so the answer is checked where it arrives, against the documents as they are now, not only where it was offered.
+  if (from) {
+    const kids = await childDocuments(apiKey, parent.id), picked = kids.find((n) => n.id === from);
+    if (!picked || !isTerminalTitle(picked.title) || (omit ?? []).includes(picked.title))
+      throw new Error(`The document to carry on with is no longer one of this space's terminal notes (${picked?.title ?? from}): Open notes offers them again.`);
+    // This terminal's own that appeared meanwhile is its notes already: the one it picked is left as it was.
+    return { document: kids.find((n) => n.title === doc.title) ?? await updateDocument(apiKey, picked.id, { title: doc.title }) };
+  }
+  const found = await childDocument(apiKey, { parent: parent.id, title: doc.title });
   if (found) return { document: found };
   // The documents of its space are asked for once: one that was answered with creates the terminal's own.
-  if (pick && !from) {
-    // The one written last first, as the files it offers are: Linear sorts the documents it lists by nothing the panel
-    // can use.
-    const offers = kids.filter((n) => !(omit ?? []).includes(n.title))
+  if (pick) {
+    const offers = (await childDocuments(apiKey, parent.id))
+      .filter((n) => isTerminalTitle(n.title) && !(omit ?? []).includes(n.title))
       .sort((a, b) => String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")))
       .map((n) => ({ id: n.id, title: n.title, updatedAt: n.updatedAt }));
     if (offers.length) return { offers };
   }
   return { document: await createDocument(apiKey, { title: doc.title, teamId: team.id, parentId: parent.id }) };
+}
+
+// What the panel keeps after reading a document: `raw` is the document's Markdown, or null for the notes it last had
+// (a read that failed), `url` its address, and `gone` says the document the panel knew is no longer in Linear. A
+// document cleared in Linear reads as no notes at all, which is not a document that went.
+export function readState(had, read) {
+  if (read?.error) return { raw: had?.raw ?? null, url: had?.url ?? null, error: read.error, gone: false };
+  if (!read) return { raw: "", url: null, error: null, gone: Boolean(had?.url) };
+  return { raw: read.text ?? "", url: read.url ?? null, error: null, gone: false };
 }

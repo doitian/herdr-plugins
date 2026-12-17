@@ -4,7 +4,7 @@
 // so that nothing here reaches the real one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +37,31 @@ function withApp(settings, state, fn) {
     return fn({ ask, root, file, doc, linear: () => JSON.parse(readFileSync(join(dir, "linear.json"), "utf8")) });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+
+// A command sent to another machine runs this file's source through `node --input-type=module -` in a folder that has no
+// mod in it: every module cc-task.mjs itself imports statically has to be there, so the Linear documents module is
+// loaded only where documents are used. This is that loader, with file notes selected.
+test("a command forwarded to another machine runs from its own source, with no mod folder beside it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-forward-"));
+  try {
+    const root = join(dir, "repo");
+    mkdirSync(join(root, ".agents", "tasks"), { recursive: true });
+    writeFileSync(join(root, ".agents", "tasks", "A-1.md"), "# A-1: one\n\nthe notes\n");
+    const source = readFileSync(SCRIPT, "utf8");
+    const ask = (command, arg) => spawnSync(process.execPath, ["--input-type=module", "-", command, JSON.stringify(arg)],
+      { input: source, cwd: dir, encoding: "utf8", env: { ...process.env, HERDR_APP_HOME: join(dir, "app") } });
+    // The data commands Summarize and Standup run on the machine the repo is on, and `notes` and `clear` as it takes
+    // them with `on: null`: all of them are this source on stdin, and none may need the mod's folder.
+    const read = ask("context", { root, key: "A-1", file: "A-1.md" });
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(JSON.parse(read.stdout.trim().split("\n").pop()).notes, "# A-1: one\n\nthe notes\n");
+    const notes = ask("notes", { root, file: "A-2.md", heading: "A-2: two", on: null });
+    assert.equal(notes.status, 0, notes.stderr);
+    assert.equal(JSON.parse(notes.stdout.trim().split("\n").pop()).file, join(root, ".agents", "tasks", "A-2.md"));
+    const cleared = ask("clear", { root, key: "A-1", on: null });
+    assert.equal(cleared.status, 0, cleared.stderr);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 // Nothing is asked of Linear while the notes are files: the file is made, as it always was.
 test("notes are files, and Linear is not asked, until the settings keep them in documents", () => {
@@ -107,6 +132,17 @@ test("docread shows the notes the task's document holds, and makes nothing", () 
     // A task whose organization's document was never made has no notes, and nothing is made to read nothing.
     assert.deepEqual(ask("docread", { doc: { parent: "Tickets", title: "SOL-12" } }).out, { doc: null });
     assert.equal(linear().documents.length, 2);
+  });
+});
+
+// Summarize reads the document as it runs, not what the panel last showed: a document it can't read stops it before any
+// AI run, with Linear's words, rather than summarizing against no notes.
+test("summarize reads the task's document itself, and a read that fails stops it", () => {
+  withApp(LIN_DOCS, { ...TEAM, teams: [] }, ({ ask, root }) => {
+    const said = ask("summarize", { notes: { root, key: "SOL-12", file: "SOL-12.md", doc: { parent: "Solopreneur", title: "SOL-12" } },
+      title: "SOL-12", present: ["t1"], agents: [{ key: "t1", label: "one", agent: "claude-code", cwd: root, on: null }] });
+    assert.equal(said.code, 1);
+    assert.match(said.said, /no team with the key "SOL"/);
   });
 });
 

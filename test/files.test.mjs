@@ -113,12 +113,14 @@ test("a UNC root's server and folders are read without case too", () => {
   assert.equal(promptPath(unc, "//server/share/Repo-old"), "//Server/Share/Repo/.agents/tasks/SC-15153.md");
 });
 
-// Notes kept in a document are no file an agent can open: the line is the document's own address, once it is known.
-test("a document is pasted as its address, and a file as the @ reference it always was", () => {
-  assert.equal(promptOf(NOTE, null, { url: "https://linear.app/doitian/document/notes-1" }), "https://linear.app/doitian/document/notes-1");
+// Notes kept in a document are no file an agent can open: the line is the document's own address, or its name while it
+// has not been read yet, so that what is copied is never a path to a file that does not exist.
+test("a document is pasted as its address or its name, and a file as the @ reference it always was", () => {
+  assert.equal(promptOf(NOTE, null, { url: "https://linear.app/doitian/document/notes-1", parent: "api", title: "t42" }),
+    "https://linear.app/doitian/document/notes-1");
+  assert.equal(promptOf(NOTE, null, { parent: "api", title: "t42" }), "api / t42");
+  assert.equal(promptOf(NOTE, null, { issue: "SOL-43", title: "notes" }), "SOL-43 · notes");
   assert.equal(promptOf(NOTE, "/Users/me/repo", null), "@.agents/tasks/SC-15153.md");
-  // A document that has not been read yet has no address: the file's line is what is left to copy.
-  assert.equal(promptOf(NOTE, null, {}), "@/Users/me/repo/.agents/tasks/SC-15153.md");
 });
 
 // A relative path is a path like any other: a space in it takes the quotes, and the `@` stays outside them.
