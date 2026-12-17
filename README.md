@@ -401,8 +401,9 @@ another agent's, and the same file read from another computer names the terminal
 out of its name: it is in one machine's checkout, and a file made before is still found by the terminal that made it;
 the document's title, which the machines share, is where the machine goes (below). A file an older GitHub naming rule
 made (`api-1.md` for both owners, which can be exactly a new owner-qualified name) is left where it is: its generated
-title line says whose it is, so one naming another task is not shown, uploaded, or opened by **Open notes**, one naming
-this task is its own (shown from disk at once), and one that says neither is not used until you **Keep this file** as
+title line says whose it is, so one naming another task is not shown, uploaded, opened by **Open notes**, summarized,
+or copied as the notes reference the Properties row gives, one naming this task is its own (shown from disk at once),
+and one that says neither is not used until you **Keep this file** as
 this task's own — the file it showed, not one written since. A resumed agent is a new
 terminal, so it starts with notes of its own: while its file is not there, Open notes offers the other note files of
 its space, the one written last first, and the one you pick is renamed for this terminal, its title with it. A file

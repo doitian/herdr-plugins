@@ -586,6 +586,21 @@ test("a draft saved during its upload is not shadowed by the migrated cache", as
   });
 });
 
+// A summary reads the notes of the file for this task, and an old naming rule's file for another task at the same
+// path is no notes of this task's: it contributes nothing, and the summary points at no file.
+test("a summary reads no notes from another task's old-rule file", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    wrote(root, "alice-api-1.md", "# bob/alice-api#1: Bob's thing\n\nbob's draft\n");
+    wrote(root, "bob-alice-api-1.md", "# bob/alice-api#1: t\n\nbob's notes\n");
+    const alice = ask("context", { root, key: "api-1", file: "alice-api-1.md", github: "alice/api#1", on: null }).out;
+    assert.deepEqual([alice.notes, alice.notesFile], ["", null]);
+    // This task's own file is read as notes, and named for the summary.
+    const bob = ask("context", { root, key: "api-1", file: "bob-alice-api-1.md", github: "bob/alice-api#1", on: null }).out;
+    assert.equal(bob.notes, "# bob/alice-api#1: t\n\nbob's notes\n");
+    assert.equal(bob.notesFile, join(root, ".agents", "tasks", "bob-alice-api-1.md"));
+  });
+});
+
 // Summarize reads the document as it runs, not what the panel last showed: a document it can't read stops it before any
 // AI run, with Linear's words, rather than summarizing against no notes.
 test("summarize reads the task's document itself, and a read that fails stops it", () => {

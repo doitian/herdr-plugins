@@ -521,14 +521,19 @@ function read({ agent, cwd, terminal, since }) {
 // terminal that has no notes file of its own yet keeps them where its space's old one kept them, which is what is read.
 // Notes kept in a Linear document are no file of this computer's: their text comes in with the ask (`text`, as the
 // panel read it), and only the summary is read here.
-function context({ root, key, file, terminal, legacy, text }) {
+function context({ root, key, file, terminal, legacy, github, text }) {
   // An agent outside a git repo has no summary kept anywhere: only the notes it was asked to summarize, if any.
   if (!root) return { prev: null, notes: String(text ?? "").slice(0, 4000), notesFile: null };
-  const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  let notes = "";
+  const dir = join(root, ".agents", "tasks");
+  let notes = "", notesFile = join(dir, file);
   if (typeof text === "string") notes = text;
-  else if (existsSync(notesFile)) notes = readFileSync(notesFile, "utf8");
-  else if (terminal && legacy) notes = keptNotes(join(dir, legacy), terminal);
+  else if (existsSync(notesFile)) {
+    const held = readFileSync(notesFile, "utf8");
+    // The owner-qualified path can hold the old naming rule's file for another task: it is no notes of this task's to
+    // summarize, and there is no file for a summary to point at.
+    if (unmarkedKind(held, github) === "foreign") notesFile = null;
+    else notes = held;
+  } else if (terminal && legacy) notes = keptNotes(join(dir, legacy), terminal);
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 

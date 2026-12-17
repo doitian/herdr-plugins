@@ -60,10 +60,11 @@ export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had)
 
 // The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
 // the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
-// different documents — else the file's, as it always was.
+// different documents — else the file's own name, which carries the owner for a GitHub task: the key stayed `api-1` for
+// the summary's sake, and the files are what tell the two tasks apart.
 export const notesCacheId = (n, documents = false, team = "") => documents && n.doc
   ? `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
-  : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.key}`;
+  : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.file ?? n.key}`;
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead agent
 // works in, so it is keyed by that file — its root and machine — and separately from the notes, whose notes kept in a
@@ -106,11 +107,13 @@ export const promptOf = (n, cwd, doc = null) => {
 // row's click creates the document rather than copying the prompt. A document that cannot be named at all (an agent on
 // no task and no notes.machine) says so at the row, and its click reports what to set; files are named as the prompt
 // spells them, and copy as they always did: a file is made by the editor that opens it, not by this row.
-export const notesRow = (n, cwd, { documents = false, missing = false, url = null } = {}) => (documents && n.doc?.problem
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null, foreign = false } = {}) => (documents && n.doc?.problem
   ? { value: "Set notes.machine", makes: true }
   : documents && missing
     ? { value: "Create in Linear", makes: true }
-    : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+    : foreign && !documents
+      ? { value: "Another task's file here", makes: false, foreign: true }
+      : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
 
 // A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
 // checkout's basename with whatever whitespace the folder has, so both sides compare the same way.

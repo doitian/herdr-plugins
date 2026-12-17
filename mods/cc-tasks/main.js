@@ -667,6 +667,12 @@ export default class Tasks extends View {
   // this app's own: pasting happens there, not through a shell here or on another computer. Notes kept in a Linear
   // document are pasted as the document's address, or its name until there is an address to paste.
   copyPrompt(n, cx) {
+    // A file the panel will not open as this task's — the old naming rule's file for another task at the same
+    // owner-qualified path — is not a prompt to hand an agent.
+    if (!docOn() && this.files[filesId(n)]?.legacy) {
+      this.say(cx, n, "The file at this path was made for another task by the naming rule this change replaces: there is no prompt to copy from it.", { error: true, command: "prompt" });
+      return;
+    }
     const doc = docOn() && n.doc ? { ...n.doc, url: this.files[filesId(n)]?.url ?? null } : null;
     cx.write_to_clipboard(promptOf(n, focusedCwd(), doc));
     this.say(cx, n, "Copied the prompt.", { command: "prompt" });
@@ -1788,7 +1794,10 @@ export default class Tasks extends View {
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
     // The row under Properties that names the notes, and whether its click makes the document (Linear has none yet).
-    const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null }) : null;
+    // A file the panel refuses to open as this task's (an old naming rule's file for another task) is no reference to
+    // copy either.
+    const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null,
+      foreign: Boolean(files?.legacy) }) : null;
     const making = busy === "create", uploading = busy === "docupload", keeping = busy === "docclaim";
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.
     const canSum = Boolean(n?.root);
@@ -1962,7 +1971,7 @@ export default class Tasks extends View {
       // The notes: the document's own address, or — while Linear has no document for them — the action that makes one.
       // A file's notes are the line the prompt spells, from this terminal's folder while it is inside it.
       n && ["Notes", making ? "Creating in Linear…" : row.value, null,
-        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : (cx) => this.copyPrompt(n, cx),
+        row.makes ? (busy ? null : (cx) => this.createNotes(cx, n)) : row.foreign ? null : (cx) => this.copyPrompt(n, cx),
         rowSaid, row.makes ? "Create the notes document in Linear" : "Copy the prompt"],
     ].filter(Boolean);
 
@@ -2055,7 +2064,8 @@ export default class Tasks extends View {
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length || !canSum ? null
-          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine,
+          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, terminal: n.terminal, legacy: n.legacy,
+            github: n.github, on: n.machine,
             // Notes kept in a Linear document are read when the summary is written, not taken from what the panel shows.
             ...(docs ? { doc: n.doc } : {}) },
             title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
