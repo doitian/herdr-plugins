@@ -251,13 +251,15 @@ const endTrimmed = (text) => text.replace(/\n(?:[ \t]*\n)*[ \t]*$/, "");
 // false). A text holding nothing else is nothing to upload.
 export const uploadBody = (text, { title = true } = {}) => {
   const md = String(text ?? "").replace(/\r\n?/g, "\n");
-  return endTrimmed((title ? md.replace(/^# [^\n]*\n?/, "") : md).replace(/^(?:[ \t]*\n)+/, ""));
+  const body = endTrimmed((title ? md.replace(/^# [^\n]*\n?/, "") : md).replace(/^(?:[ \t]*\n)+/, ""));
+  // Whitespace that is left is no notes, however it is spelled: a file whose title is followed by spaces and a tab alone.
+  return body.trim() ? body : "";
 };
 
-// A text as an upload compares it: LF line endings, no blank lines or line endings at its end, and no spaces after its
-// last line, which are what Linear adds or leaves off on its own. Everything else is compared as written — two spaces
-// before a line's end are Markdown's hard break, and a difference.
-const shaped = (text) => endTrimmed(String(text ?? "").replace(/\r\n?/g, "\n")).replace(/[ \t]+$/, "");
+// A text as an upload compares it: LF line endings, and the blank lines and line endings Linear adds or leaves off at its
+// end. Nothing of its last line is touched, so two trailing spaces — Markdown's hard break, and what an indented code
+// block's last line may carry — are a difference, as are the same inside it.
+const shaped = (text) => endTrimmed(String(text ?? "").replace(/\r\n?/g, "\n"));
 
 // Whether a document already ends with these notes: an upload of a file nobody changed adds nothing a second time, where
 // the user asked only that a local file's notes be appended to the ends of the documents that have them. They have to

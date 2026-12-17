@@ -241,6 +241,9 @@ test("an upload's text is the notes file without its title, its CRLF and the bla
   // Lines end in LF and nothing of the last line goes with the blank lines after it: the two spaces an indented code
   // block's last line ends with are Markdown's hard break.
   assert.equal(uploadBody("body\r\n\r\n    code  \r\n"), "body\n\n    code  ");
+  // Whitespace left after the title is no notes, however it is spelled.
+  for (const text of ["# X\n\n \t", "# X\n   ", "# X\n\n\n  \n\t\n"])
+    assert.equal(uploadBody(text), "", JSON.stringify(text));
 });
 
 // A section of a space's old file has no title line of its own — the heading that named it was cut off with the
@@ -267,8 +270,14 @@ test("an upload is appended after one blank line, its last line left as it was",
 test("the same notes are not appended twice", () => {
   assert.ok(alreadyUploaded("earlier\n\nbody\n", "body"));
   assert.ok(alreadyUploaded("body", "body"));
-  // What Linear leaves off the end of a document is no difference: blank lines, line endings, spaces after them.
-  assert.ok(alreadyUploaded("earlier\n\n\r\nbody   \n\n", "body"));
+  // What Linear leaves off the end of a document is no difference: blank lines and line endings.
+  assert.ok(alreadyUploaded("earlier\n\nbody\n\n\n", "body"));
+  assert.ok(alreadyUploaded("earlier\n\n\nbody\r\n", "body"));
+  // Spaces after the last line are: an indented code block's own trailing spaces are part of the notes, so the same
+  // code without them is other notes.
+  assert.ok(alreadyUploaded("Example:\n\n    exact code  \n", "Example:\n\n    exact code  "));
+  assert.ok(!alreadyUploaded("Example:\n\n    exact code\n", "Example:\n\n    exact code  "));
+  assert.ok(!alreadyUploaded("earlier\n\nbody \n", "body"));
   assert.ok(!alreadyUploaded("earlier\n\nbody\n\nmore\n", "body"));
   // A line boundary is not the append boundary: these notes begin a paragraph of their own, after a blank line.
   assert.ok(!alreadyUploaded("Previously reviewed:\nship Friday\n", "ship Friday"));

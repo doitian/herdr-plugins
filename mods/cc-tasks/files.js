@@ -23,6 +23,14 @@ export const notesArgs = (n, { pick = true, from = null, fromTitle = null, omit 
         ...(from ? { from } : {}), on: n.machine ?? null }
       : { root: n.root, file: n.file, heading: n.heading, on: n.machine ?? null };
 
+// Whether the notes the panel kept are the ones a read would show, so that the read can be skipped: the same provider — a
+// file's notes read while the settings moved them into documents are not the document's — read from the same place. The
+// place is the document's alone (`src`, the machine and path its local file would be at, main.js's localSrc): a lead
+// agent that moves to another checkout or machine, or arrives on an issue that had none, is another place to look, while
+// a file's notes are where the task's key says they are.
+export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had) && !had.stale
+  && Boolean(had.doc) === Boolean(doc) && (!doc || had.src === src);
+
 // The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
 // the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
 // different documents — else the file's, as it always was.

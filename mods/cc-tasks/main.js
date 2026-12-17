@@ -20,7 +20,7 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer } from "./files.js";
+import { notesArgs, clearArgs, promptOf, notesRow, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached } from "./files.js";
 import { docLabel, readState, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -182,15 +182,18 @@ const docOn = () => Boolean(shared("cc.settings")?.notes?.documents?.enabled);
 const docTeam = () => String(shared("cc.settings")?.notes?.documents?.team ?? "").trim();
 
 // The notes a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own:
-// the cut `cc-task.mjs` makes (`keptNotes`), which the panel reads for itself so that a terminal's notes show before
-// its file is made. A section runs to the next terminal's heading rather than to the next heading: a heading of the
-// notes' own stays in them, unless it is spelled like a terminal's.
-const keptNotes = (text, terminal) => {
+// the cut `cc-task.mjs` makes (`keptSection`), which the panel reads for itself so that a terminal's notes show before
+// its file is made, and an upload sends. A section runs to the next terminal's heading rather than to the next heading:
+// a heading of the notes' own stays in them, unless it is spelled like a terminal's. A copy of the notes is trimmed at
+// both ends; an upload takes the section as it was written, so that a heading's or a code block's own leading spaces and
+// a last line's hard break survive it.
+const keptSection = (text, terminal) => {
   const lines = text.split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
   if (at < 0) return "";
   const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && /^t[0-9a-z]+$/.test(l.trimEnd().slice(3)));
-  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
+  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n");
 };
+const keptNotes = (text, terminal) => keptSection(text, terminal).trim();
 
 function setStage(key, stage, live) {
   setShared("cc.stage", nextStage(shared("cc.stage"), key, stage, live, Date.now()));
@@ -539,7 +542,7 @@ export default class Tasks extends View {
     // this task's notes now, and the read below is the one that shows them.
     this.tookMade(cx, n);
     const id = filesId(n), on = n.machine ?? null, had = this.files[id], src = doc ? localSrc(n) : "";
-    if (had && !had.stale && Boolean(had.doc) === Boolean(doc) && had.src === src) return had;
+    if (notesCached(had, { doc: Boolean(doc), src })) return had;
     const read = opened(this.reads, id);
     // Where the local file is read from can move under the document's identity: what was read there says nothing of what
     // this place holds, so it is dropped until the read below answers rather than offering an upload of another file.
@@ -560,9 +563,9 @@ export default class Tasks extends View {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
         const old = md === null && n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-        next = { dir, on, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
+        next = { dir, on, src, notes: notesBody(old === null ? md : keptNotes(old, n.terminal)) };
       } else {
-        next = { dir, on, notes: "" };
+        next = { dir, on, src, notes: "" };
       }
       // An answer that arrives after a later read was opened, or after a write opened one of its own, is not the notes
       // as they are: a read that saw no document may not put the row's Create back over the document made since.
@@ -616,7 +619,7 @@ export default class Tasks extends View {
     const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
     if (md !== null) return { text: md, title: true };
     const old = n.legacy && n.terminal ? await readTextFile(`${dir}/${n.legacy}`, { on }).catch(() => null) : null;
-    return old === null ? null : { text: keptNotes(old, n.terminal), title: false };
+    return old === null ? null : { text: keptSection(old, n.terminal), title: false };
   }
 
   // The notes as a line to paste into an agent's terminal, which is where the task's work is done. The clipboard is

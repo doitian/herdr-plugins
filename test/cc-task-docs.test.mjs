@@ -296,6 +296,11 @@ test("an upload reads the notes a space's old file kept for the terminal", () =>
     assert.equal(content("t8"), "# Release caveat\n\nBody\n");
     assert.equal(section("t9", "t9").out.added, true);
     assert.equal(content("t9"), "# Only a heading\n");
+    // A section is sent as it was written, not trimmed first: an indented code block keeps its four spaces and the hard
+    // break its last line ends with.
+    wrote(root, "pages.md", "## t42\n\n    exact code  \n\n## t7\n\nnot mine\n");
+    assert.equal(ask("docupload", { doc: { parent: "api", title: "t10" }, root, file: "api-t10.md", terminal: "t42", legacy: "pages.md", on: null }).out.added, true);
+    assert.equal(content("t10"), "    exact code  \n");
     assert.ok(!existsSync(join(root, ".agents", "tasks", "api-t42.md")));
   });
 });

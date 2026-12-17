@@ -447,12 +447,15 @@ files again, and the documents stay in Linear. While its notes file is still the
 kept for the terminal — the Notes section offers **Upload**, which sends those notes into the document: appended to the
 end of the one the task has, and into a new one where the hierarchy above puts it when it has none. The title line a
 whole notes file opens with is not sent, since the document is titled already, and neither are the blank lines at either
-end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes. A file
-holding nothing but its title has nothing to upload, and offers no Upload.
+end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes, and it
+is sent as it was written, an indented code block's own spaces and a last line's hard break included. A file holding
+nothing but its title, or only whitespace below it, has nothing to upload, and offers no Upload.
 A blank line separates the notes from what the document held, and the document's last line is left as it was written. A
 second click with a file nobody changed adds nothing — the document already ends with those notes, standing on their own
 after a blank line, so a paragraph that merely ends in the same words has not got them — and a repeat therefore does not
-append the same text twice; a file edited since is appended as it now reads. The file is left where it is, with the
+append the same text twice; a file edited since is appended as it now reads. The notes are compared as they were written,
+a line's own trailing spaces included: only the blank lines and line endings Linear leaves off the end of a document are
+no difference. The file is left where it is, with the
 document holding its notes from then on. What it did is said under the notes, where the action is — the section opens
 itself when it was folded away — as uploaded, nothing to upload, or what Linear or the setting got wrong. A new
 document carries its notes in the same request that makes it, and an append is one write, so a failed upload leaves no

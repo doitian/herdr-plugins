@@ -184,19 +184,25 @@ function notesText({ root, file, terminal, legacy }) {
   if (!root) return { text: "", title: true };
   const dir = join(root, ".agents", "tasks"), path = join(dir, file);
   if (isFile(path)) return { text: readFileSync(path, "utf8"), title: true };
-  return { text: terminal && legacy ? keptNotes(join(dir, legacy), terminal) : "", title: false };
+  return { text: terminal && legacy ? keptSection(join(dir, legacy), terminal) : "", title: false };
 }
 
-// What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own: that
-// section's text without its heading, and nothing when there is no such section. It runs to the next terminal's
-// heading rather than to the next heading, so a heading of the notes' own stays in them, and a heading of theirs that
-// is spelled like a terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
-function keptNotes(file, terminal) {
+// What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own, exactly
+// as it was written: the section's text without its heading, its blank lines and its own leading spaces included, and
+// nothing when there is no such section. An upload sends this as it is, and trims only the blank lines at its ends,
+// where the copy of a file's notes and a summary's text take it trimmed. It runs to the next terminal's heading rather
+// than to the next heading, so a heading of the notes' own stays in them, and a heading of theirs that is spelled like a
+// terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
+function keptSection(file, terminal) {
   if (!isFile(file)) return "";
   const lines = readFileSync(file, "utf8").split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
   if (at < 0) return "";
   const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && TERMINAL.test(l.trimEnd().slice(3)));
-  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n").trim();
+  return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n");
+}
+
+function keptNotes(file, terminal) {
+  return keptSection(file, terminal).trim();
 }
 
 // Whether a process was started in that Herdr terminal, to tell apart two agents in one folder.
@@ -393,7 +399,10 @@ function context({ root, key, file, terminal, legacy, text }) {
   // An agent outside a git repo has no summary kept anywhere: only the notes it was asked to summarize, if any.
   if (!root) return { prev: null, notes: String(text ?? "").slice(0, 4000), notesFile: null };
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  const notes = typeof text === "string" ? text : notesText({ root, file, terminal, legacy }).text;
+  let notes = "";
+  if (typeof text === "string") notes = text;
+  else if (existsSync(notesFile)) notes = readFileSync(notesFile, "utf8");
+  else if (terminal && legacy) notes = keptNotes(join(dir, legacy), terminal);
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
