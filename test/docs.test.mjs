@@ -90,6 +90,11 @@ test("an agent on no task with no notes.machine says what to set, and asks Linea
   const broken = docOf({ space: "api", terminal: "t42" });
   assert.deepEqual(broken, { parent: "api", title: "t42", problem: NO_MACHINE });
   assert.match(NO_MACHINE, /notes\.machine/);
+  // A name that is not a string is no name: settings normalization leaves a false or an object alone, and it must not
+  // become "false" or "[object Object]" in a title two machines could then share.
+  for (const machine of [false, true, 42, {}, [], null]) {
+    assert.deepEqual(docOf({ space: "api", terminal: "t42", notes: { machine } }), broken, JSON.stringify(machine));
+  }
   const api = linear();
   try {
     await assert.rejects(ensureNotes("key", { doc: broken, team: "SOL" }), /notes\.machine/);

@@ -67,14 +67,15 @@ export const NO_MACHINE = "An agent on no task names its notes document after it
 // break, cannot name a document: what set it says which, where the notes are.
 const badMachine = (name) => `The machine name "${name}" cannot title a notes document: notes.machine, or the canonical name notes.machines gives a machine, is the part before the terminal's id and cannot contain a / or a line break.`;
 
-// The name a machine goes by in its terminals' notes documents: this computer's, as settings' notes.machine gives it,
-// and another machine's, as settings' notes.machines renames the hc name it is seen by into its canonical one — two
-// names can be one machine, as d7l and d7r both presented as d7l — or else the hc name itself. The map is one way: a
-// name it gives is the title's, and is not looked up again, and only a name of its own that is a string counts. Empty
-// when this computer has no name, which is no name to put before a terminal's id.
+// The name a machine goes by in its terminals' notes documents: this computer's, as settings' notes.machine gives it when
+// that is a string, and another machine's, as settings' notes.machines renames the hc name it is seen by into its
+// canonical one — two names can be one machine, as d7l and d7r both presented as d7l — or else the hc name itself. The
+// map is one way: a name it gives is the title's, and is not looked up again, and only a name of its own that is a string
+// counts. Empty when this computer has no name, which is no name to put before a terminal's id: a false or an object is
+// no name either, and says so rather than becoming "false" or "[object Object]" in a title.
 export function nameOfMachine(notes, machine = null) {
   const seen = String(machine ?? "").trim();
-  if (!seen) return String(notes?.machine ?? "").trim();
+  if (!seen) return typeof notes?.machine === "string" ? notes.machine.trim() : "";
   const map = notes?.machines, named = map && typeof map === "object" && Object.hasOwn(map, seen) ? map[seen] : null;
   return (typeof named === "string" ? named.trim() : "") || seen;
 }
