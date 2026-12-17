@@ -153,14 +153,8 @@ function cycleTasks(cx) {
   cx?.notify?.();
 }
 
-// A terminal's own section of the space's notes file ("## <terminal>"), or the whole file for an issue's notes,
-// without its title.
-function notesSection(text, section) {
-  if (!text) return "";
-  if (!section) return text.replace(/^# .*\n?/, "").trim();
-  const part = text.split(/\n(?=## )/).find((p) => p.startsWith(`## ${section}\n`));
-  return (part ? part.slice(`## ${section}`.length) : "").trim();
-}
+// A task's notes without their title: what the Notes section shows.
+const notesBody = (text) => (text ? text.replace(/^# .*\n?/, "").trim() : "");
 
 function setStage(key, stage, live) {
   setShared("cc.stage", nextStage(shared("cc.stage"), key, stage, live, Date.now()));
@@ -205,7 +199,7 @@ const createFor = (task) => {
   const agent = task.notes?.agent ?? task.agents[0];
   const n = task.notes;
   return { address: agent.address, terminal: terminalId(agent), machine: agent.machine, name: agent.label, app: agent.app, cwd: agent.cwd, title: task.title,
-    notes: n ? { root: n.root, key: n.key, file: n.file, section: n.section, on: n.machine } : null };
+    notes: n ? { root: n.root, key: n.key, file: n.file, on: n.machine } : null };
 };
 // rundll32 hands the URL to the default browser without cmd's `start`, which would read `&` in a query as its own.
 const OPENER = { macos: ["open"], windows: ["rundll32", "url.dll,FileProtocolHandler"], linux: ["xdg-open"] };
@@ -267,7 +261,7 @@ export default class Tasks extends View {
   }
 
   init(_props, cx) {
-    this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.link || props()?.parent ? "pick" : props()?.create ? "create"
+    this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.notes || props()?.link || props()?.parent ? "pick" : props()?.create ? "create"
       : props()?.standup ? "standup" : "panel";
     this.known = this.seenStore();
     this.resuming = new Set();
@@ -282,9 +276,9 @@ export default class Tasks extends View {
       this.query = "";
       this.at = 0;
       this.scroll = ScrollHandle.new();
-      this.search = InputState.new({ placeholder: "Search tasks · SC-123 or text" });
+      this.search = InputState.new({ placeholder: props()?.notes ? "Search notes · api-t42.md" : "Search tasks · SC-123 or text" });
       this.search.on("change", (_e, cx) => { this.query = this.search.value().trim().toLowerCase(); this.at = 0; cx.notify(); });
-      this.search.on("submit", (_e, cx) => this.choose(cx, this.choices()[this.at]));
+      this.search.on("submit", (_e, cx) => (props().notes ? this.takeNotes(cx, this.offers()[this.at]) : this.choose(cx, this.choices()[this.at])));
       this.search.focus();
     }
     // The tab row's button stays shown while the column is hidden, so it takes the palette's and the key's commands;
@@ -499,7 +493,7 @@ export default class Tasks extends View {
       ]);
       let summary = null;
       try { summary = json ? JSON.parse(json) : null; } catch {}
-      this.files[id] = { dir, on, summary, notes: notesSection(md, n.section) };
+      this.files[id] = { dir, on, summary, notes: notesBody(md) };
       cx.notify();
     });
     return this.files[id];
@@ -513,9 +507,9 @@ export default class Tasks extends View {
     cx.notify();
   }
 
-  // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file (and the tab's
-  // section) before the editor opens it, `summarize` is one Haiku run over the agent's transcript since the last
-  // summary, `clear` deletes the summary.
+  // cc-task.mjs does the file work, on another machine when `on` names it: `notes` makes the file before the editor
+  // opens it, `summarize` is one Haiku run over the agent's transcript since the last summary, `clear` deletes the
+  // summary.
   script(cx, n, command, arg, timeout) {
     if (this.running[n.key]) return;
     this.running[n.key] = command;
@@ -527,12 +521,13 @@ export default class Tasks extends View {
       delete this.running[n.key];
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || `${command} failed`).trim().split("\n").pop();
       if (command === "notes") {
-        // The line comes back with the path, so an agent without a task opens its notes at its own section; a task's
-        // notes have none. The path is spelled here as it always was: Git gives a Windows root with slashes, and a
-        // tab's editor should be handed the file it was handed before.
+        // An agent without a task may have none of its own yet, and files of its space to carry on with: the popup
+        // picks one, and the file it names is renamed for this terminal. The path is spelled here as it always was: Git
+        // gives a Windows root with slashes, and a tab's editor should be handed the file it was handed before.
         let made = null;
-        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no line, as before */ }
-        if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null, made?.line ?? null);
+        try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: no file to open */ }
+        if (made?.offers?.length) this.offerNotes(n, made.offers);
+        else if (r.code === 0) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
         else if (said) this.message[n.key] = { text: said, error: true, command };
       } else if (said) this.message[n.key] = { text: said, error: r.code !== 0, command };
       delete this.files[filesId(n)];
@@ -545,11 +540,10 @@ export default class Tasks extends View {
   // `space`, one of that computer's, or in a new space on `machine` once that space is gone (its agent closed and its
   // tab taken away), and asks that computer's own shell for the argv that closes its tab (`shells.js`); one that
   // doesn't answer gets the argv as it always has here, unwrapped, so a probe can't keep a note from opening. A file
-  // here gets a tab of a space here instead (`open.js`), which may not be the shown space, and asks nothing. `line` is
-  // where the editor opens the file, for the editors that take one (`editor.js`).
-  async edit(file, folder, name, space, machine = null, line = null) {
+  // here gets a tab of a space here instead (`open.js`), which may not be the shown space, and asks nothing.
+  async edit(file, folder, name, space, machine = null) {
     const editor = (shared("cc.settings")?.notes?.editor ?? "").trim().split(/\s+/).filter(Boolean);
-    const argv = editorArgv(editor, file, line);
+    const argv = editorArgv(editor, file);
     const wrapped = await noteArgv(argv, machine, windowsHost, windowsOn);
     if (!machine) {
       const [command, args] = openHere(spaces(), wrapped, folder, name);
@@ -561,6 +555,36 @@ export default class Tasks extends View {
     const there = space && spaces().some((s) => s.id === space && (s.machine ?? null) === machine) ? space : null;
     if (there) run("tab.new", { space: there, folder, argv: wrapped, name });
     else run("space.new", { machine, folder, argv: wrapped, tab: name });
+  }
+
+  // The notes files another agent of the same space is still working in: not ones a terminal with none of its own is
+  // offered to carry on with. An agent's notes are named by its terminal, whose id is the address after its last `/`.
+  notesInUse(n) {
+    if (!n.prefix) return [];
+    return agents().filter((a) => a.space === n.agent.space).map((a) => `${n.prefix}${String(a.address).split("/").pop()}.md`);
+  }
+
+  // An agent without a task whose own notes file is not there yet, and whose space has some: the popup picks one to
+  // carry on with, and it takes this terminal's name where it lives (`cc-task.mjs` does it, here or on its machine).
+  offerNotes(n, files) {
+    openOverlay({ mod: "cc-tasks", kind: "popup", width: 360, height: 330, props: { notes: { n, files } } });
+  }
+
+  // The file picked takes this terminal's name, and the editor opens on it: the `notes` the panel asks for, run from
+  // the popup, which has no panel under it to report in. "Start a new file" writes one for this terminal.
+  takeNotes(cx, choice) {
+    if (!choice) return;
+    const { n } = props().notes;
+    closeOverlay(props().overlay);
+    cx.spawn(async () => {
+      const r = await taskScript("notes", notesArgs(n, { pick: false, from: choice.fresh ? null : choice.file }))
+        .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+      if (r.code !== 0) {
+        notify({ title: "The notes didn't open", body: (r.stderr || r.stdout || "notes failed").trim().split("\n").pop(), level: "error", timeout: 20_000 });
+        return;
+      }
+      await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
+    });
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the
@@ -1008,12 +1032,12 @@ export default class Tasks extends View {
     });
   }
 
-  // The popup that links an agent to a task, or gives a task a parent: type to search, ↑ ↓ and Enter or a click to
-  // choose.
+  // The popup that links an agent to a task, gives a task a parent, or picks the notes a terminal carries on with:
+  // type to search, ↑ ↓ and Enter or a click to choose.
   picker(t) {
-    const of = props().parent, { name, current } = of ?? props().link, choices = this.choices();
+    const notes = props().notes, of = props().parent, { name } = of ?? props().link ?? {};
+    const choices = notes ? this.offers() : this.choices();
     this.at = Math.max(0, Math.min(this.at, choices.length - 1));
-    const linked = (c) => (of ? current === c.value : (current ?? "") === c.value.toLowerCase() || (Boolean(c.key) && current === c.key.toLowerCase()));
     return v_flex().id("cc-link").size_full().p(8).gap(6).bg(t.popover).text_color(t.foreground).text_size(12.5)
       .on_key_down((e, cx) => {
         if (e.key === "escape") closeOverlay(props().overlay);
@@ -1024,19 +1048,45 @@ export default class Tasks extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(div().px(2).text_size(11.5).text_color(t.dim).truncate().child(this.busy ? "Linking…" : of ? `Parent of ${of.title}` : `Link ${name} to`))
+      .child(div().px(2).text_size(11.5).text_color(t.dim).truncate().child(this.busy ? "Linking…" : notes ? `Notes for ${notes.n.file}` : of ? `Parent of ${of.title}` : `Link ${name} to`))
       .when(Boolean(of), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child("Set in Linear or Jira too when both are issues there and it allows it.")))
+      .when(Boolean(notes), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child("Carry on with a file of this space's: it takes this terminal's name.")))
       .child(Input.new(this.search).flex_none().h(30).px(9).rounded(7).border_1().border_color(t.accent).bg(t.background).text_size(12.5))
       .child(v_flex().id("cc-link-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-        .children(choices.map((c, n) => h_flex().id(`link-${n}`).h(30).px(8).gap(8).rounded(7).items_center().flex_none().cursor_pointer()
-          .when(n === this.at, (el) => el.bg(t.selected)).when(n !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
-          .on_click((_e, cx) => this.choose(cx, c))
-          .when(Boolean(c.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child(c.key)))
-          .child(div().flex_1().min_w(0).truncate().when(!c.key, (el) => el.text_color(t.muted)).child(c.title))
-          .when(Boolean(c.epic), (el) => el.child(epicTag(t)))
-          .when(Boolean(c.from), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`from ${c.from}`)))
-          .when(linked(c), (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)))))
-        .when(!choices.length, (el) => el.child(div().p(8).text_color(t.dim).child("No task matches."))));
+        .children(choices.map((c, n) => (notes ? this.noteRow(t, c, n) : this.taskRow(t, c, n))))
+        .when(!choices.length, (el) => el.child(div().p(8).text_color(t.dim).child(notes ? "No file matches." : "No task matches."))));
+  }
+
+  // A row of the picker: a task's key, title, its epic and where a parent came from, ticked while it is the one the
+  // task has.
+  taskRow(t, c, n) {
+    const of = props().parent, current = of?.current ?? props().link?.current;
+    const linked = of ? current === c.value : (current ?? "") === c.value.toLowerCase() || (Boolean(c.key) && current === c.key.toLowerCase());
+    return h_flex().id(`link-${n}`).h(30).px(8).gap(8).rounded(7).items_center().flex_none().cursor_pointer()
+      .when(n === this.at, (el) => el.bg(t.selected)).when(n !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
+      .on_click((_e, cx) => this.choose(cx, c))
+      .when(Boolean(c.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child(c.key)))
+      .child(div().flex_1().min_w(0).truncate().when(!c.key, (el) => el.text_color(t.muted)).child(c.title))
+      .when(Boolean(c.epic), (el) => el.child(epicTag(t)))
+      .when(Boolean(c.from), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`from ${c.from}`)))
+      .when(linked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)));
+  }
+
+  // A row of the notes picker: a file of this space to carry on with and when it was written, or a new file for this
+  // terminal, which is what is left when the space has no other.
+  noteRow(t, c, n) {
+    return h_flex().id(`link-${n}`).h(30).px(8).gap(8).rounded(7).items_center().flex_none().cursor_pointer()
+      .when(n === this.at, (el) => el.bg(t.selected)).when(n !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
+      .on_click((_e, cx) => this.takeNotes(cx, c))
+      .child(div().flex_1().min_w(0).truncate().when(Boolean(c.fresh), (el) => el.text_color(t.muted)).child(c.fresh ? "Start a new file" : c.file))
+      .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.fresh ? c.file : ago(c.mtime)));
+  }
+
+  // What the notes picker offers, narrowed by what is typed: the space's other notes, the one written last first, and
+  // a new file for this terminal, which is there whichever of them is typed.
+  offers() {
+    return [{ file: props().notes.n.file, fresh: true },
+      ...props().notes.files.filter((f) => !this.query || f.file.toLowerCase().includes(this.query))];
   }
 
   // A task's right-click menu: its star, Start and Open in the browser for an issue, or for an agent on no task linking
@@ -1623,7 +1673,7 @@ export default class Tasks extends View {
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
       .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
-        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n)))] : [],
+        n ? [action("notes", "Open notes", (cx) => this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n) })))] : [],
         [
           // The notes without the list Resources took from them. A file holding nothing but that list renders no body —
           // the hint is for a file with no notes at all, so it is decided before the list is cut.
@@ -1635,7 +1685,7 @@ export default class Tasks extends View {
         ].filter(Boolean)))
       .child(section("summary", s ? `Summary · ${ago(s.updatedAt)}` : "Summary", null,
         n ? [action("sum", busy === "summarize" ? "Summarizing…" : "Summarize", busy || !reads.length ? null
-          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, section: n.section, on: n.machine },
+          : (cx) => this.script(cx, n, "summarize", { notes: { root: n.root, key: n.key, file: n.file, on: n.machine },
             title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
             agents: reads.map((a) => ({ key: a.address, label: a.label, agent: a.app, cwd: a.cwd, terminal: terminalId(a), on: a.machine, branch: a.branch })) }, 480_000)),
           ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", clearArgs(n)))] : [])] : [],

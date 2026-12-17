@@ -3,13 +3,25 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath } from "../mods/cc-tasks/files.js";
 
-const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", section: null, heading: "A-1: Fix the thing", machine: "d9l" };
+const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
+const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", prefix: "api-", legacy: "api.md" };
 
 // Notes made here for a repo there leave the editor with no file to open: the machine they are on is part of the ask.
 test("notes are made on the machine they are on, and here when that is this computer", () => {
   assert.deepEqual(notesArgs(REMOTE),
-    { root: "/Users/me/repo", file: "A-1.md", section: null, heading: "A-1: Fix the thing", on: "d9l" });
+    { root: "/Users/me/repo", file: "A-1.md", heading: "A-1: Fix the thing", on: "d9l" });
   assert.equal(notesArgs({ ...REMOTE, machine: null }).on, null);
+});
+
+// An agent without a task keeps its notes beside the rest of its space's: where its own is not there yet, the files to
+// carry on with are asked for first, unless one was picked, and the ones other agents work in are left out.
+test("a terminal's notes ask for its space's files, and say which one was picked", () => {
+  assert.deepEqual(notesArgs(SPACE, { omit: ["api-t7.md"] }), { root: "/Users/me/repo", file: "api-t42.md", heading: "api · t42",
+    prefix: "api-", legacy: "api.md", pick: true, omit: ["api-t7.md"], on: "d9l" });
+  assert.deepEqual(notesArgs(SPACE, { pick: false, from: "api-t41.md" }), { root: "/Users/me/repo", file: "api-t42.md",
+    heading: "api · t42", prefix: "api-", legacy: "api.md", pick: false, omit: [], from: "api-t41.md", on: "d9l" });
+  // A task's file is one file: nothing to pick, no other file to name.
+  assert.deepEqual(notesArgs(REMOTE, { pick: false, from: "A-2.md" }), notesArgs(REMOTE));
 });
 
 test("a summary is cleared on the machine it is on", () => {
@@ -17,21 +29,19 @@ test("a summary is cleared on the machine it is on", () => {
   assert.equal(clearArgs({ ...REMOTE, machine: null }).on, null);
 });
 
-// What is pasted into the terminal names the file, so the whole path, and the heading only where a section of a file
-// holds the notes: a task with an issue or PR is its file.
-const NOTE = { root: "/Users/me/repo", key: "SC-15153", file: "SC-15153.md", section: null };
+// What is pasted into the terminal names the file, and the whole path says which one it is: a task with an issue, and
+// a terminal's own notes beside the rest of its space's, are both one file.
+const NOTE = { root: "/Users/me/repo", key: "SC-15153", file: "SC-15153.md" };
 
-test("a task's notes are referenced by their file, and a tab's by its file and the heading they are under", () => {
+test("a task's notes are referenced by their file, and so are a terminal's", () => {
   assert.equal(promptOf(NOTE), "@/Users/me/repo/.agents/tasks/SC-15153.md");
-  assert.equal(promptOf({ ...NOTE, file: "api.md", section: "t42" }), "@/Users/me/repo/.agents/tasks/api.md under heading \"## t42\"");
+  assert.equal(promptOf({ ...NOTE, file: "api-t42.md" }), "@/Users/me/repo/.agents/tasks/api-t42.md");
 });
 
-// A space ends a path in a shell, so the path alone takes quotes, after the `@`; the heading's own stay as they are.
+// A space ends a path in a shell, so the path alone takes quotes, after the `@`.
 test("a path with a space is quoted after the @, and nothing else is", () => {
   assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }), "@\"/Users/me/my repo/.agents/tasks/SC-15153.md\"");
-  assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo", file: "api.md", section: "t42" }),
-    "@\"/Users/me/my repo/.agents/tasks/api.md\" under heading \"## t42\"");
-  assert.equal(promptOf({ ...NOTE, file: "a b.md", section: "t42" }), "@\"/Users/me/repo/.agents/tasks/a b.md\" under heading \"## t42\"");
+  assert.equal(promptOf({ ...NOTE, file: "a b.md" }), "@\"/Users/me/repo/.agents/tasks/a b.md\"");
 });
 
 // A Windows root comes with backslashes and a drive, and a prompt reads a path with slashes on every OS, a trailing
@@ -47,8 +57,7 @@ test("a Windows root is spelled with slashes, with no doubled separator", () => 
 // it, and the whole path when they are not, as before; with no folder to measure from it stays whole.
 test("notes inside the terminal's folder are named from it, and anything else by its whole path", () => {
   assert.equal(promptOf(NOTE, "/Users/me/repo"), "@.agents/tasks/SC-15153.md");
-  assert.equal(promptOf({ ...NOTE, file: "api.md", section: "t42" }, "/Users/me/repo"),
-    "@.agents/tasks/api.md under heading \"## t42\"");
+  assert.equal(promptOf({ ...NOTE, file: "api-t42.md" }, "/Users/me/repo"), "@.agents/tasks/api-t42.md");
   assert.equal(promptOf(NOTE, "/Users/me/repo/fiber"), "@/Users/me/repo/.agents/tasks/SC-15153.md");
   assert.equal(promptOf(NOTE, "/Users/me/other"), "@/Users/me/repo/.agents/tasks/SC-15153.md");
   assert.equal(promptOf(NOTE, "/Users/me/repo/.agents"), "@tasks/SC-15153.md");
@@ -94,8 +103,7 @@ test("a UNC root's server and folders are read without case too", () => {
 test("a relative path with a space is quoted too", () => {
   // The folder's own space is not in what is left of the path.
   assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }, "/Users/me/my repo"), "@.agents/tasks/SC-15153.md");
-  assert.equal(promptOf({ ...NOTE, file: "a b.md", section: "t42" }, "/Users/me/repo"),
-    "@\".agents/tasks/a b.md\" under heading \"## t42\"");
+  assert.equal(promptOf({ ...NOTE, file: "a b.md" }, "/Users/me/repo"), "@\".agents/tasks/a b.md\"");
   // The whole path keeps its space when the terminal is elsewhere.
   assert.equal(promptOf({ ...NOTE, root: "/Users/me/my repo" }, "/Users/me/repo"),
     "@\"/Users/me/my repo/.agents/tasks/SC-15153.md\"");

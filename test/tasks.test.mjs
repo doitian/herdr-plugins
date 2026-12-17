@@ -66,22 +66,32 @@ test("agents join their issue; the rest are tasks of their own", () => {
   assert.ok(!issue.movable);
   assert.equal(own.title, "tab 2");
   assert.deepEqual([own.stage, own.movable], ["review", true]);
-  assert.equal(own.notes.file, "api.md");
-  assert.deepEqual([own.notes.key, own.notes.section], ["t2", "t2"]);
+  assert.equal(own.notes.file, "api-t2.md");
+  assert.deepEqual([own.notes.key, own.notes.prefix, own.notes.legacy], ["t2", "api-", "api.md"]);
   assert.equal(issue.notes.key, "A-1");
+  assert.equal(issue.notes.file, "A-1.md");
 });
 
-test("an agent with no task has its notes under its terminal's id, not its tab's name", () => {
+test("an agent with no task keeps its notes in its own file, named by its terminal and not its tab's name", () => {
   const [own] = buildTasks({ repos: repos(1) }, live(["idle", "main"]));
-  // Two tabs named the same in two spaces keep their own sections: only the terminal tells them apart.
+  // Two tabs named the same in two spaces keep their own files: only the terminal tells them apart.
   const far = live(["idle", "main"]);
   far.spaces.push({ id: "r", name: "box", machine: "d7l", tabs: [{ id: "rt", name: "tab 0", named: true }] });
   far.panes.push({ pane: "rp", tab: "rt", cwd: "/srv/api", branch: "main" });
   far.agents = [{ address: "d7l/t9", pane: "rp", space: "r", tab: "rt", status: "idle", title: "far" }];
   const [there] = buildTasks({ repos: { "d7l:/srv/api": { root: "/srv/api", main: "/srv/api", slugs: ["acme/api"] } } }, far);
-  assert.deepEqual([own.notes.file, own.notes.key, own.notes.section], ["api.md", "t0", "t0"]);
-  // A terminal on another computer is named no differently there: the machine is no part of its section.
-  assert.deepEqual([there.notes.file, there.notes.key, there.notes.section], ["box.md", "t9", "t9"]);
+  assert.deepEqual([own.notes.file, own.notes.key, own.notes.heading], ["api-t0.md", "t0", "api · t0"]);
+  // A terminal on another computer is named no differently there: the machine is no part of its file.
+  assert.deepEqual([there.notes.file, there.notes.key, there.notes.heading], ["box-t9.md", "t9", "box · t9"]);
+  assert.deepEqual([there.notes.prefix, there.notes.legacy], ["box-", "box.md"]);
+});
+
+// A space's name is a slug in the file, and the terminal is kept as it is: none of what the two spell is ambiguous.
+test("a space named with a hyphen keeps its terminal apart from another space's", () => {
+  const l = live(["idle", "main"]);
+  l.spaces[0].name = "API server";
+  const [task] = buildTasks({ repos: repos(1) }, l);
+  assert.deepEqual([task.notes.file, task.notes.prefix, task.notes.heading], ["api-server-t0.md", "api-server-", "API server · t0"]);
 });
 
 test("the most pressing agent decides: one that needs you, then one working, then In review", () => {
@@ -350,8 +360,8 @@ test("an agent carries what cc-sync last read of its checkout's git", () => {
 test("a branch named after an issue that is no longer listed keeps that issue's notes file", () => {
   const [gone, other] = buildTasks({ linear: { issues: [linear("A-9")] }, repos: repos(2) }, live(["idle", "ian/a-7-old-work"], ["idle", "ba-7-unrelated"]))
     .filter((t) => !t.item);
-  assert.deepEqual([gone.notes.key, gone.notes.file, gone.notes.section], ["A-7", "A-7.md", null]);
-  assert.equal(other.notes.file, "api.md");
+  assert.deepEqual([gone.notes.key, gone.notes.file, gone.notes.prefix], ["A-7", "A-7.md", undefined]);
+  assert.equal(other.notes.file, "api-t1.md");
 });
 
 test("a PR is found in any of the checkout's remotes, by branch", () => {

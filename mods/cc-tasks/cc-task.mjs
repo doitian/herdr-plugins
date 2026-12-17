@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Task notes and summaries for the Tasks panel. Files live in <repo>/.agents/tasks/ (kept out of git via info/exclude):
 //   <ISSUE>.md               your notes, for work on a Linear or Jira issue's branch
-//   <space>.md               the same without an issue: one file per space, a section per terminal ("## t42")
+//   <space>-<terminal>.md    the same without an issue: one file per terminal ("api-t42.md"), the terminal's own id
+//                            so that two agents in one space keep their notes apart
 //   .summary/<key>.json      the summary the Tasks panel shows, written when you press Summarize
 //
-//   cc-task.mjs notes <json>      create the panel's notes file and section: {root, file, section, heading, on},
-//                                 and print where they are: {file, line}, the line of the section's heading from 1,
-//                                 null when the task has no section
+//   cc-task.mjs notes <json>      create the panel's notes file: {root, file, heading, on, prefix, legacy, pick, omit, from},
+//                                 and print where it is: {file}. `pick` asks for another file of the same space to carry
+//                                 on with when this terminal has none yet, and nothing is written until that is answered:
+//                                 {file, offers: [{file, mtime}]}; `from` is the one taken.
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
-//                                 {notes: {root, key, file, section, on}, title, branch, present: [agent keys],
+//                                 {notes: {root, key, file, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
 //   cc-task.mjs clear <json>      delete the stored summary and its error: {root, key, on}
 //   cc-task.mjs draft <json>      draft a ticket (title, description) for an agent's work from its transcript, and
@@ -89,26 +91,47 @@ function ensureIgnored(root) {
   }
 }
 
-// The notes file, with "## <section>" in it when the task has one, and the line that heading is on: where the editor
-// opens it, found here because the file may be on another machine. Repeated headings keep the first. Lines end either
-// way: a file written here has LF, one carried between machines may have CRLF, and both name the heading the same.
-function ensureNotes({ root, file, section, heading }) {
+// The notes file, written with its title when there is none yet, and where a file of the same space goes instead when
+// this terminal has one to carry on with: found here because the file may be on another machine.
+// A terminal that has no notes file yet is offered the ones its space already has, unless another agent still works in
+// one of them. Nothing is written before that is answered, so there is no empty file for a pick to be moved over. The
+// file a pick names takes this terminal's name and title; one that appeared or went meanwhile is made afresh.
+// A space's file kept the notes of its terminals under "## <terminal>" before each had a file of its own: this
+// terminal's own section is carried into the new file, as it was written, and that file is left for the others.
+function ensureNotes({ root, file, heading, prefix, legacy, pick, from, omit }) {
   const dir = join(root, ".agents", "tasks");
   const notes = join(dir, file);
+  // The terminal a file belongs to, when it is one terminal's own file and not an issue's.
+  const terminal = oneTerminal(prefix, file) ? file.slice(prefix.length, -3) : null;
+  const offers = pick && terminal && !existsSync(notes)
+    ? list(dir).filter((f) => f !== file && oneTerminal(prefix, f) && !(omit ?? []).includes(f))
+      .map((f) => ({ file: f, mtime: mtime(join(dir, f)) })).sort((a, b) => b.mtime - a.mtime)
+    : [];
+  if (offers.length) return { file: notes, offers };
   mkdirSync(dir, { recursive: true });
   ensureIgnored(root);
-  let text = existsSync(notes) ? readFileSync(notes, "utf8") : "";
-  const lines = () => text.split(/\r?\n/);
-  if (!text) {
-    text = `# ${heading}\n\n${section ? `## ${section}\n\n` : ""}`;
-    writeFileSync(notes, text);
-  } else if (section && !lines().includes(`## ${section}`)) {
-    const added = `${text.endsWith("\n") ? "" : "\n"}\n## ${section}\n\n`;
-    appendFileSync(notes, added);
-    text += added;
+  const taken = from && oneTerminal(prefix, from) && !existsSync(notes) && existsSync(join(dir, from));
+  if (taken) {
+    renameSync(join(dir, from), notes);
+    const text = readFileSync(notes, "utf8");
+    writeFileSync(notes, text.startsWith("# ") ? text.replace(/^# .*/, `# ${heading}`) : `# ${heading}\n\n${text}`);
+  } else if (!existsSync(notes)) {
+    const before = legacy && terminal && existsSync(join(dir, legacy)) ? sectionOf(readFileSync(join(dir, legacy), "utf8"), terminal) : "";
+    writeFileSync(notes, before ? `# ${heading}\n\n${before}\n` : `# ${heading}\n\n`);
   }
-  const at = section ? lines().indexOf(`## ${section}`) : -1;
-  return { file: notes, line: at < 0 ? null : at + 1 };
+  return { file: notes };
+}
+
+// Whether a name in the notes folder is one terminal's own file of the space `prefix` names: "api-t42.md" is, and
+// "api-server-t7.md" is another space's, whose name only starts the same.
+const oneTerminal = (prefix, file) => typeof file === "string" && Boolean(prefix) && file.startsWith(prefix) && /^t\d+\.md$/.test(file.slice(prefix.length));
+
+// What a file kept under "## <terminal>" for that terminal, before each terminal had a file of its own: the first such
+// section's text, without its heading, and nothing when there is no such section.
+function sectionOf(text, terminal) {
+  const part = text.split(/\n(?=## )/).find((p) => new RegExp(`^## ${ESC(terminal)}(?:\\r?\n|\\r?$)`).test(p));
+  const at = part ? part.indexOf("\n") : -1;
+  return at < 0 ? "" : part.slice(at + 1).trim();
 }
 
 // Whether a process was started in that Herdr terminal, to tell apart two agents in one folder.
@@ -298,10 +321,9 @@ function read({ agent, cwd, terminal, since }) {
 }
 
 // What a summary is written over, where the notes are: the last one, and the developer's notes for the task.
-function context({ root, key, file, section }) {
+function context({ root, key, file }) {
   const dir = join(root, ".agents", "tasks"), notesFile = join(dir, file);
-  let notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
-  if (section) notes = notes.split(/\n(?=## )/).find((s) => s.startsWith(`## ${section}\n`)) ?? "";
+  const notes = existsSync(notesFile) ? readFileSync(notesFile, "utf8") : "";
   return { prev: readJson(join(dir, ".summary", `${key}.json`)), notes: notes.slice(0, 4000), notesFile };
 }
 
@@ -462,7 +484,7 @@ async function summarize(t) {
       s = compiled.out;
     }
     at(n.on, "store", { root: n.root, key: n.key, summary: { goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone,
-      title: t.title, notes: notesFile, section: n.section, branch: t.branch, agents: now.map((w) => ({ label: w.label, name: w.name })), parts,
+      title: t.title, notes: notesFile, branch: t.branch, agents: now.map((w) => ({ label: w.label, name: w.name })), parts,
       runs: (prev?.runs ?? 0) + 1, updatedAt: Date.now() } });
     if (missed.length) console.log(`Left out ${missed.join("; ")}`);
   } finally {
