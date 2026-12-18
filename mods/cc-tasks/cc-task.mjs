@@ -964,10 +964,7 @@ async function notes(t) {
   // The document is looked for before the notes are read: one that is there is opened, and opening it is no business of
   // the machine the notes are on, which may be slow or away — nor of a document being made, so only a create reads them.
   const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
-  if (found) {
-    const { id, title, url } = found;
-    return console.log(JSON.stringify({ doc: { id, title, url } }));
-  }
+  if (found) return console.log(JSON.stringify({ doc: lineOf(found) }));
   if (t.existing) return console.log(JSON.stringify({ missing: true }));
   // A document that is not there is not made under notes this task already holds: they go into one with Upload. Their
   // place cannot be read — another machine away, a folder that will not answer — makes nothing either, so that notes
@@ -978,8 +975,25 @@ async function notes(t) {
   const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null,
     fromTitle: t.fromTitle ?? null, omit: t.omit ?? [] });
   if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));
-  const { id, title, url } = made.document;
-  console.log(JSON.stringify({ doc: { id, title, url } }));
+  console.log(JSON.stringify({ doc: lineOf(made.document) }));
+}
+
+// A document as the panel keeps it: what it is, where it can be opened, and — for a child of an organization's document
+// — the title of the parent it is under, which is how the section knows that a ticket's notes still sit under the
+// document its item's project named, and can say so and offer to move them (files.js's notesElsewhere).
+const lineOf = (document) => ({ id: document.id, title: document.title, url: document.url ?? null,
+  parent: document.parentDocument?.title ?? null });
+
+// The Notes section's Move: the ticket's document moved under the document its key's prefix names, from the one its
+// item's project named, where the rule this change replaces put it. It is asked for where it is found, and nothing is
+// moved without the click: a read, Open notes and Upload all leave the document where they found it. The team is the
+// one the action was drawn under, refused when it has changed since, as Open and Upload refuse theirs.
+async function docMove(t) {
+  const linear = await documentsHere();
+  if (t.team && t.team !== linear.team)
+    throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to move it there.`);
+  const moved = await linear.moveNotes(linear.apiKey, { doc: t.doc, team: linear.team });
+  console.log(JSON.stringify({ doc: lineOf(moved.document), moved: moved.moved }));
 }
 
 // The notes as Linear has them, for the panel to show, and the notes' cache file written from them: the file is a
@@ -992,7 +1006,7 @@ async function notes(t) {
 async function docRead(t) {
   const linear = await documentsHere();
   const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
-  const doc = found ? { id: found.id, title: found.title, url: found.url } : null;
+  const doc = found ? lineOf(found) : null;
   const shown = found ? linear.cachedNotes(t.heading ?? "", found.content ?? "") : null;
   if (!t.root || !t.file) {
     console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, missing: !found, foreign: false, legacy: false,
@@ -1074,11 +1088,11 @@ async function docUpload(t) {
         expected: { text: local?.text ?? null, cache: local?.cache ?? null } });
     } catch { /* the upload itself is done */ }
   }
-  const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
+  const doc = made.document ? lineOf(made.document) : null;
   console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
 }
 
-const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, doccheck: docCheck };
+const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, docmove: docMove, doccheck: docCheck };
 // notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
 // machine's file, so `notes` runs here — Linear is reached from this computer, with its own key — and `docread` and
 // `docupload` read and write the cache file where it is (`docfile`, `docwrite`, through `at`) rather than running there.
@@ -1093,7 +1107,7 @@ try {
     if (r.code !== 0) throw new Error(`${t.on}: ${r.said || `exit ${r.code}`}`);
   } else if (COMMANDS[cmd]) await COMMANDS[cmd](t);
   else if (DATA[cmd]) console.log(JSON.stringify(DATA[cmd](t)));
-  else console.log("usage: cc-task.mjs notes <json> | docread <json> | docupload <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
+  else console.log("usage: cc-task.mjs notes <json> | docread <json> | docupload <json> | docmove <json> | summarize <json> | clear <json> | draft <json> | prompt <json> | branch <json> | standup <json>");
 } catch (e) {
   console.error(e.message);
   process.exitCode = 1;

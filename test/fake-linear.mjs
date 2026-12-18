@@ -60,7 +60,13 @@ export function answer(state, query, variables = {}) {
   if (/^mutation/.test(query.trim()) && /documentUpdate/.test(query)) {
     const doc = docs.find((d) => d.id === variables.id);
     if (!doc) return refuse("document not found");
-    Object.assign(doc, variables.input ?? {}, { updatedAt: stamp(state) });
+    // A document's parent is a document of its own, given by id as the API gives it (DocumentUpdateInput).
+    const { parentDocumentId, ...input } = variables.input ?? {};
+    if (parentDocumentId) {
+      if (!docs.some((d) => d.id === parentDocumentId)) return refuse("parent document not found");
+      doc.parentId = parentDocumentId;
+    }
+    Object.assign(doc, input, { updatedAt: stamp(state) });
     return { data: { documentUpdate: { success: true, document: node(state, doc) } } };
   }
 

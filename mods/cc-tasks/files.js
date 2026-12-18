@@ -60,7 +60,7 @@ export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had)
 
 // The key one task's notes are kept under in the panel, and what its last action said: the work item's own identity when
 // it has one (`n.doc.notesId`, source-qualified: `jira:SC-15490`, `github:alice/api#1`), because a document's place is not
-// its identity — a Jira item's project names the document while the item is listed, its key's prefix while it is not —
+// its identity — a Jira ticket's document can still be under the project document the rule this change replaces named —
 // else the document's place for an agent's own notes, or the file's own name when the notes are files. Two tasks whose
 // files would share a name (`alice/api#1` and `bob/api#1`) have different identifiers, and their documents differ too.
 export const notesCacheId = (n, documents = false, team = "") => documents && n.doc
@@ -68,6 +68,17 @@ export const notesCacheId = (n, documents = false, team = "") => documents && n.
     ? `${team}:notes:${n.doc.notesId}`
     : `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
   : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.file ?? n.key}`;
+
+// That a ticket's notes were found under the parent the rule this change replaces named — its item's project's document
+// — rather than under its key's prefix, which is where new ones are made: `{ from, to }`, the title of the document they
+// are under and the one the prefix names, for the section to say so and to offer the move (docs.js's moveNotes). `found`
+// is the parent title a read answered with, and null where the document has none to be under (an issue's notes, or a
+// ticket with no document yet). Null when the notes are where this rule makes them, or when the place is not the old
+// rule's: a document someone filed elsewhere by hand is their own arrangement, not a move this panel offers.
+export const notesElsewhere = (n, found) => {
+  const under = String(found ?? "").trim(), to = parentName(n?.doc?.parent), from = parentName(n?.doc?.alt);
+  return from && to && from !== to && under === from ? { from, to } : null;
+};
 
 // Whether two notes identities are one work item's: the same identity, or a ticket whose provider is not known
 // (`key:`) against a known provider that uses the organization's document as it does — a Jira ticket's, never the
@@ -165,21 +176,25 @@ export const notesRow = (n, cwd, { documents = false, missing = false, url = nul
 //           whether the notes here were read for this answer: an absence known while they are not is no reason to offer
 //           the one action that makes a document, since there may be notes to send, unseen.
 //   upload  only for a confirmed absence with notes to send: Upload is what makes the document, with them.
-// `notice` is the one line the section says of the notes and the document: the document gone, or the file being the
-// document's cache. Nothing is said of another task's file, nor before a read answers.
+//   move    only for a ticket's document found under the document the rule this change replaces named after its item's
+//           project (notesElsewhere): Move under the key's prefix puts that one document where the notes are made now.
+// `notice` is the one line the section says of the notes and the document: the document gone, the document under the
+// old parent, or the file being the document's cache. Nothing is said of another task's file, nor before a read answers.
 export const notesSection = ({ documents = false, body = "", shown = false, checked = false, missing = null,
-  gone = false, legacy = false, unknown = false, foreign = false } = {}) => {
-  if (!documents) return { open: true, upload: false, notice: null };
-  const upload = Boolean(body) && missing === true;
+  gone = false, legacy = false, unknown = false, foreign = false, elsewhere = null } = {}) => {
+  if (!documents) return { open: true, upload: false, move: false, notice: null };
+  const upload = Boolean(body) && missing === true, move = Boolean(elsewhere);
   const notice = gone
     ? { tone: "working", text: upload
       ? "The document is no longer in Linear: Upload makes a new one from this file."
       : "The document is no longer in Linear. Open in Linear makes a new one." }
-    : legacy || unknown || foreign ? null
-      : missing === false && shown
-        ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
-        : null;
-  return { open: !upload && (checked || missing !== true), upload, notice };
+    : move
+      ? { tone: "working", text: `These notes are in the document "${elsewhere.from}", which the rule this change replaces named after the ticket's project. Move under ${elsewhere.to} puts this ticket's document under the key's prefix, where new notes are made; nothing is moved until you click it.` }
+      : legacy || unknown || foreign ? null
+        : missing === false && shown
+          ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
+          : null;
+  return { open: !upload && (checked || missing !== true), upload, move, notice };
 };
 
 // A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
@@ -242,6 +257,17 @@ export const uploadAnswer = ({ answer = null, error = null } = {}) => {
       : answer?.why === "legacy" ? "This file was made for another task by the naming rule this change replaces: nothing to upload."
       : answer?.why === "unknown" ? "This unmarked file cannot be told from another task's: nothing to upload."
       : "Nothing to upload: the notes file is empty." };
+};
+
+// What a `cc-task.mjs docmove` answer means to the Notes section that asked: the document the notes are in, now under
+// the document its key's prefix names, and the words to say about the move — or that it was there already, or what
+// stopped it. Neutral about which document it is: the one found is the one moved, and nothing else was written.
+export const moveAnswer = ({ answer = null, error = null } = {}) => {
+  if (error) return { doc: answer?.doc ?? null, text: error, error };
+  return { doc: answer?.doc ?? null, error: null,
+    text: answer?.moved ? "Moved under the key's prefix: the notes are where new notes for this ticket are made."
+      : answer?.doc ? "The notes are under the key's prefix already: nothing was moved."
+      : "Nothing was moved." };
 };
 
 // Where a completion is said. It belongs to the notes the request was made for (`id`), not to the settings as they are

@@ -23,7 +23,7 @@ test("an unmarked GitHub file is told apart by its title line before Linear answ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesSection, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, notesLookupOwns } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, notesLookupOwns, notesElsewhere, moveAnswer } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -339,7 +339,7 @@ const GONE_UPLOAD_SAID = "The document is no longer in Linear: Upload makes a ne
 const GONE_OPEN_SAID = "The document is no longer in Linear. Open in Linear makes a new one.";
 
 test("the Notes section decides every state once: what it offers and what it says", () => {
-  const open = (extra) => ({ open: true, upload: false, notice: null, ...extra });
+  const open = (extra) => ({ open: true, upload: false, move: false, notice: null, ...extra });
   const cases = [
     // Not read yet — the first paint, and a lookup that failed before it answered. Nothing says Linear has no document,
     // so nothing is sent and nothing is opened that could make one: only Open, which asks for a document already there.
@@ -374,9 +374,49 @@ test("the Notes section decides every state once: what it offers and what it say
   for (const [why, state, want] of cases) {
     const got = notesSection(state);
     const notice = got.notice && got.notice.text;
-    assert.deepEqual({ open: got.open, upload: got.upload,
+    assert.deepEqual({ open: got.open, upload: got.upload, move: got.move,
       notice: want.notice === null ? notice : notice?.startsWith(want.notice) ? want.notice : notice }, want, why);
   }
+});
+
+// A ticket whose document was found under the project document the rule this change replaces named: the section says so
+// rather than leaving the notes looking as if they were where new ones are made, and offers the move — which only the
+// click takes, and which is not offered for a document found anywhere else, nor with the notes in files.
+test("a ticket's document under the old project document says where it is, and offers to move it", () => {
+  const ticket = { ...NOTE, doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" } };
+  const elsewhere = notesElsewhere(ticket, "Gradual");
+  assert.deepEqual(elsewhere, { from: "Gradual", to: "SC" });
+  // Under the prefix, under nothing the old rule named (someone filed it elsewhere by hand), or under a name that is the
+  // prefix itself: no move is offered.
+  assert.equal(notesElsewhere(ticket, "SC"), null);
+  assert.equal(notesElsewhere(ticket, "Somewhere else"), null);
+  assert.equal(notesElsewhere(ticket, null), null);
+  assert.equal(notesElsewhere({ ...NOTE, doc: { parent: "SC", title: "SC-15490" } }, "Gradual"), null);
+  assert.equal(notesElsewhere({ ...ticket, doc: { ...ticket.doc, alt: "SC" } }, "SC"), null);
+  // The section: the move offered while the document is where the old rule put it, with the words to say so.
+  const sec = notesSection({ documents: true, missing: false, checked: true, shown: true, elsewhere });
+  assert.deepEqual([sec.open, sec.upload, sec.move], [true, false, true]);
+  assert.match(sec.notice.text, /in the document "Gradual", which the rule this change replaces named after the ticket's project/);
+  assert.match(sec.notice.text, /Move under SC puts this ticket's document under the key's prefix, where new notes are made/);
+  assert.match(sec.notice.text, /nothing is moved until you click it/);
+  // Nothing is offered, and nothing said, where the notes are where this rule makes them.
+  const here = notesSection({ documents: true, missing: false, checked: true, shown: true });
+  assert.deepEqual([here.open, here.upload, here.move], [true, false, false]);
+  assert.match(here.notice.text, /^This file is the document's cache/);
+  // Notes in files are no documents' notes: no move either, and nothing said of the document it would move.
+  assert.deepEqual(notesSection({ body: DRAFT, missing: false, ...{ elsewhere } }), { open: true, upload: false, move: false, notice: null });
+});
+
+// What a move says where it was clicked: the document as it is now, that there was nothing to move, or what Linear got
+// wrong. The words are the same whichever the document was, since the notes did not change.
+test("a move's answer is the document and where it now sits, or the failure", () => {
+  const DOC = { id: "d2", title: "SC-15490", url: "https://linear.app/x/document/sc-15490-d2", parent: "SC" };
+  assert.deepEqual(moveAnswer({ answer: { doc: DOC, moved: true } }),
+    { doc: DOC, text: "Moved under the key's prefix: the notes are where new notes for this ticket are made.", error: null });
+  assert.deepEqual(moveAnswer({ answer: { doc: DOC, moved: false } }),
+    { doc: DOC, text: "The notes are under the key's prefix already: nothing was moved.", error: null });
+  assert.deepEqual(moveAnswer({ answer: null, error: 'Linear has no document "SC-1" for these notes' }),
+    { doc: null, text: 'Linear has no document "SC-1" for these notes', error: 'Linear has no document "SC-1" for these notes' });
 });
 
 // What a `notes` answer means, decided once for the two views that complete one: the panel at the Properties row, and
