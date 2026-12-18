@@ -18,10 +18,13 @@ const hasHerdr = (() => {
   try { execFileSync("herdr-app", ["--version"], { stdio: "pipe" }); return true; } catch { return false; }
 })();
 
-// The parse of the whole tree, the layouts' JSON included, is what every machine has: `scripts/check-syntax.mjs` is the
-// one place that knows how. A module that is only imported from a mod is in it too.
-test("every file in the tree parses", () => {
-  const said = execFileSync(process.execPath, [join(root, "scripts", "check-syntax.mjs")], { encoding: "utf8", stdio: "pipe" });
+// The parse of the repository's own sources, the layouts' JSON included, is what every machine has:
+// `scripts/check-syntax.mjs` is the one place that knows how, and it is given the sources rather than the whole checkout,
+// so a scratch folder another test made inside it is never walked. A module that is only imported from a mod is in it
+// too.
+test("every source file in the tree parses", () => {
+  const sources = ["install.mjs", "mods", "layouts", "scripts", "test"].map((path) => join(root, path));
+  const said = execFileSync(process.execPath, [join(root, "scripts", "check-syntax.mjs"), ...sources], { encoding: "utf8", stdio: "pipe" });
   assert.match(said, /^\d+ files parse$/m);
 });
 
