@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, buildRows, arrange, clampScroll, newRows, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, buildRows, arrange, clampScroll, keepSelection, newRows, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -195,6 +195,25 @@ test("rows that match as well as each other keep Herdr's order", () => {
   const { rows } = arrange(buildRows(world(), { machines }), { query: "herdr-plugins" });
   const ids = rows.map((r) => r.id).filter((id) => id.startsWith("ctx:"));
   assert.deepEqual(ids, ["ctx:t1", "ctx:t2"]);
+});
+
+// A recalled search moves the query, not the selection: the row that was selected stays selected while the new list
+// still has it, wherever it now ranks, and the first row is only for a row the query has filtered out.
+test("a recalled query keeps the selected row when the list still has it", () => {
+  const base = buildRows(world(), { machines });
+  const before = arrange(base, { showEarlier: true }).rows.filter((r) => r.kind !== "head");
+  // The docs tab, selected while nothing is typed, is not first once a query ranks the two tabs of its space.
+  assert.equal(before[keepSelection(before, "ctx:t2")].id, "ctx:t2");
+  const after = arrange(base, { query: "herdr-plugins" }).rows.filter((r) => r.kind !== "head");
+  assert.equal(after[0].id, "ctx:t1", "the best match is another row");
+  assert.equal(after[keepSelection(after, "ctx:t2")].id, "ctx:t2");
+  assert.ok(keepSelection(after, "ctx:t2") > 0, "kept where it ranks, not moved to the first row");
+  // A row the query drops leaves the first row, the best match, as typing does.
+  assert.equal(after.every((row) => row.id !== "ctx:t3"), true);
+  assert.equal(keepSelection(after, "ctx:t3"), 0);
+  // No row at all, or a list with nothing in it.
+  assert.equal(keepSelection(after, undefined), 0);
+  assert.equal(keepSelection([], "ctx:t2"), 0);
 });
 
 test("the rows for new work name the machines they were given", () => {
