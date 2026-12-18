@@ -335,6 +335,23 @@ function writeLayout(tabs) {
 
 checkLetters();
 
+// Herdr's own `check` loads a mod and can say nothing of the window. `--check` asks it for every mod this repository
+// installs and adds the one thing it cannot: whether the shown layout draws it, and what puts it back if not. Nothing is
+// written, and nothing is installed. Herdr's binary is untouched; this is the repo-side answer to a check that has no
+// window in it.
+if (args.has("--check")) {
+  let failed = false;
+  for (const m of mods) {
+    const folder = join(app, "mods", m);
+    if (!existsSync(folder)) { failed = true; console.log(`  ${m}: not installed at ${folder}; node install.mjs puts it there`); continue; }
+    try { herdr("check", folder); console.log(`  ${m}: ok`); }
+    catch (e) { failed = true; console.log(`  ${m}: FAILED\n${(e.stderr || e.stdout || e.message).trim()}`); }
+  }
+  if (existsSync(join(app, "layouts", `${LAYOUT}.json`))) windowNote();
+  else console.log(`  window: the ${LAYOUT} layout isn't installed; node install.mjs puts it and its mods there`);
+  process.exit(failed ? 1 : 0);
+}
+
 if (args.has("--uninstall")) {
   for (const f of [`${LAYOUT}.json`, `${LAYOUT}.svg`]) rmSync(join(app, "layouts", f), { force: true });
   for (const m of [...mods, TABS_COPY]) if (existsSync(join(app, "mods", m, MARKER))) rmSync(join(app, "mods", m), { recursive: true });
@@ -417,18 +434,16 @@ else if (mods.includes(PICKER_MOD)) {
   console.log(`  keys: ${installed.has(PICKER_MOD) ? `${PICKER_MOD} didn't check` : `${PICKER_MOD} wasn't installed`}, so ${undone ? "its key goes back" : `${pickerKey(process.platform)} is left as it is`}`);
 }
 
-// Herdr shows one layout at a time and remembers it, so an install can be complete with no panel on screen: a window on
-// another layout looks exactly like a mod that didn't load. The app's own answer says which layout is shown, and which
-// mods failed to load; without a running window, or an answer that isn't `status`'s shape, there is nothing to say and
-// nothing changes. A failed install says nothing about the window either: it is not the one --switch would have used.
-//
-// A pane can also be gone with the right layout shown and nothing in `errors`: its block is hidden by a saved click
-// (`layouts/.state/<layout>.json`), which survives restarts. So every mod this installer places in the layout that isn't
-// on screen gets one line saying why — the window is on another layout, or its block is hidden — and what puts it back.
+// Herdr shows one layout at a time and remembers it, so an install can be complete with no pane on screen. The window's
+// own answer says which layout is shown and which mods failed to load; the layout file says which blocks show which
+// mods, and that layout's saved clicks say which of them a click hid. A clone of the layout (`layout.clone`) has the
+// same blocks under another name and the app switches to it, so the *name* is not the answer: a mod the shown layout
+// draws is on screen whatever the layout is called. Without a running window, or an answer that isn't `status`'s shape,
+// there is nothing to say; a failed install says nothing either, since it is not the one --switch would have used.
 
 // The blocks of a layout that show one of `mine`, and whether each is drawn: a block is hidden when a click hid it or one
-// of the nodes it sits in (`nodes` is the shown layout's saved clicks, and `hiddenBy` the id that did it). cc-tasks'
-// tab-row button and its Tasks column are one mod, so a hidden column with the button still there is a pane that is gone.
+// of the nodes it sits in (`nodes` is that layout's saved clicks, and `hiddenBy` the id that did it). cc-tasks' tab-row
+// button and its Tasks column are one mod, so a hidden column with the button still there is a pane that is gone.
 function blocksOf(layout, mine, nodes = {}) {
   const seen = [];
   const walk = (node, hiddenBy) => {
@@ -441,26 +456,30 @@ function blocksOf(layout, mine, nodes = {}) {
   return seen;
 }
 
+function layoutNamed(name, clicks = false) {
+  const file = clicks ? join(app, "layouts", ".state", `${name}.json`) : join(app, "layouts", `${name}.json`);
+  try { const read = JSON.parse(readFileSync(file, "utf8")); return clicks ? read?.nodes ?? {} : read; } catch { return clicks ? {} : null; }
+}
+
 function windowNote() {
   let status;
   try { status = JSON.parse(herdr("status")); } catch { return; }
   const shown = status?.layout, errors = status?.errors;
   if (typeof shown !== "string" || !(errors === undefined || Array.isArray(errors))) return;
-  let layout;
-  try { layout = JSON.parse(readFileSync(join(app, "layouts", `${LAYOUT}.json`), "utf8")); } catch { return; }
-  // The saved clicks the app keeps for the shown layout; what a click hid is not drawn and is not an error.
-  let nodes = {};
-  try { nodes = JSON.parse(readFileSync(join(app, "layouts", ".state", `${LAYOUT}.json`), "utf8"))?.nodes ?? {}; } catch { /* no clicks saved */ }
-  const placed = blocksOf(layout, new Set([...mods, ...(tabs ? [tabs] : [])]), nodes);
-  if (shown !== LAYOUT) {
-    for (const mod of new Set(placed.map((b) => b.mod)))
-      console.log(`  window: ${mod}: installed but not on screen — the window is on the ${shown} layout; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
-  } else {
-    for (const mod of new Set(placed.map((b) => b.mod))) {
-      const own = placed.filter((b) => b.mod === mod), panes = own.filter((b) => !b.button), shownOnes = panes.length ? panes : own;
-      if (shownOnes.some((b) => !b.hiddenBy)) continue;
-      const [block] = shownOnes;
-      console.log(`  window: ${mod}: installed but not on screen — the ${block.hiddenBy} block is hidden in the ${LAYOUT} layout; herdr-app do layout.show '{"id":"${block.hiddenBy}"}' shows it`);
+  const ours = layoutNamed(LAYOUT), there = shown === LAYOUT ? ours : layoutNamed(shown);
+  if (!ours || !there) return;
+  // The mods this install puts on screen, as the installed layout puts them there.
+  const home = [...new Set(blocksOf(ours, MINE).map((b) => b.mod))];
+  if (!home.length) return;
+  const blocks = blocksOf(there, MINE, layoutNamed(shown, true));
+  for (const mod of home) {
+    const own = blocks.filter((b) => b.mod === mod), panes = own.filter((b) => !b.button), drawn = panes.length ? panes : own;
+    if (drawn.some((b) => !b.hiddenBy)) continue;
+    if (!own.length)
+      console.log(`  window: ${mod}: installed but not on screen — the window is on the ${shown} layout, which has no block for it; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
+    else {
+      const [block] = drawn;
+      console.log(`  window: ${mod}: installed but not on screen — the ${block.hiddenBy} block is hidden in the ${shown} layout; herdr-app do layout.show '{"id":"${block.hiddenBy}"}' shows it`);
     }
   }
   for (const error of errors ?? []) {

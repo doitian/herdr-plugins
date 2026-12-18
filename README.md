@@ -24,6 +24,7 @@ are kept out of git: `--upload` replaces the assets of the
 ```sh
 node install.mjs            # copy layouts/, mods/cc-* and themes/*.json into ~/.config/herdr-app, then check each mod
 node install.mjs --switch   # and switch the window to it (⌘⇧L cycles back)
+node install.mjs --check    # check each installed mod and say why a pane isn't on screen; installs nothing
 node install.mjs --uninstall
 ```
 
@@ -41,11 +42,16 @@ The Tasks pane is part of the layout, and Herdr shows one layout at a time and r
 layout has no Tasks pane at all, and looks exactly like a mod that failed to load. Herdr also falls back to its `main`
 layout, with nothing in `errors` and `shared("layout")` rewritten, when a layout it starts on has a block whose mod
 isn't there — a Herdr update that replaces its own mods can leave that gap — and a column a click hid is saved and
-survives restarts. So `node install.mjs` puts each mod in place whole, one rename apart, and leaves the mods it had
-when a copy fails; and it names every mod it puts in the layout that isn't on screen, with the reason: the window is
-on another layout (⌘⇧L, Ctrl+Shift+L, cycles the layouts and `--switch` puts this one on), or its block is hidden
-(`herdr-app do layout.show '{"id":"tasks"}'` shows it again). It leaves the window where it is; `herdr-app status`
-says which layout is shown and lists any mod the app couldn't load.
+survives restarts. So `node install.mjs` never takes a mod out of `mods/`: every file is published into the folder it
+already has, the entry file last, and an install that dies leaves the mod installed and loadable. It names every mod it
+puts in the layout that isn't on screen, with the reason: the window is on another layout (⌘⇧L, Ctrl+Shift+L, cycles
+the layouts and `--switch` puts this one on), or its block is hidden (`herdr-app do layout.show '{"id":"tasks"}'` shows
+it again). A clone of the layout (`layout.clone`) draws the same panes, so the window's layout *name* is never the
+answer — the blocks it shows are. The install leaves the window where it is.
+
+`herdr-app check <mod>` is Herdr's own binary and cannot see the window, so `node install.mjs --check` runs it for every
+installed mod and adds the one line it can't: any mod this layout puts there that isn't on screen, and why. `herdr-app
+status` still says which layout is shown and lists any mod the app couldn't load.
 
 On Windows and Linux Herdr draws the window's buttons at the end of its tab bar, `sheet-tabs`. So that Tasks comes
 before them, the installer makes `mods/cc-sheet-tabs`, a copy of that Herdr's `sheet-tabs` without the buttons, puts
