@@ -16,7 +16,9 @@ const SWITCH = process.platform === "darwin" ? "cmd-shift-l" : "ctrl-shift-l";
 const windowLines = (said) => said.split("\n").filter((line) => line.startsWith("  window:"));
 const only = { skip: !POSIX };
 
-const NAMED = (mod) => `  window: ${mod}: installed but not on screen — the window is on the main layout, which has no block for it; ${SWITCH} switches to command-center, or install with --switch`;
+// The block id the installed Command Center layout gives each mod: the Tasks column, and the strip.
+const BLOCK = { "cc-tasks": "tasks-body", "cc-sync": "work-bottom" };
+const NAMED = (mod) => `  window: ${mod}: installed but not on screen — the window is on the main layout, which has no ${BLOCK[mod]} block for it; ${SWITCH} switches to command-center, or install with --switch`;
 // The mods the installed layout puts on screen: the Tasks column and its tab-row button are one mod, so both are named once.
 const PLACED = ["cc-tasks", "cc-sync"];
 
@@ -259,5 +261,47 @@ test("--check takes no lock and leaves the app home as it was", only, () => {
     assert.equal(status, 0, said);
     assert.equal(readFileSync(join(app, ".install-lock"), "utf8"), "held by someone\n");
     assert.equal(existsSync(join(app, ".install-pause")), false);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// The expected placement comes from the installed Command Center layout, not from what remains in the shown layout: a
+// layout with the Tasks button but no Tasks column still misses the pane.
+test("a visible Tasks button doesn't stand in for a missing Tasks column in the shown layout", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    const alt = {
+      id: "root", type: "row", children: [
+        { id: "tasks-button", type: "block", content: { mod: "cc-tasks", props: { button: true } } },
+        { id: "work-bottom", type: "block", content: { mod: "cc-sync" } },
+      ],
+    };
+    writeFileSync(join(app, "layouts", "alt.json"), JSON.stringify(alt, null, 2) + "\n");
+    windowShows(app, { layout: "alt", errors: [] });
+    const line = `  window: cc-tasks: installed but not on screen — the window is on the alt layout, which has no tasks-body block for it; ${SWITCH} switches to command-center, or install with --switch`;
+    const fromCheck = check(app);
+    assert.equal(fromCheck.status, 0, fromCheck.said);
+    assert.deepEqual(windowLines(fromCheck.said), [line]);
+    const fromInstall = install(app);
+    assert.equal(fromInstall.status, 0, fromInstall.said);
+    assert.deepEqual(windowLines(fromInstall.said), [line]);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A mod that isn't installed has its own line, not a visibility line; and another layout is not recommended while the
+// installed layout needs a mod that is missing.
+test("--check doesn't report a missing mod as off screen, nor suggest a layout that needs it", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    MAIN(app);
+    windowShows(app, { layout: "main", errors: [] });
+    rmSync(join(app, "mods", "cc-tasks"), { recursive: true, force: true });
+    const { said, status } = check(app);
+    assert.notEqual(status, 0);
+    assert.match(said, /cc-tasks: not installed at .*cc-tasks; node install\.mjs puts it there/);
+    assert.ok(!said.includes("cc-tasks: installed but not on screen"), said);
+    assert.ok(!said.includes(`switches to command-center`), said);
+    assert.match(said, /cc-sync: installed but not on screen — the window is on the main layout, which has no work-bottom block for it; the command-center layout can't be shown until cc-tasks is installed/);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });

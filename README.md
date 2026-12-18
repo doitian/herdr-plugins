@@ -49,12 +49,15 @@ file by file (each file written beside itself and renamed over, the entry file l
 a killed install leaves a mix of the two versions for the next install to finish), and a mod that isn't there yet is
 built complete in a hidden staging folder and renamed into its path. A mod path that is a link — to your checkout, say
 — is left alone and never written through, and the layout is written only once every mod it names really loads; if one
-doesn't, the layout stays as it was and the install exits non-zero. One install runs per app home (a lock in the app
-home, taken by no `--check`), so two runs cannot delete each other's work.
+doesn't — a shipped Herdr mod the layout names included, when a copy of it is there — the layout stays as it was and
+the install exits non-zero. One install runs per app home (a lock in the app home, taken by no `--check`), so two runs
+cannot delete each other's work; a lock a killed run left behind is refused, naming the file, rather than taken over.
 
 The install names every mod it puts in the layout that isn't on screen, with the reason: the window is on another
-layout (⌘⇧L, Ctrl+Shift+L, cycles the layouts and `--switch` puts this one on), or its block is hidden — declared
-hidden in the layout file, or hidden by a saved click (`herdr-app do layout.show '{"id":"tasks"}'` shows it again). A
+layout that doesn't draw the block the installed layout gives that mod (⌘⇧L, Ctrl+Shift+L, cycles the layouts and
+`--switch` puts this one on; a layout that only draws the Tasks button still lacks the Tasks column), or its block is
+hidden — declared hidden in the layout file, or hidden by a saved click (`herdr-app do layout.show '{"id":"tasks"}'`
+shows it again). A
 clone of the layout (`layout.clone`) draws the same panes, so the window's layout *name* is never the answer — the
 blocks it shows are. The install leaves the window where it is.
 

@@ -25,31 +25,51 @@ async function deadPid() {
   return child.pid;
 }
 
-test("two contenders for one stale lock: one wins it, the other says whose it is", only, async () => {
+// A stale lock is never taken over: removing or replacing it cannot be atomic against a new owner, so both runs stop
+// and name it, leaving the file exactly as it was.
+test("two runs meeting one stale lock both fail closed and leave it as it was", only, async () => {
   const app = appHome(SETTINGS);
   try {
-    assert.equal(install(app).status, 0);
-    writeFileSync(LOCK(app), JSON.stringify({ pid: await deadPid(), token: "dead" }) + "\n");
-    const a = installAsync(app, { CC_INSTALL_PAUSE: "lock" });
-    const b = installAsync(app, { CC_INSTALL_PAUSE: "lock" });
-    const until = Date.now() + 15_000;
-    while (!existsSync(PAUSE(app)) && Date.now() < until && (a.exitCode === null || b.exitCode === null)) await quiet(10);
-    assert.equal(existsSync(PAUSE(app)), true, "neither run got the dead run's lock");
-    const holder = JSON.parse(readFileSync(LOCK(app), "utf8"));
-    const winner = holder.pid === a.pid ? a : b, loser = winner === a ? b : a;
-    assert.ok(holder.pid === a.pid || holder.pid === b.pid, `the lock names ${holder.pid}, not a contender`);
-    const lost = await finished(loser);
-    assert.notEqual(lost.status, 0);
-    assert.match(lost.said, new RegExp(`another install is running \\(pid ${holder.pid}\\); it holds .*\\.install-lock`));
-    rmSync(PAUSE(app), { force: true });
-    const won = await finished(winner);
-    assert.equal(won.status, 0);
-    assert.equal(existsSync(LOCK(app)), false);
-    assert.equal(readFileSync(installed(app, "main.js"), "utf8"), repo("main.js"));
+    const dead = await deadPid();
+    const text = JSON.stringify({ pid: dead, token: "dead" }) + "\n";
+    writeFileSync(LOCK(app), text);
+    const results = [install(app), install(app)];
+    for (const { said, status } of results) {
+      assert.notEqual(status, 0);
+      assert.match(said, new RegExp(`an earlier install \\(pid ${dead}\\) left .*\\.install-lock behind; if no install is running, remove that file`));
+    }
+    assert.equal(readFileSync(LOCK(app), "utf8"), text);
+    assert.equal(existsSync(join(app, "mods", "cc-tasks")), false);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 
-test("a killed install leaves its lock, and the next install takes it over", only, async () => {
+// The forced schedule from the round-3 finding: one run pauses at the stale-lock decision while two more meet the same
+// file. Nobody may enter the install, nobody may displace or remove the stale lock.
+test("three runs around a stale lock: none displaces it, none enters", only, async () => {
+  const app = appHome(SETTINGS);
+  try {
+    const dead = await deadPid();
+    const text = JSON.stringify({ pid: dead, token: "dead" }) + "\n";
+    writeFileSync(LOCK(app), text);
+    const a = installAsync(app, { CC_INSTALL_PAUSE: "lock-stale" });
+    assert.equal(await waitForPause(PAUSE(app), a), "paused");
+    assert.equal(readFileSync(LOCK(app), "utf8"), text);
+    const b = install(app), c = install(app);
+    for (const { said, status } of [b, c]) {
+      assert.notEqual(status, 0);
+      assert.match(said, new RegExp(`an earlier install \\(pid ${dead}\\) left .*\\.install-lock behind`));
+    }
+    assert.equal(readFileSync(LOCK(app), "utf8"), text);
+    rmSync(PAUSE(app), { force: true });
+    const aResult = await finished(a);
+    assert.notEqual(aResult.status, 0);
+    assert.match(aResult.said, new RegExp(`an earlier install \\(pid ${dead}\\) left`));
+    assert.equal(readFileSync(LOCK(app), "utf8"), text);
+    assert.equal(existsSync(join(app, "mods", "cc-tasks")), false);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("a killed install leaves its lock, and the next install refuses it until it is removed", only, async () => {
   const app = appHome(SETTINGS);
   try {
     assert.equal(install(app).status, 0);
@@ -59,11 +79,36 @@ test("a killed install leaves its lock, and the next install takes it over", onl
     assert.equal(held.pid, a.pid);
     a.kill("SIGKILL");
     await finished(a);
-    assert.equal(existsSync(LOCK(app)), true);
-    const retry = install(app);
-    assert.equal(retry.status, 0);
+    const left = readFileSync(LOCK(app), "utf8");
+    const blocked = install(app);
+    assert.notEqual(blocked.status, 0);
+    assert.match(blocked.said, new RegExp(`an earlier install \\(pid ${a.pid}\\) left .*\\.install-lock behind; if no install is running, remove that file`));
+    assert.equal(readFileSync(LOCK(app), "utf8"), left);
+    rmSync(LOCK(app), { force: true });
+    const after = install(app);
+    assert.equal(after.status, 0);
     assert.equal(existsSync(LOCK(app)), false);
     assert.equal(readFileSync(installed(app, "main.js"), "utf8"), repo("main.js"));
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// The sweep is limited to owned mod folders and exact installer temp names: an unmanaged mod's own files that merely
+// contain `.cc-tmp-` are the person's and stay.
+test("the sweep leaves an unmanaged mod's .cc-tmp-named files alone", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    const own = join(app, "mods", "my-own-mod");
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, "notes.cc-tmp-archive.md"), "notes of mine\n");
+    writeFileSync(join(own, ".main.js.cc-tmp-999999"), "not the installer's\n");
+    assert.equal(install(app).status, 0);
+    assert.equal(readFileSync(join(own, "notes.cc-tmp-archive.md"), "utf8"), "notes of mine\n");
+    assert.equal(readFileSync(join(own, ".main.js.cc-tmp-999999"), "utf8"), "not the installer's\n");
+    // An owned mod's stale installer temp of that exact shape is swept, though.
+    writeFileSync(join(app, "mods", "cc-tasks", ".main.js.cc-tmp-999999"), "stale\n");
+    assert.equal(install(app).status, 0);
+    assert.equal(existsSync(join(app, "mods", "cc-tasks", ".main.js.cc-tmp-999999")), false);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
 

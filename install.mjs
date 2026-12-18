@@ -268,10 +268,11 @@ const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).r
 // the app home for its whole length, and --check, which writes nothing, takes none.
 //
 // The lock is a hard link to a file that already holds this run's pid and a token: creating a link is atomic and fails
-// if the name is taken, and the file is complete before it has a name, so a crash can never leave a lock with no owner
-// in it. A dead owner's lock is taken over by renaming it aside — one run wins the rename — and a lock that changed
-// under the renamer is put back. A live or ambiguous owner is never treated as dead: pid 0 being allowed (EPERM) is
-// alive, and a lock file this installer can't read is a reason to stop and say so, not to delete it.
+// if the name is taken, and the file is complete before it has a name, so a crash cannot leave a lock with no owner in
+// it. A lock left by a run that is gone is never taken over: removing or replacing the file cannot be done atomically
+// against a new owner that appears between the read and the change, so the install stops, names the pid and the file,
+// and leaves it for the person to remove once sure nothing is running. A live owner, EPERM or anything ambiguous is
+// not dead either, and a lock file this installer can't read stops it the same way.
 const LOCK = join(app, ".install-lock");
 const STAGING = join(app, ".install-staging");
 const LOCK_TMP = `${LOCK}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
@@ -281,8 +282,8 @@ const LOCK_PAYLOAD = JSON.stringify({ pid: process.pid, token: Math.random().toS
 const pidAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code !== "ESRCH"; }
 };
-// { missing: true } for a lock that isn't there (a takeover in progress is not an unreadable lock), null for a file
-// that is there and isn't this installer's.
+// { missing: true } for a lock that isn't there (an owner releasing between a failed link and the read), null for a
+// file that is there and isn't this installer's.
 const readLock = (file) => {
   let raw;
   try { raw = readFileSync(file, "utf8"); } catch (e) { return e.code === "ENOENT" ? { missing: true } : null; }
@@ -298,11 +299,11 @@ function releaseLock() {
 }
 
 function takeLock() {
-  for (let attempt = 0; attempt < 10; attempt++) {
+  process.on("exit", releaseLock);
+  for (let attempt = 0; attempt < 5; attempt++) {
     writeFileSync(LOCK_TMP, LOCK_PAYLOAD);
     try {
       try { linkSync(LOCK_TMP, LOCK); } finally { rmSync(LOCK_TMP, { force: true }); }
-      process.on("exit", releaseLock);
       return;
     } catch (e) { if (e.code !== "EEXIST") throw e; }
     const held = readLock(LOCK);
@@ -315,17 +316,9 @@ function takeLock() {
       console.log(`  another install is running (pid ${held.pid}); it holds ${LOCK}`);
       process.exit(1);
     }
-    // Read once more before moving it aside: the lock seen a moment ago may already be a new owner's.
-    const again = readLock(LOCK);
-    if (!again?.missing && again && again.raw !== held.raw) continue;
-    if (again?.missing) continue;
-    const stale = `${LOCK}.stale-${process.pid}-${attempt}-${Math.random().toString(36).slice(2)}`;
-    try { renameSync(LOCK, stale); }
-    catch (e) { if (e.code === "ENOENT") continue; throw e; }
-    const moved = readLock(stale);
-    if (moved && !moved.missing && moved.raw === held.raw) { rmSync(stale, { force: true }); continue; }
-    try { if (!lstatOrNull(LOCK)) renameSync(stale, LOCK); else rmSync(stale, { force: true }); }
-    catch { rmSync(stale, { force: true }); }
+    pause("lock-stale");
+    console.log(`  an earlier install (pid ${held.pid}) left ${LOCK} behind; if no install is running, remove that file and run this again`);
+    process.exit(1);
   }
   console.log(`  couldn't take ${LOCK}; run the install again`);
   process.exit(1);
@@ -341,25 +334,35 @@ function pause(step) {
   while (existsSync(file)) Atomics.wait(sleeper, 0, 0, 20);
 }
 
-// Under the lock every `.cc-tmp-*` in mods/, everything in the staging folder, and any lock temp of a pid that is gone
-// is what a run that died left behind: nothing else is running, so sweeping them cannot take a live install's work.
+// Under the lock, what a run that died left behind is swept: the staging folder, lock temps whose pid is gone, and
+// exact installer temp files (`.<name>.cc-tmp-<pid>`) inside the mod folders this installer owns. An unmanaged mod's
+// files are its own however they are named, and nothing outside those locations is touched.
+const TEMP_FILE = /^\..+\.cc-tmp-\d+$/;
+const LOCK_TEMP = /^\.install-lock\.(tmp|stale)-(\d+)-/;
+
 function sweepStale() {
   rmSync(STAGING, { recursive: true, force: true });
   mkdirSync(STAGING, { recursive: true });
   for (const name of readdirSync(app)) {
-    if (!name.startsWith(".install-lock.")) continue;
-    const pid = Number.parseInt(name.slice(".install-lock.".length).split("-")[1], 10);
-    if (!Number.isInteger(pid) || !pidAlive(pid)) rmSync(join(app, name), { force: true });
+    const match = LOCK_TEMP.exec(name);
+    if (match && !pidAlive(Number(match[2]))) rmSync(join(app, name), { force: true });
   }
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) { walk(path); continue; }
-      if (entry.name.includes(".cc-tmp-")) rmSync(path, { force: true });
-    }
-  };
-  if (existsSync(join(app, "mods"))) walk(join(app, "mods"));
+  const modsDir = join(app, "mods");
+  if (!existsSync(modsDir)) return;
+  for (const entry of readdirSync(modsDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+    const folder = join(modsDir, entry.name);
+    if (!ownedFolder(folder)) continue;
+    const walk = (dir) => {
+      for (const item of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, item.name);
+        if (item.isSymbolicLink()) continue;
+        if (item.isDirectory()) { walk(path); continue; }
+        if (TEMP_FILE.test(item.name)) rmSync(path, { force: true });
+      }
+    };
+    walk(folder);
+  }
 }
 
 // What this installer owns inside mods/, and the two ways a mod is put there:
@@ -467,6 +470,24 @@ function installMod(from, target, options) {
   return "installed";
 }
 
+// Every mod a layout names, however deep (a pane header's mod sits inside a tab block's content).
+function layoutReferences(layout) {
+  const names = new Set();
+  const walk = (value) => {
+    if (Array.isArray(value)) { for (const item of value) walk(item); return; }
+    if (!value || typeof value !== "object") return;
+    if (typeof value.mod === "string") names.add(value.mod);
+    for (const child of Object.values(value)) walk(child);
+  };
+  walk(layout);
+  return [...names];
+}
+
+// Herdr's own mods the layout names. A first install can run before Herdr has ever started in this app home, and Herdr
+// writes these itself on start, so their absence then is not a failure; a copy that is there is checked by the app's
+// own check like any other.
+const SHIPPED = new Set(["sheet-side", "sheet-tabs", "sheet-pane", "files", "changes"]);
+
 // Herdr's sheet-tabs, from this app's own copy, with the window's buttons left to the Tasks button. Done on every
 // install, so it follows the Herdr it was made from; null when sheet-tabs no longer reads the window where it did.
 function copySheetTabs() {
@@ -494,7 +515,7 @@ function writeLayout(tabs) {
   // check, the same gate as any mod, a linked one too — and left as it is otherwise. Nothing is deleted on the strength
   // of a layout that wasn't written. Written in place, as a layout file may be a link to one kept elsewhere: a rename
   // would replace the link with a plain file and leave its target stale.
-  const named = [...new Set(blocksOf(layout, MINE).map((b) => b.mod))];
+  const named = layoutReferences(layout);
   const broken = named.filter((mod) => !modLoads(mod));
   if (broken.length) {
     console.log(`  layout: left as it is; ${broken.join(", ")} ${broken.length === 1 ? "doesn't" : "don't"} load`);
@@ -504,10 +525,13 @@ function writeLayout(tabs) {
   return true;
 }
 
-// The app's own load check for one installed mod: the one gate that knows a mod from a folder, and the same one the
-// checks at the end of an install use.
+// The app's own load check for one referenced mod: the one gate that knows a mod from a folder, and the same one the
+// checks at the end of an install use. A built-in Herdr writes on first start is allowed while absent; anything else
+// not installed — or present and failing the check, a link included — is fatal to the layout write.
 function modLoads(mod) {
-  try { herdr("check", join(app, "mods", mod)); return true; } catch { return false; }
+  const folder = join(app, "mods", mod);
+  if (!lstatOrNull(folder)) return !MINE.has(mod) && SHIPPED.has(mod);
+  try { herdr("check", folder); return true; } catch { return false; }
 }
 
 checkLetters();
@@ -521,7 +545,7 @@ if (args.has("--check")) {
   // The tab-row copy is generated on Windows and Linux, and only when the installed layout names it; a layout that keeps
   // Herdr's own `sheet-tabs` has nothing to say about it either way.
   const layout = layoutNamed(LAYOUT);
-  const named = layout ? new Set(blocksOf(layout, MINE).map((b) => b.mod)) : new Set();
+  const named = new Set(layout ? layoutReferences(layout).filter((mod) => MINE.has(mod)) : []);
   for (const m of [...mods, ...(named.has(TABS_COPY) ? [TABS_COPY] : [])]) {
     const folder = join(app, "mods", m);
     if (!existsSync(folder)) { failed = true; console.log(`  ${m}: not installed at ${folder}; node install.mjs puts it there`); continue; }
@@ -678,18 +702,39 @@ function windowNote() {
   if (typeof shown !== "string" || !(errors === undefined || Array.isArray(errors))) return;
   const ours = layoutNamed(LAYOUT), there = shown === LAYOUT ? ours : layoutNamed(shown);
   if (!ours || !there) return;
-  // The mods this install puts on screen, as the installed layout puts them there.
-  const home = [...new Set(blocksOf(ours, MINE).map((b) => b.mod))];
-  if (!home.length) return;
-  const blocks = blocksOf(there, MINE, layoutNamed(shown, true));
-  for (const mod of home) {
-    const own = blocks.filter((b) => b.mod === mod), panes = own.filter((b) => !b.button), drawn = panes.length ? panes : own;
-    if (drawn.some((b) => !b.hiddenBy)) continue;
-    if (!own.length)
-      console.log(`  window: ${mod}: installed but not on screen — the window is on the ${shown} layout, which has no block for it; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
-    else {
-      const [block] = drawn;
-      console.log(`  window: ${mod}: installed but not on screen — the ${block.hiddenBy} block is hidden in the ${shown} layout; herdr-app do layout.show '{"id":"${block.hiddenBy}"}' shows it`);
+  // What the installed Command Center layout puts on screen: its own block ids and roles, not whatever the shown layout
+  // happens to keep. A Tasks column stays expected when only the tab-row button is drawn in the layout the window is on.
+  const homeBlocks = blocksOf(ours, MINE);
+  const home = [...new Set(homeBlocks.map((b) => b.mod))];
+  if (home.length) {
+    // A mod that isn't installed has its own "not installed" line and no visibility reason here; and while the installed
+    // layout misses a mod, another layout is not recommended in place of it.
+    const installed = home.filter((mod) => existsSync(join(app, "mods", mod)));
+    const missingHome = home.filter((mod) => !installed.includes(mod));
+    const blocks = blocksOf(there, MINE, layoutNamed(shown, true));
+    for (const mod of installed) {
+      const expectedAll = homeBlocks.filter((b) => b.mod === mod);
+      const expectedPanes = expectedAll.filter((b) => !b.button);
+      const expected = expectedPanes.length ? expectedPanes : expectedAll;
+      const own = blocks.filter((b) => b.mod === mod);
+      let missing = null, hiddenBy = null;
+      for (const want of expected) {
+        const sameRole = own.filter((b) => Boolean(b.button) === Boolean(want.button));
+        const found = sameRole.find((b) => b.id === want.id) ?? sameRole[0];
+        if (!found) { missing = want; break; }
+        if (found.hiddenBy) { hiddenBy = found.hiddenBy; break; }
+      }
+      if (hiddenBy) {
+        console.log(`  window: ${mod}: installed but not on screen — the ${hiddenBy} block is hidden in the ${shown} layout; herdr-app do layout.show '{"id":"${hiddenBy}"}' shows it`);
+      } else if (missing) {
+        const base = `  window: ${mod}: installed but not on screen — the window is on the ${shown} layout, which has no ${missing.id} block for it`;
+        if (shown !== LAYOUT && missingHome.length)
+          console.log(`${base}; the ${LAYOUT} layout can't be shown until ${missingHome.join(", ")} ${missingHome.length === 1 ? "is" : "are"} installed`);
+        else if (shown !== LAYOUT)
+          console.log(`${base}; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
+        else
+          console.log(`  window: ${mod}: installed but not on screen — the ${missing.id} block is not in the ${LAYOUT} layout`);
+      }
     }
   }
   for (const error of errors ?? []) {

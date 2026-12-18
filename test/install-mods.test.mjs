@@ -227,3 +227,24 @@ test("a referenced mod linked to nothing is fatal, and the layout is left alone"
     assert.match(said, /layout: left as it is; cc-tasks doesn't load/);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
+
+// The gate covers every mod the layout names, Herdr's shipped ones included: a first install has none of them yet (the
+// app supplies them on start), a copy that is there and fails the app's own check is fatal, and the old layout stays.
+test("an unloadable referenced shipped mod leaves the existing layout untouched", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    for (const name of ["sheet-side", "sheet-tabs", "sheet-pane", "files", "changes"]) {
+      mkdirSync(join(app, "mods", name), { recursive: true });
+      writeFileSync(join(app, "mods", name, "main.js"), "// shipped\n");
+    }
+    assert.equal(install(app).status, 0, "all five shipped copies load");
+    const layoutFile = join(app, "layouts", "command-center.json");
+    writeFileSync(layoutFile, '{"id":"root","children":[],"note":"kept"}\n');
+    rmSync(join(app, "mods", "sheet-pane", "main.js"));
+    const { said, status } = install(app);
+    assert.notEqual(status, 0);
+    assert.match(said, /layout: left as it is; sheet-pane doesn't load/);
+    assert.equal(readFileSync(layoutFile, "utf8"), '{"id":"root","children":[],"note":"kept"}\n');
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
