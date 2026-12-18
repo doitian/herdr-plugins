@@ -883,10 +883,16 @@ const HELD_NOTES = "These notes are in a file here and have not been sent to Lin
 
 // Whether a task's notes hold anything to send into a document, read at the place the panel names for them — its file, or
 // the section a space's old file keeps for the terminal — now, so that a file written since the panel's own read counts
-// too. False where the panel named no place: a task in no repo keeps no file to send.
+// too. False where the panel named no place: a task in no repo keeps no file to send. A file at that path that is not
+// this task's is no draft of its either, and is left untouched: one whose mark names other notes, and an unmarked one
+// whose title line names another task or none that can be told, are the files `docread` and `docupload` leave alone.
 function heldNotes(linear, t) {
   if (!t.root || !t.file) return false;
   const local = at(t.on ?? null, "docfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy });
+  const mark = local?.cache ?? null;
+  if (mark?.lookup && t.id && mark.lookup !== t.id) return false;
+  const kind = mark ? null : unmarkedKind(local?.text ?? null, t.github);
+  if (kind === "foreign" || kind === "unknown") return false;
   return Boolean(linear.uploadBody(local?.text ?? local?.kept ?? "", { title: local?.text !== null }));
 }
 
@@ -904,20 +910,28 @@ async function documentsText(doc) {
 // documents of its space to carry on with, which it picks one of. A create names the team it was asked for: one whose
 // team has changed since — a picker may wait any length of time — is refused here, before anything is made, rather
 // than making the document in another team than the one the row will keep its address under.
-// `existing` asks only for a document that is there already; `root`, `file`, `terminal`, `legacy` and `on` say where the
-// notes are, and no document is made empty under notes those hold: what is found is opened, and what is not is said.
+// `existing` asks only for a document that is there already; `root`, `file`, `terminal`, `legacy`, `github`, `id` and
+// `on` say where the notes are and whose they are, and no document is made empty under notes those hold: what is found is
+// opened, and what is not is said.
 async function notes(t) {
   if (!t.doc) return console.log(JSON.stringify(ensureNotes(t)));
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to make it there.`);
-  const held = heldNotes(linear, t);
-  if (t.existing || (held && !t.from)) {
-    const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
-    if (!found) return console.log(JSON.stringify({ missing: true, ...(held && !t.existing ? { text: HELD_NOTES } : {}) }));
+  // The document is looked for before the notes are read: one that is there is opened, and opening it is no business of
+  // the machine the notes are on, which may be slow or away — nor of a document being made, so only a create reads them.
+  const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
+  if (found) {
     const { id, title, url } = found;
     return console.log(JSON.stringify({ doc: { id, title, url } }));
   }
+  if (t.existing) return console.log(JSON.stringify({ missing: true }));
+  // A document that is not there is not made under notes this task already holds: they go into one with Upload. Their
+  // place cannot be read — another machine away, a folder that will not answer — makes nothing either, so that notes
+  // that were never seen are not left outside a document made for them.
+  let held;
+  try { held = heldNotes(linear, t); } catch (e) { throw new Error(`The notes could not be read, so no document was made: ${e?.message ?? e}`); }
+  if (held && !t.from) return console.log(JSON.stringify({ missing: true, text: HELD_NOTES }));
   const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null,
     fromTitle: t.fromTitle ?? null, omit: t.omit ?? [] });
   if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));

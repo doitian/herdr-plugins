@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { unmarkedKind } from "../mods/cc-tasks/files.js";
 import { uploadBody } from "../mods/cc-tasks/docs.js";
@@ -796,7 +796,8 @@ test("a space's draft with a Resources block is copied whole, and taken up once 
 // what the panel last saw, so a file written after its read counts too.
 test("no document is made empty over notes this task has not sent", () => {
   withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
-    const args = { ...doc, root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    const args = { ...doc, id: "SOL:document:Solopreneur/SOL-12", github: "", root, file: "SOL-12.md",
+      heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
     wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
     const refused = ask("notes", args);
     assert.equal(refused.code, 0);
@@ -825,6 +826,86 @@ test("no document is made empty over notes this task has not sent", () => {
     assert.match(refused.out.text, /Upload makes the document/);
     assert.deepEqual(linear().documents, []);
   });
+});
+
+// A file at the notes' path that is not this task's is no draft of its to wait for: a document is made for this task
+// with it left exactly as it is, as docread and docupload leave it. That is an old naming rule's file whose title line
+// names another task, one whose mark names other notes, and one that says neither — while a file the user has kept as
+// this task's own is its draft, and no document is made empty over it.
+test("no document is refused for a file that is another task's", () => {
+  // An old rule's file for bob, at the owner-qualified path alice's task reads: it is bob's, and alice's document is made.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const text = "# bob/alice-api#1: Bob's thing\n\nbob's draft\n", file = join(root, ".agents", "tasks", "alice-api-1.md");
+    wrote(root, "alice-api-1.md", text);
+    const made = ask("notes", { doc: { parent: "alice", title: "api#1" }, id: "SOL:document:alice/api#1", github: "alice/api#1",
+      root, file: "alice-api-1.md", heading: "api#1", terminal: null, legacy: null, on: null });
+    assert.equal(made.code, 0);
+    assert.equal(made.out.doc.title, "api#1");
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.equal(linear().documents.length, 2);
+  });
+  // A mark that names other notes, and an unmarked file whose title line names no task that can be told: neither is this
+  // task's draft, and the document is made.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const id = "SOL:document:Solopreneur/SOL-12", file = join(root, ".agents", "tasks", "SOL-12.md"),
+      mark = join(root, ".agents", "tasks", ".doc", "SOL-12.md.json"), text = "# SOL-12: Revoke sessions\n\ntheirs\n";
+    wrote(root, "SOL-12.md", text);
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ id: "d7", updatedAt: "2026-01-01T00:00:02.000Z", content: "theirs", text,
+      lookup: "SOL:document:Solopreneur/SOL-13" }));
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id, github: "", root, file: "SOL-12.md",
+      heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    assert.equal(ask("notes", args).out.doc.title, "SOL-12");
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:document:Solopreneur/SOL-13");
+  });
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    const text = "my private notes\n";
+    wrote(root, "alice-api-2.md", text);
+    const made = ask("notes", { doc: { parent: "alice", title: "api#2" }, id: "SOL:document:alice/api#2", github: "alice/api#2",
+      root, file: "alice-api-2.md", heading: "api#2", terminal: null, legacy: null, on: null });
+    assert.equal(made.out.doc.title, "api#2");
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "alice-api-2.md"), "utf8"), text);
+  });
+  // Kept as this task's own — a claim for it — the same file is its draft: no document is made empty over it.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const id = "SOL:document:Solopreneur/SOL-12", text = "# SOL-12: Revoke sessions\n\nmine\n",
+      mark = join(root, ".agents", "tasks", ".doc", "SOL-12.md.json");
+    wrote(root, "SOL-12.md", text);
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ lookup: id, claim: true }));
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id, github: "", root, file: "SOL-12.md",
+      heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    const refused = ask("notes", args);
+    assert.equal(refused.out.missing, true);
+    assert.match(refused.out.text, /Upload makes the document/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
+// The notes' machine has no business in opening a document that is there: that is looked for first, and only a create
+// reads the notes. A machine that cannot be reached makes no document — notes that were never seen must not be left
+// outside one made for them — and says why.
+test("a document that is there is opened without the notes' machine", { skip: process.platform === "win32" ? "a failing hc stub" : false }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-away-")), hc = join(dir, "hc");
+  try {
+    writeFileSync(hc, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const state = { ...TEAM, documents: [
+      { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+      { id: "d2", title: "SOL-12", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    ] };
+    withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+      const place = { root, file: "SOL-12.md", id: "SOL:document:Solopreneur/SOL-12", github: "", terminal: null, legacy: null, on: "away" };
+      const opened = ask("notes", { doc: { parent: "Solopreneur", title: "SOL-12" }, ...place, existing: true });
+      assert.equal(opened.code, 0);
+      assert.deepEqual([opened.out.doc.title, opened.out.doc.url], ["SOL-12", "https://linear.app/test/document/sol-12-d2"]);
+      // Nothing is there, and the notes cannot be read: nothing is made either.
+      const refused = ask("notes", { doc: { parent: "Solopreneur", title: "SOL-13" }, ...place });
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.said, /The notes could not be read, so no document was made/);
+      assert.equal(linear().documents.length, 2);
+    }, { HC_BIN: hc });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // A summary reads the notes of the file for this task, and an old naming rule's file for another task at the same

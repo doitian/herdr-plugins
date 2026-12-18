@@ -38,10 +38,12 @@ const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : 
 // An agent outside a git repo has no folder to keep a file or a summary in: its notes can still be a Linear document,
 // and are cached under the document's own identity (files.js), not under a file name two tasks can share.
 const filesId = (n) => notesCacheId(n, docOn(), docTeam());
-// Where a task's notes are on disk, for the command that may not make a document empty over notes it has not sent: the
-// file, or the section a space's old file keeps for the terminal, on the machine it is on. Nothing where there is no
-// repo: such a task has no file to send.
-const notesPlace = (n) => (n?.root ? { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null } : {});
+// Where a task's notes are on disk, and whose they are, for the command that may not make a document empty over notes it
+// has not sent: the file, or the section a space's old file keeps for the terminal, on the machine it is on, under the
+// identity the cache is kept by. Nothing where there is no repo: such a task has no file to send.
+const notesPlace = (n) => (n?.root
+  ? { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, github: n.github ?? "", id: filesId(n), on: n.machine ?? null }
+  : {});
 // Where the notes file a document's notes came from would be, keyed by everything that decides it: the machine, the
 // checkout and the file, and the space's old file a terminal's section is read from. The notes are cached under their
 // document's identity, which does not change when that place does — an issue that gains a lead agent, a lead that moves
