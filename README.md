@@ -488,11 +488,18 @@ are kept, and a file and document that both changed is a conflict the section sa
 and what is missing is put into the document in Linear, which is where the notes are written from then on. A cache
 that cannot be written still shows the document's notes, with the trouble said apart from Linear's. The file belongs to
 one task — a GitHub issue's or review's name carries its owner, so two owners' same-named repositories no longer share
-one — and the mark beside it names the notes it was made for. A file whose mark names other notes, carried over by the
-accepted owner/dash collision or by a notes identity changed under it, is left where it is: not shown, not written
+one — and the mark beside it names the notes it was made for: the work item's own identity (its ticket or issue key, or
+a GitHub identifier), not the agent, terminal or machine whose read or upload left it, nor the place its document was
+found under. Every agent of one task — a second terminal on it, another Herdr window, another computer — reads the same
+notes as the task's, and uploads from them; a note's document is the task's, and a Jira item's project naming it while
+the item is listed and its key's prefix naming it while it is not are the same document's two places, not two tasks'.
+A file whose mark names other notes, carried over by the accepted owner/dash collision or by a notes identity changed
+under it, is left where it is: not shown, not written
 over, and nothing of it is uploaded. A Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
-document named after its project (its key's prefix when the issue carries no project name), a GitHub issue's or review's
+document named after its project (its key's prefix when the issue carries no project name, and the project's document
+when the ticket's item is no longer listed: the document is looked for under the project first and then under the
+prefix, so notes made either way are found), a GitHub issue's or review's
 under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
 space, its own named by the machine it is on and the terminal's id (`d7l/t42`): a terminal's id is unique on its
 machine only, and two machines' spaces of one name share the space's document, so the title carries the machine. This

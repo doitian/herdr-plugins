@@ -243,6 +243,23 @@ const unmarkedKind = (text, github) => {
   return id === github ? "own" : "foreign";
 };
 
+// Whether a cache mark's `lookup` names this task's notes: the work item's own, source-qualified identity (the panel's
+// `id`), or — for a mark written before the identity was the item's — the document's place it was keyed by then. An
+// issue's place is its identifier; a GitHub task's is its owner and identifier, which does not move; a Jira item's
+// project and its key's prefix are two places of one ticket, so either is its own. Another task's mark names another
+// identifier, so a file two tasks' names collide on is still refused. An agent's own notes have no item to fall back
+// to: their place is their whole identity. files.js's notesLookupOwns is the panel's copy of this rule; the tests keep
+// the two alike.
+const ownsNotes = (lookup, id, doc, team) => {
+  if (!lookup || !id) return true;
+  if (lookup === id) return true;
+  if (!doc?.notesId) return false;
+  if (doc.issue) return lookup === `${team}:document:issue:${doc.issue}`;
+  const drifts = doc.notesId.startsWith("jira:") || doc.notesId.startsWith("key:");
+  if (!drifts) return lookup === `${team}:document:${doc.parent}/${doc.title}`;
+  return lookup.startsWith(`${team}:document:`) && lookup.endsWith(`/${doc.title}`);
+};
+
 // What a document's read gives its cache, written where the file is: the notes file as it now reads (`text`, null to
 // keep it as it is) and the mark beside it, the document and the notes it was last brought into step with. `expect` is
 // the place the read planned against — the file, its mark, and the draft still in a space's old file while the terminal
@@ -920,7 +937,7 @@ function heldNotes(linear, t) {
   if (!t.root || !t.file) return false;
   const local = at(t.on ?? null, "docheld", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy });
   const mark = local?.cache ?? null;
-  if (mark?.lookup && t.id && mark.lookup !== t.id) return false;
+  if (mark?.lookup && t.id && !ownsNotes(mark.lookup, t.id, t.doc, linear.team)) return false;
   const kind = mark ? null : unmarkedKind(local?.text ?? null, t.github);
   if (kind === "foreign" || kind === "unknown") return false;
   return Boolean(linear.uploadBody(local?.text ?? local?.kept ?? "", { title: local?.text !== null }));
@@ -997,15 +1014,20 @@ async function docRead(t) {
     conflict: false, gone: false, missing: !found, unsent: false });
   const planOver = (place) => {
     // A mark generated for other notes — a file carried over by the accepted name collision, or a notes identity
-    // changed under it — stays where it is: this read shows the document's own notes without a file, and nothing of it
-    // is a draft of this task's: `foreign`, so that no Upload or word of notes still to send is said of it.
-    if (place.cache?.lookup && t.id && place.cache.lookup !== t.id) return { ...noFile(), foreign: true };
+    // changed under it — stays where it is: this read shows this task's notes without a file, and nothing of it is a
+    // draft of this task's: `foreign`, so that no Upload or word of notes still to send is said of it. A mark that
+    // names this work item under another place — the item was listed when the notes were cached, and is not now — is
+    // this task's, and is read.
+    if (place.cache?.lookup && t.id && !ownsNotes(place.cache.lookup, t.id, t.doc, linear.team)) return { ...noFile(), foreign: true };
     // An unmarked file at a GitHub issue's path can be a file the naming rule this change replaces made for another
     // task: its title line says whose it is, and one that says nothing is not guessed at.
     const kind = place.cache ? null : unmarkedKind(place.text, t.github);
     if (kind === "foreign" || kind === "unknown")
       return { ...noFile(), legacy: kind === "foreign", unknown: kind === "unknown" };
     const plan = linear.notesFrom({ heading: t.heading ?? "", file: place.text, cache: claimed(place.cache) ? null : place.cache, read });
+    // A mark written before the notes were keyed by the work item is brought to that identity — a claim stays a claim —
+    // so that every agent of the task writes and reads the same one from here on.
+    if (place.cache && place.cache.lookup && place.cache.lookup !== t.id && !plan.adopt) plan.adopt = { ...place.cache, lookup: t.id };
     // A terminal's own notes still in its space's old file are its draft: no cache file is made over them while the
     // document does not have them — the section shows them as they are, since a document that exists offers no Upload to
     // send them with — and once the document ends with them, the file the panel reads is made from the document and
@@ -1070,7 +1092,7 @@ async function docUpload(t) {
   const stored = local?.cache ?? null;
   // Two tasks whose notes files share a name: a cache that names other notes is not this task's Upload source, and
   // sending it would put another document's notes into this one.
-  if (stored?.lookup && t.id && stored.lookup !== t.id) {
+  if (stored?.lookup && t.id && !ownsNotes(stored.lookup, t.id, t.doc, linear.team)) {
     console.log(JSON.stringify({ doc: null, added: false, why: "foreign", cached: false }));
     return;
   }

@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesSection, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind } from "./files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind, notesLookupOwns } from "./files.js";
 import { docLabel, nameOfMachine, notesFrom, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -644,7 +644,7 @@ export default class Tasks extends View {
     // A GitHub task's unmarked file may be one the naming rule this change replaces made for another task, at a path
     // the two rules share. The same classifier the read uses says whether the file names this task: only then is it
     // shown before Linear answers — a foreign or untellable one waits for the read.
-    return firstPaintFile(text, cache, n.github, !cache?.lookup || cache.lookup === filesId(n));
+    return firstPaintFile(text, cache, n.github, notesLookupOwns(cache?.lookup, n, docOn(), docTeam()));
   }
 
   // A task's notes kept in a Linear document, read by `cc-task.mjs docread` here, with the file they are cached in: the

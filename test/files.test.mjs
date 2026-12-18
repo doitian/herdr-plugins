@@ -23,7 +23,7 @@ test("an unmarked GitHub file is told apart by its title line before Linear answ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesSection, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, notesLookupOwns } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -117,18 +117,27 @@ test("a document picked is answered with its shown title and the notes in use no
   assert.deepEqual(notesArgs(own, { pick: false }, true), { doc: { parent: "api", title: "t42" }, pick: false, omit: [] });
 });
 
-// The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
-// files would share a name (`alice/api#1` and `bob/api#1` both `api-1`) are different documents — else the file's own
-// name, which carries the owner now, since the key is still the repository and number for the summary's sake.
-test("notes are cached under the document's own identity, and the file's otherwise", () => {
-  const alice = { ...SPACE, key: "api-1", file: "alice-api-1.md", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1" } };
-  const bob = { ...alice, file: "bob-api-1.md", doc: { parent: "bob", title: "bob/api#1" } };
-  assert.equal(notesCacheId(alice, true, "SOL"), "SOL:document:alice/alice/api#1");
+// The panel keeps one task's notes under the work item's own identity when it has one — the ticket or issue it is, not
+// the document's place, which moves with the organization a task is resolved under (a Jira item's project while it is
+// listed, its key's prefix while it is not) — and under a document's place only for an agent's own notes. Two tasks
+// whose files the accepted collision makes one (`alice/foo-bar#1` and `alice-foo/bar#1`) are still two identifiers.
+test("notes are cached under the work item's identity, its document's place only without one", () => {
+  const alice = { ...SPACE, key: "api-1", file: "alice-api-1.md", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1", notesId: "github:alice/api#1" } };
+  const bob = { ...alice, file: "bob-api-1.md", doc: { parent: "bob", title: "bob/api#1", notesId: "github:bob/api#1" } };
+  assert.equal(notesCacheId(alice, true, "SOL"), "SOL:notes:github:alice/api#1");
   assert.notEqual(notesCacheId(alice, true, "SOL"), notesCacheId(bob, true, "SOL"));
+  // A ticket whose item is no longer listed names its document by its key's prefix, and is the same notes as the item
+  // that named its project: one identity, whatever place the task resolves the document under.
+  const listed = { ...alice, doc: { parent: "Gradual", title: "SC-15490", notesId: "jira:SC-15490" } };
+  const unlisted = { ...alice, doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" } };
+  assert.equal(notesCacheId(listed, true, "SOL"), notesCacheId(unlisted, true, "SOL"));
+  assert.notEqual(notesCacheId(listed, true, "SOL"), notesCacheId(alice, true, "SOL"));
+  // An agent's own notes have no item: their place is their identity.
+  assert.equal(notesCacheId({ ...SPACE, doc: { parent: "api", title: "d9l/t42" } }, true, "SOL"), "SOL:document:api/d9l/t42");
   // An issue's notes are the issue's, and the team they are kept in is part of it: the same issue in another team is
   // another place, and no repo is needed to name it.
-  const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes" } };
-  assert.equal(notesCacheId(issue, true, "SOL"), "SOL:document:issue:SOL-43");
+  const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" } };
+  assert.equal(notesCacheId(issue, true, "SOL"), "SOL:notes:linear:SOL-43");
   assert.notEqual(notesCacheId(issue, true, "SOL"), notesCacheId(issue, true, "ENG"));
   // Off, the file's own name: the two tasks' key is one name, and their files — and their Notes state — are two.
   assert.notEqual(notesCacheId(alice, false, "SOL"), notesCacheId(bob, false, "SOL"));
@@ -136,6 +145,38 @@ test("notes are cached under the document's own identity, and the file's otherwi
   assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/alice-api-1.md");
   // A notes object with no file of its own still has an identity.
   assert.equal(notesCacheId({ ...alice, file: undefined }, false), "d9l:/code/repo/.agents/tasks/api-1");
+});
+
+// A mark beside a file names the notes it was made for. A work item keeps its own identity across the place its
+// document is resolved under (a Jira item's project, or its key's prefix once the item is not listed), so a mark the
+// other agent of the same task, terminal or machine left is this task's. Another task's mark is not: the accepted
+// collision's two tasks name different identifiers, and an agent's own notes have no item to fall back to.
+test("a mark is this task's by the work item it names, wherever its document was", () => {
+  const ticket = { ...SPACE, doc: { parent: "Gradual", title: "SC-15490", notesId: "jira:SC-15490" } };
+  // The identity the panel keeps the notes under, and the one a read writes beside the file.
+  assert.ok(notesLookupOwns("SOL:notes:jira:SC-15490", ticket, true, "SOL"));
+  // A mark #38 wrote, whose lookup was the document's place: under the project the item named, or the key's prefix.
+  assert.ok(notesLookupOwns("SOL:document:Gradual/SC-15490", ticket, true, "SOL"));
+  assert.ok(notesLookupOwns("SOL:document:SC/SC-15490", ticket, true, "SOL"));
+  // A Linear issue's old mark named the issue, not its place; and no mark at all is this task's own.
+  const issue = { ...SPACE, doc: { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" } };
+  assert.ok(notesLookupOwns("SOL:document:issue:SOL-43", issue, true, "SOL"));
+  assert.ok(notesLookupOwns(null, issue, true, "SOL"));
+  // Another task's: another team, another identifier, or a file mode id where a document is expected.
+  assert.ok(!notesLookupOwns("ENG:notes:jira:SC-15490", ticket, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:notes:jira:SC-15491", ticket, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:notes:linear:SC-15490", ticket, true, "SOL"));
+  // The accepted collision, whose two tasks' files are one name: the marks name different identifiers.
+  const a = { ...SPACE, doc: { parent: "alice", title: "alice/foo-bar#1", notesId: "github:alice/foo-bar#1" } };
+  const b = { ...SPACE, doc: { parent: "alice-foo", title: "alice-foo/bar#1", notesId: "github:alice-foo/bar#1" } };
+  assert.ok(notesLookupOwns("SOL:document:alice/alice/foo-bar#1", a, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:document:alice/alice/foo-bar#1", b, true, "SOL"));
+  // An agent's own notes are their file's place, exactly: another space's same terminal id is another notes.
+  const own = { ...SPACE, doc: { parent: "api", title: "d9l/t42" } };
+  assert.ok(notesLookupOwns("SOL:document:api/d9l/t42", own, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:document:box/d9l/t42", own, true, "SOL"));
+  // With the notes in files there is no mark to own.
+  assert.ok(!notesLookupOwns("SOL:document:Gradual/SC-15490", ticket, false, "SOL"));
 });
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead

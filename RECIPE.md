@@ -430,9 +430,7 @@ a summary of its agent's work.
   upload leaves the file as the document's whole notes
   and the mark with it, a draft in a space's old file making a file of its own then (and staying the source if it was
   written in meanwhile), and an untouched cache is not uploaded again. A cache that cannot be written is the answer's
-  `cacheError`, not a failed read. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the document's own
-  identity and team when the notes are documents — two tasks whose files would share `api-1` are different documents —
-  else the file's. A GitHub file's name carries its owner (`alice-api-1.md`); a file an older rule left at that exact
+  `cacheError`, not a failed read. The panel keeps one task's notes and its last command's word under `files.js`'s `notesCacheId`: the work item's own identity and team when the notes are documents — the ticket or issue it is, not the place its document is found under, which moves between a Jira item's project and its key's prefix as the item is listed or not; two tasks whose files would share `api-1` are different identifiers — else the document's place for an agent's own notes, or the file's. A mark a read or upload leaves carries the same identity, so another agent, terminal or machine of the task — and the same task's document found under either place — is the task's own notes; a mark `notesLookupOwns` accepts in the panel and `ownsNotes` accepts in `cc-task.mjs` (the two copies of one rule). A GitHub file's name carries its owner (`alice-api-1.md`); a file an older rule left at that exact
   path is told by its generated title line (`# alice/api#1: …`): another identifier's is left alone and unused — including
   in file mode, where `ensureNotes` refuses to open it, the panel does not show it, `context` reads no summary notes
   from it and the Notes row offers no prompt for it (the row waits for the file's read, and Copy checks the file again

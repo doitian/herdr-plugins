@@ -237,6 +237,29 @@ export async function updateDocument(apiKey, id, input) {
   return data.documentUpdate.document;
 }
 
+// The task's notes under the organization the task names: its child document, and — for a ticket whose own item has left
+// the fetched list — the document its project's organization holds, wherever the task now says the notes are. A Jira
+// item's project names its document while the item is listed; unlisted, the task names its key's prefix instead, and
+// the document stays under the project. The ticket's title is unique in the team, so the oldest live child of that title
+// under any organization is its notes; an issue's title ("notes") is not, and its document is found through the issue.
+async function titledNotes(apiKey, { team, doc }) {
+  // Only a Jira ticket's parent moves (its project, or its key's prefix while the item is not listed): an issue's title
+  // is its identifier, a GitHub task's owner does not move, and a GitHub document must not be found by title at large.
+  const drifts = Boolean(doc.notesId) && (doc.notesId.startsWith("jira:") || doc.notesId.startsWith("key:")) && !doc.issue;
+  if (!drifts) return null;
+  const nodes = await pages(apiKey, TEAM_TITLED, { key: team.key, title: doc.title });
+  return oldest(nodes.filter((n) => n.parentDocument));
+}
+
+// The task's notes document as it is, wherever the task resolves it: the issue's, or the organization's child, or the
+// ticket's document under the organization its item named before the item was no longer listed. Null when it has none.
+async function existingNotes(apiKey, { team, doc }) {
+  if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
+  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
+  return (parent ? await childDocument(apiKey, { parent: parent.id, title: doc.title }) : null)
+    ?? await titledNotes(apiKey, { team, doc });
+}
+
 // The task's notes as they stand in Linear, and null when it has none yet: a task whose organization's document was
 // never made has none to read, and nothing is made to read nothing. A document deleted in Linear is one no longer
 // there, which the next Open notes makes afresh.
@@ -246,9 +269,7 @@ export async function readNotes(apiKey, { doc, team: key }) {
   if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
   // A team the key can't see says so, as it does when the notes are made: no notes is the team's, not a task's.
   const team = await findTeam(apiKey, key);
-  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
-  if (!parent) return null;
-  return childDocument(apiKey, { parent: parent.id, title: doc.title });
+  return existingNotes(apiKey, { team, doc });
 }
 
 // The document the notes are in, making the organization's document and the notes' child as they are needed. An agent
@@ -263,6 +284,11 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
     return { document: found ?? await createDocument(apiKey, { title: doc.title, issueId: doc.issue }) };
   }
   const team = await findTeam(apiKey, key);
+  // The ticket's document may be under the organization its item named before it left the list: it is looked for where
+  // the task says first and then there, before a parent is made for it here, so a document is never made empty beside
+  // notes that are already somewhere.
+  const existing = from ? null : await existingNotes(apiKey, { team, doc });
+  if (existing) return { document: existing };
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
   // A picked document takes this terminal's title, if it is still one to take: it must still be under this parent, be
@@ -359,10 +385,12 @@ export async function uploadNotes(apiKey, { doc, text, title = true, team: key, 
   if (doc.issue) return write(await issueDocument(apiKey, { issue: doc.issue, title: doc.title }),
     () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), issueId: doc.issue }));
   const team = await findTeam(apiKey, key);
+  // The ticket's document is appended to wherever it is — its project's, or its key prefix's — before a new one is made.
+  const found = await existingNotes(apiKey, { team, doc });
+  if (found) return write(found, null);
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
-  return write(await childDocument(apiKey, { parent: parent.id, title: doc.title }),
-    () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
+  return write(null, () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
 }
 
 // The notes of a document as the file a file-backed task keeps them in: the title line the file opens with, then the

@@ -58,13 +58,33 @@ export const firstPaintFile = (text, cache, github, own = true) => {
 export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had) && !had.stale
   && Boolean(had.doc) === Boolean(doc) && (!doc || had.src === src);
 
-// The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
-// the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
-// different documents — else the file's own name, which carries the owner for a GitHub task: the key stayed `api-1` for
-// the summary's sake, and the files are what tell the two tasks apart.
+// The key one task's notes are kept under in the panel, and what its last action said: the work item's own identity when
+// it has one (`n.doc.notesId`, source-qualified: `jira:SC-15490`, `github:alice/api#1`), because a document's place is not
+// its identity — a Jira item's project names the document while the item is listed, its key's prefix while it is not —
+// else the document's place for an agent's own notes, or the file's own name when the notes are files. Two tasks whose
+// files would share a name (`alice/api#1` and `bob/api#1`) have different identifiers, and their documents differ too.
 export const notesCacheId = (n, documents = false, team = "") => documents && n.doc
-  ? `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
+  ? n.doc.notesId
+    ? `${team}:notes:${n.doc.notesId}`
+    : `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
   : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.file ?? n.key}`;
+
+// Whether a lookup recorded beside a notes file names this task's notes: the work item's own, source-qualified identity,
+// or — for a mark written before the identity was the item's — the document's place it was keyed by then. An issue's
+// place is its identifier; a GitHub task's is its owner and identifier, which does not move; a Jira item's project and
+// its key's prefix are two places of one ticket, so either is its own (as an unknown tracker's two places would be).
+// Another task's mark names another identifier, so the accepted `alice/foo-bar#1` vs `alice-foo/bar#1` collision is
+// still two tasks' notes. An agent's own notes have no item to fall back to: their place is their whole identity.
+export const notesLookupOwns = (lookup, n, documents = false, team = "") => {
+  if (!lookup) return true;
+  if (lookup === notesCacheId(n, documents, team)) return true;
+  const notes = documents && n?.doc?.notesId ? n.doc.notesId : "";
+  if (!notes) return false;
+  if (n.doc.issue) return lookup === `${team}:document:issue:${n.doc.issue}`;
+  const drifts = notes.startsWith("jira:") || notes.startsWith("key:");
+  if (!drifts) return lookup === `${team}:document:${n.doc.parent}/${n.doc.title}`;
+  return lookup.startsWith(`${team}:document:`) && lookup.endsWith(`/${n.doc.title}`);
+};
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead agent
 // works in, so it is keyed by that file — its root and machine — and separately from the notes, whose notes kept in a

@@ -150,6 +150,12 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // longer listed. Notes kept in documents need no repo — an agent outside one has them — where files do, and `root` is
 // where a file or the summary goes. `notes` is the settings' `notes`: the machine names a terminal's document title is
 // made of (docs.js's nameOfMachine).
+// A ticket's or issue's document carries its own `notesId` — the source-qualified identifier the work item has
+// (`jira:SC-15490`, `github:alice/api#1`) — because the document's place is not its identity: a Jira item's project
+// names the document while the item is listed, and its key's prefix while it is not, and two agents' tasks can be built
+// from either. The mark a read leaves beside the file is keyed by that identifier, so `alice/foo-bar#1` and
+// `alice-foo/bar#1`, whose files the accepted collision makes one, are still two notes. An agent's own notes have no
+// such identifier: they are the file's.
 export function notesOf(agents, item, teams, { documents = false, sources = {}, notes = {} } = {}) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root)
     ?? (documents ? agents.find((a) => !a.offline) ?? agents[0] : null);
@@ -160,7 +166,8 @@ export function notesOf(agents, item, teams, { documents = false, sources = {}, 
     : null;
   if (!base) return null;
   if (item?.provider === "linear" || item?.provider === "jira")
-    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}`, doc: docOf({ item }) };
+    return { ...base, key: item.identifier, file: `${item.identifier}.md`, heading: `${item.identifier}: ${item.title}`,
+      doc: { ...docOf({ item }), notesId: `${item.provider}:${item.identifier}` } };
   if (item) {
     // A GitHub issue's or review's file carries its owner: `alice/api#1` and `bob/api#1` are two tasks, and
     // `<repo>-<number>.md` gave them one file. A name the owner and a dash in the repository can still make the same
@@ -169,12 +176,12 @@ export function notesOf(agents, item, teams, { documents = false, sources = {}, 
     // `github` is the identifier its generated file's title line names, which tells a file the naming rule this change
     // replaces made for another task from one of this task's own, at a path the two rules can share.
     return { ...base, key, file: `${slug(owner)}-${key}.md`, heading: `${item.identifier}: ${item.title}`,
-      github: item.identifier, doc: docOf({ item, key }) };
+      github: item.identifier, doc: { ...docOf({ item, key }), notesId: `${item.provider === "review" ? "github" : item.provider}:${item.identifier}` } };
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
   if (m) {
     const id = `${m[1].toUpperCase()}-${m[2]}`, provider = sources[m[1].toUpperCase()] ?? null;
-    return { ...base, key: id, file: `${id}.md`, heading: id, doc: docOf({ key: id, provider }) };
+    return { ...base, key: id, file: `${id}.md`, heading: id, doc: { ...docOf({ key: id, provider }), notesId: `${provider ?? "key"}:${id}` } };
   }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
