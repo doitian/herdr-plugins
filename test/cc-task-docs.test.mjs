@@ -5,11 +5,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { unmarkedKind } from "../mods/cc-tasks/files.js";
+import { uploadBody } from "../mods/cc-tasks/docs.js";
+import { resourcesIn } from "../mods/cc-tasks/links.js";
 
 const SCRIPT = fileURLToPath(new URL("../mods/cc-tasks/cc-task.mjs", import.meta.url));
 const FAKE = pathToFileURL(fileURLToPath(new URL("./fake-linear.mjs", import.meta.url))).href;
@@ -188,7 +190,7 @@ test("a create asked for in another team than the configured one is refused, and
 // in Linear — finds the document it made rather than making a second one.
 test("a task with no document yet is read as none, and the row's notes makes the one document", () => {
   withApp(LIN_DOCS, TEAM, ({ ask, doc, linear }) => {
-    assert.deepEqual(ask("docread", doc).out, { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null });
+    assert.deepEqual(ask("docread", doc).out, { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null, unsent: false });
     assert.deepEqual(linear().documents, []);
     const made = ask("notes", doc);
     assert.equal(made.code, 0);
@@ -216,7 +218,7 @@ test("docread shows the notes the task's document holds, and makes nothing", () 
     assert.deepEqual([read.out.text, read.out.doc.title], ["# the notes\n\nwhat I wrote\n", "SOL-12"]);
     // A task whose organization's document was never made has no notes, and nothing is made to read nothing.
     assert.deepEqual(ask("docread", { doc: { parent: "Tickets", title: "SOL-12" } }).out,
-      { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null });
+      { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null, unsent: false });
     assert.equal(linear().documents.length, 2);
   });
 });
@@ -253,6 +255,46 @@ test("a document's notes are cached in the notes file, and refreshed from it whe
     const gone = ask("docread", args);
     assert.deepEqual([gone.out.doc, gone.out.gone, gone.out.missing, gone.out.wrote, gone.out.text], [null, true, true, false, refreshed.out.text]);
     assert.equal(readFileSync(file, "utf8"), refreshed.out.text);
+  });
+});
+
+// The section says of the file beside a document whether it holds notes the document does not (`unsent`): with a
+// document in Linear, Upload is not offered any more, so that is what the words under the notes are about, and what
+// tells a file that is the document's own cache from one holding notes of the user's. The four states the section
+// decides on are here, and a lookup that fails leaves the file exactly as it was for the next read.
+test("docread says whether the file holds notes its document does not", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "what I wrote\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear, setLinear }) => {
+    const doc = { parent: "Solopreneur", title: "SOL-12" };
+    const args = { doc, root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    const file = join(root, ".agents", "tasks", "SOL-12.md"), mine = "# SOL-12: Revoke sessions\n\nmine\n";
+    // A document, with its notes written into the cache file: they are where they belong, and nothing is left outside it.
+    const cached = ask("docread", args);
+    assert.deepEqual([cached.out.missing, cached.out.unsent, cached.out.wrote], [false, false, true]);
+    // Notes written in the file since: the document does not have them. Linear has not changed, so this is no conflict —
+    // the file is kept as the user wrote it, and `unsent` is what the section says of it.
+    writeFileSync(file, mine);
+    const edited = ask("docread", args);
+    assert.deepEqual([edited.out.missing, edited.out.unsent, edited.out.conflict, edited.out.wrote], [false, true, false, false]);
+    assert.equal(readFileSync(file, "utf8"), mine);
+    // The document gone: no document at all, and the file's notes are all there is to send.
+    const docs = linear().documents;
+    setLinear({ ...linear(), documents: [docs[0], { ...docs[1], trashed: true }] });
+    const gone = ask("docread", args);
+    assert.deepEqual([gone.out.missing, gone.out.unsent, gone.out.gone], [true, true, true]);
+    // No document and no file: nothing to send, and nothing of a file to say.
+    const none = ask("docread", { ...args, file: "SOL-13.md" });
+    assert.deepEqual([none.out.missing, none.out.text, none.out.wrote, none.out.unsent], [true, null, false, false]);
+    // A lookup that fails is no answer at all: the panel keeps the mark beside the file as what it knows, and the file is
+    // left for the next read.
+    setLinear({ ...linear(), teams: [] });
+    const failed = ask("docread", args);
+    assert.equal(failed.code, 1);
+    assert.match(failed.said, /no team with the key "SOL"/);
+    assert.equal(readFileSync(file, "utf8"), mine);
   });
 });
 
@@ -430,9 +472,12 @@ test("a foreign cache written in since is not shown, written over or uploaded", 
     writeFileSync(file, mine);
     const bob = ask("docread", args("bob", "SOL:document:bob/api#1"));
     assert.deepEqual([bob.out.text, bob.out.wrote], ["# api#1\n\nbob's notes\n", false]);
+    // Alice's file is no draft of Bob's either: nothing here says notes are left to send, which would tell him to put
+    // another task's notes into his document.
+    assert.deepEqual([bob.out.foreign, bob.out.unsent], [true, false]);
     assert.equal(readFileSync(file, "utf8"), mine);
     // Bob's Upload sends nothing of Alice's notes into his document.
-    assert.deepEqual(ask("docupload", { ...args("bob", "SOL:document:bob/api#1") }).out, { doc: null, added: false, why: "foreign" });
+    assert.deepEqual(ask("docupload", { ...args("bob", "SOL:document:bob/api#1") }).out, { doc: null, added: false, why: "foreign", cached: false });
     assert.equal(linear().documents[3].content, "bob's notes\n");
     // Alice's own Upload still sends hers.
     assert.equal(ask("docupload", args("alice", "SOL:document:alice/api#1")).out.added, true);
@@ -461,26 +506,36 @@ test("an untouched cache is not uploaded after its document changed", () => {
 });
 
 // A terminal whose notes are still a section of its space's old file has a draft the document's cache must not hide: a
-// read makes no file of its own over it, so Upload keeps sending the draft — an empty document included.
-test("a read does not make a cache file over a draft in the space's old file", () => {
+// read makes no file of its own over it while the document does not have it, and shows the draft itself — with Upload
+// gone for a document that exists, what is there to send has to be readable where it is, to be put into Linear by hand.
+// Once the document ends with the draft, the read makes the file from the document, as an upload used to.
+test("a draft in the space's old file is shown, and gets its file once Linear has it", () => {
   const state = { ...TEAM, documents: [
     { id: "d1", title: "api", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
     { id: "d2", title: "t42", content: "", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
     { id: "d3", title: "t8", content: "their notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:03.000Z" },
   ] };
-  withApp(LIN_DOCS, state, ({ ask, root }) => {
+  withApp(LIN_DOCS, state, ({ ask, root, linear, setLinear }) => {
     wrote(root, "api.md", "# api\n\n## t42\n\nmy draft\n\n## t8\n\nanother draft\n");
     const read = (title) => ask("docread", { doc: { parent: "api", title }, id: `SOL:document:api/${title}`,
       root, file: `api-${title}.md`, heading: `api · ${title}`, terminal: title, legacy: "api.md", on: null });
-    // The document holds nothing, and the draft is still what Upload would send.
+    // The document holds nothing, and the draft is what the section shows: the notes the document does not have.
     const empty = read("t42");
-    assert.deepEqual([empty.out.text, empty.out.wrote], ["# api · t42\n\n", false]);
+    assert.deepEqual([empty.out.text, empty.out.unsent, empty.out.wrote], ["# api · t42\n\nmy draft\n", true, false]);
     assert.ok(!existsSync(join(root, ".agents", "tasks", "api-t42.md")));
     assert.equal(ask("docfile", { root, file: "api-t42.md", terminal: "t42", legacy: "api.md" }).out.kept.trim(), "my draft");
-    // One that holds notes is no reason to make the file either.
+    // One that holds notes is no reason to make the file either, and the draft is shown rather than the document's.
     const some = read("t8");
-    assert.deepEqual([some.out.text, some.out.wrote], ["# api · t8\n\ntheir notes\n", false]);
+    assert.deepEqual([some.out.text, some.out.unsent, some.out.wrote], ["# api · t8\n\nanother draft\n", true, false]);
     assert.ok(!existsSync(join(root, ".agents", "tasks", "api-t8.md")));
+    // The draft put into the document in Linear: the next read makes the file from the document, marked as its cache.
+    const docs = linear().documents;
+    setLinear({ ...linear(), documents: [docs[0], docs[1], { ...docs[2], content: "their notes\n\nanother draft\n", updatedAt: "2026-01-01T00:09:00.000Z" }] });
+    const done = read("t8");
+    const file = join(root, ".agents", "tasks", "api-t8.md");
+    assert.deepEqual([done.out.text, done.out.unsent, done.out.wrote], ["# api · t8\n\ntheir notes\n\nanother draft\n", false, true]);
+    assert.equal(readFileSync(file, "utf8"), done.out.text);
+    assert.equal(JSON.parse(readFileSync(join(root, ".agents", "tasks", ".doc", "api-t8.md.json"), "utf8")).id, "d3");
   });
 });
 
@@ -576,6 +631,8 @@ test("a draft saved during its upload is not shadowed by the migrated cache", as
     rmSync(gate, { force: true });
     const up = await pending;
     assert.equal(up.out.added, true);
+    // Linear was written; the cache was not published over the newer draft, and the answer says the two apart.
+    assert.equal(up.out.cached, false);
     assert.equal(linear().documents[1].content, "their notes\n\nmy draft\n");
     // The newer draft is still the Upload source: no cache file was made over it.
     assert.ok(!existsSync(file));
@@ -584,6 +641,311 @@ test("a draft saved during its upload is not shadowed by the migrated cache", as
     assert.equal(ask("docupload", args).out.added, true);
     assert.equal(linear().documents[1].content, "their notes\n\nmy draft\n\nmy draft\n\nnewer draft\n");
     assert.match(readFileSync(file, "utf8"), /newer draft/);
+  });
+});
+
+// A claim's mark records that the file is this task's own notes, never that it is a document's cache: an upload that
+// writes Linear publishes a cache mark of its own, so a document changed afterwards is refreshed into the file rather
+// than read as a conflict against notes the upload was said to have cached.
+test("an upload over a claimed file publishes its cache mark, and the document's next change refreshes it", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear, setLinear }) => {
+    const text = "# SOL-12: Revoke sessions\n\nfrom the file\n", file = join(root, ".agents", "tasks", "SOL-12.md"),
+      mark = join(root, ".agents", "tasks", ".doc", "SOL-12.md.json"), id = "SOL:document:Solopreneur/SOL-12";
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id, root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    wrote(root, "SOL-12.md", text);
+    assert.deepEqual(ask("docclaim", { root, file: "SOL-12.md", id, github: "", expect: text }).out, { claimed: true });
+    // The first upload makes the document with the file's notes, which is the whole of it: the file is now its cache.
+    const up = ask("docupload", args).out;
+    assert.equal(up.added, true);
+    assert.equal(up.cached, true);
+    const cache = JSON.parse(readFileSync(mark, "utf8"));
+    assert.deepEqual([cache.id, cache.claim, cache.lookup], [up.doc.id, undefined, id]);
+    // Linear changed under it: the next read refreshes the file from the document instead of calling it a conflict.
+    const docs = linear().documents;
+    setLinear({ ...linear(), documents: [docs[0], { ...docs[1], content: "from the file\n\nfrom Linear\n", updatedAt: "2026-01-01T00:09:00.000Z" }] });
+    const read = ask("docread", args).out;
+    assert.deepEqual([read.text, read.conflict, read.wrote, read.unsent], ["# SOL-12: Revoke sessions\n\nfrom the file\n\nfrom Linear\n", false, true, false]);
+    assert.equal(readFileSync(file, "utf8"), read.text);
+  });
+});
+
+// What became of the cache is said apart from what Linear got, for each way the publish can end: written, refused by a
+// lock another publisher holds, or failed, which is no notes to send and no cache either.
+test("an upload says apart what Linear wrote and what the cache became", () => {
+  // Published: the mark is written beside the file.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id: "SOL:document:Solopreneur/SOL-12",
+      root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    const up = ask("docupload", args).out;
+    assert.deepEqual([up.added, up.cached], [true, true]);
+    assert.equal(JSON.parse(readFileSync(join(root, ".agents", "tasks", ".doc", "SOL-12.md.json"), "utf8")).id, up.doc.id);
+  });
+  // A lock another publisher holds, with the file unchanged: Linear is written, and the cache is not.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id: "SOL:document:Solopreneur/SOL-12",
+      root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    mkdirSync(join(root, ".agents", "tasks", ".doc"), { recursive: true });
+    writeFileSync(join(root, ".agents", "tasks", ".doc", "SOL-12.md.lock"), String(process.pid));
+    const up = ask("docupload", args).out;
+    assert.deepEqual([up.added, up.cached], [true, false]);
+    assert.ok(!existsSync(join(root, ".agents", "tasks", ".doc", "SOL-12.md.json")));
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "SOL-12.md"), "utf8"), "# SOL-12: Revoke sessions\n\nfrom the file\n");
+  });
+  // A cache folder that cannot be made at all: the write throws, and the answer is the same no.
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id: "SOL:document:Solopreneur/SOL-12",
+      root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    writeFileSync(join(root, ".agents", "tasks", ".doc"), "not a folder\n");
+    const up = ask("docupload", args).out;
+    assert.deepEqual([up.added, up.cached], [true, false]);
+  });
+});
+
+// A document that is there already is all a panel that has not read — or whose read failed — may ask Open in Linear for:
+// asked that way, a document is found and opened, and none is made, so no empty one can appear under notes not yet sent.
+test("a document is not made for a panel that only knows what it has not read", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, doc, linear }) => {
+    const found = ask("notes", { ...doc, existing: true });
+    assert.deepEqual([found.out.doc.id, found.out.doc.title], ["d2", "SOL-12"]);
+    assert.equal(linear().documents.length, 2);
+  });
+  withApp(LIN_DOCS, TEAM, ({ ask, doc, linear }) => {
+    assert.deepEqual(ask("notes", { ...doc, existing: true }).out, { missing: true });
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
+// Upload is offered on a read that found no document, and the document can be made in Linear before the click lands:
+// docupload looks it up again, right before writing, so the notes go into the one Linear has rather than making a second,
+// and notes it already ends with are not appended a second time.
+test("an upload appends to a document that appeared since the read, and never makes a second one", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, doc, linear, setLinear }) => {
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    const args = { doc: doc.doc, root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    const read = ask("docread", args).out;
+    assert.deepEqual([read.missing, read.unsent], [true, true]);
+    const docs = linear().documents;
+    setLinear({ ...linear(), documents: [...docs, { id: "d9", title: "SOL-12", content: "theirs\n", team: "SOL",
+      parentId: "d1", createdAt: "2026-01-01T00:00:09.000Z" }] });
+    const up = ask("docupload", args).out;
+    assert.deepEqual([up.added, up.doc.id], [true, "d9"]);
+    const children = () => linear().documents.filter((d) => d.title === "SOL-12");
+    assert.equal(children().length, 1);
+    assert.equal(children()[0].content, "theirs\n\nfrom the file\n");
+    // The same again: the document ends with the file's notes, so nothing is appended to it twice.
+    const again = ask("docupload", args).out;
+    assert.deepEqual([again.added, again.why, again.doc.id], [false, "already", "d9"]);
+    assert.equal(children().length, 1);
+    assert.equal(children()[0].content, "theirs\n\nfrom the file\n");
+  });
+});
+
+// A draft in a space's old file with a Resources block of its own: the section shows the paragraphs and takes the list
+// out for the Resources rows, so the draft's own Markdown — the body an upload would send, which is what Copy notes puts
+// on the clipboard — is the whole of it, and putting exactly that into Linear is what lets the read take the draft up.
+// Matching the stripped text instead would be a migration that silently dropped the Resources block.
+test("a space's draft with a Resources block is copied whole, and taken up once Linear ends with it", () => {
+  const draft = "first paragraph\n\n<!-- resources -->\n\n- [the PR](https://example.com/pr)\n\nsecond paragraph";
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "api", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "t42", content: "their notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear, setLinear }) => {
+    const id = "SOL:document:api/t42", args = { doc: { parent: "api", title: "t42" }, id, root,
+      file: "api-t42.md", heading: "api · t42", terminal: "t42", legacy: "api.md", on: null };
+    wrote(root, "api.md", `# api\n\n## t42\n\n${draft}\n`);
+    const read = ask("docread", args).out;
+    assert.deepEqual([read.text, read.unsent], [`# api · t42\n\n${draft}\n`, true]);
+    // What the section renders has the list taken out; what Copy notes copies is the draft whole, marker included.
+    const shown = resourcesIn("", read.text).text;
+    assert.ok(!shown.includes("<!-- resources -->") && !shown.includes("the PR"), shown);
+    const kept = ask("docfile", { root, file: "api-t42.md", terminal: "t42", legacy: "api.md" }).out.kept;
+    const body = uploadBody(kept, { title: false });
+    assert.equal(body, draft);
+    // The paragraphs alone, appended in Linear, are not the notes: the draft is still outside the document.
+    const docs = linear().documents;
+    setLinear({ ...linear(), documents: [docs[0], { ...docs[1], content: "their notes\n\nfirst paragraph\n\nsecond paragraph\n",
+      updatedAt: "2026-01-01T00:05:00.000Z" }] });
+    const stripped = ask("docread", args).out;
+    assert.deepEqual([stripped.unsent, stripped.wrote], [true, false]);
+    // The whole of it, as the clipboard has it, is what the read takes up: the file is made from the document.
+    const now = linear().documents;
+    setLinear({ ...linear(), documents: [now[0], { ...now[1], content: `their notes\n\n${body}\n`, updatedAt: "2026-01-01T00:09:00.000Z" }] });
+    const done = ask("docread", args).out;
+    assert.deepEqual([done.unsent, done.wrote], [false, true]);
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "api-t42.md"), "utf8"), `# api · t42\n\ntheir notes\n\n${body}\n`);
+  });
+});
+
+// No document is made empty under notes this task already holds, whichever action asked for it: the command reads the
+// notes where they are — its file, or the section a space's old file keeps for the terminal — and answers that there is
+// no document, with the words for it, so the panel reads again and Upload makes one with those notes. Read now, not from
+// what the panel last saw, so a file written after its read counts too.
+test("no document is made empty over notes this task has not sent", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
+    const args = { ...doc, id: "SOL:document:Solopreneur/SOL-12", github: "", root, file: "SOL-12.md",
+      heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    const refused = ask("notes", args);
+    assert.equal(refused.code, 0);
+    assert.deepEqual(refused.out, { missing: true,
+      text: "These notes are in a file here and have not been sent to Linear: Upload makes the document with them." });
+    assert.deepEqual(linear().documents, []);
+    // Asked only for a document that is there already: the same no, without the words of a create.
+    assert.deepEqual(ask("notes", { ...args, existing: true }).out, { missing: true });
+    assert.deepEqual(linear().documents, []);
+    // A file that holds nothing to send is no reason to refuse: the document is made where the hierarchy puts it.
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\n");
+    const made = ask("notes", args);
+    assert.equal(made.out.doc.title, "SOL-12");
+    assert.equal(linear().documents.length, 2);
+    // A document that is there is found and opened, whatever the notes here hold.
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nsome notes\n");
+    assert.equal(ask("notes", { ...args, existing: true }).out.doc.title, "SOL-12");
+    assert.equal(linear().documents.length, 2);
+  });
+  // A draft still in the space's old file is no different from a file of the terminal's own.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    wrote(root, "api.md", "# api\n\n## t42\n\nmy draft\n");
+    const refused = ask("notes", { doc: { parent: "api", title: "t42" }, pick: false, omit: [], root, file: "api-t42.md",
+      heading: "api · t42", terminal: "t42", legacy: "api.md", on: null });
+    assert.equal(refused.out.missing, true);
+    assert.match(refused.out.text, /Upload makes the document/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
+// A file at the notes' path that is not this task's is no draft of its to wait for: a document is made for this task
+// with it left exactly as it is, as docread and docupload leave it. That is an old naming rule's file whose title line
+// names another task, one whose mark names other notes, and one that says neither — while a file the user has kept as
+// this task's own is its draft, and no document is made empty over it.
+test("no document is refused for a file that is another task's", () => {
+  // An old rule's file for bob, at the owner-qualified path alice's task reads: it is bob's, and alice's document is made.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const text = "# bob/alice-api#1: Bob's thing\n\nbob's draft\n", file = join(root, ".agents", "tasks", "alice-api-1.md");
+    wrote(root, "alice-api-1.md", text);
+    const made = ask("notes", { doc: { parent: "alice", title: "api#1" }, id: "SOL:document:alice/api#1", github: "alice/api#1",
+      root, file: "alice-api-1.md", heading: "api#1", terminal: null, legacy: null, on: null });
+    assert.equal(made.code, 0);
+    assert.equal(made.out.doc.title, "api#1");
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.equal(linear().documents.length, 2);
+  });
+  // A mark that names other notes, and an unmarked file whose title line names no task that can be told: neither is this
+  // task's draft, and the document is made.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const id = "SOL:document:Solopreneur/SOL-12", file = join(root, ".agents", "tasks", "SOL-12.md"),
+      mark = join(root, ".agents", "tasks", ".doc", "SOL-12.md.json"), text = "# SOL-12: Revoke sessions\n\ntheirs\n";
+    wrote(root, "SOL-12.md", text);
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ id: "d7", updatedAt: "2026-01-01T00:00:02.000Z", content: "theirs", text,
+      lookup: "SOL:document:Solopreneur/SOL-13" }));
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id, github: "", root, file: "SOL-12.md",
+      heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    assert.equal(ask("notes", args).out.doc.title, "SOL-12");
+    assert.equal(readFileSync(file, "utf8"), text);
+    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:document:Solopreneur/SOL-13");
+  });
+  withApp(LIN_DOCS, TEAM, ({ ask, root }) => {
+    const text = "my private notes\n";
+    wrote(root, "alice-api-2.md", text);
+    const made = ask("notes", { doc: { parent: "alice", title: "api#2" }, id: "SOL:document:alice/api#2", github: "alice/api#2",
+      root, file: "alice-api-2.md", heading: "api#2", terminal: null, legacy: null, on: null });
+    assert.equal(made.out.doc.title, "api#2");
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "alice-api-2.md"), "utf8"), text);
+  });
+  // Kept as this task's own — a claim for it — the same file is its draft: no document is made empty over it.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const id = "SOL:document:Solopreneur/SOL-12", text = "# SOL-12: Revoke sessions\n\nmine\n",
+      mark = join(root, ".agents", "tasks", ".doc", "SOL-12.md.json");
+    wrote(root, "SOL-12.md", text);
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ lookup: id, claim: true }));
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id, github: "", root, file: "SOL-12.md",
+      heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    const refused = ask("notes", args);
+    assert.equal(refused.out.missing, true);
+    assert.match(refused.out.text, /Upload makes the document/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
+// The notes' machine has no business in opening a document that is there: that is looked for first, and only a create
+// reads the notes. A machine that cannot be reached makes no document — notes that were never seen must not be left
+// outside one made for them — and says why.
+test("a document that is there is opened without the notes' machine", { skip: process.platform === "win32" ? "a failing hc stub" : false }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-away-")), hc = join(dir, "hc");
+  try {
+    writeFileSync(hc, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const state = { ...TEAM, documents: [
+      { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+      { id: "d2", title: "SOL-12", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    ] };
+    withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+      const place = { root, file: "SOL-12.md", id: "SOL:document:Solopreneur/SOL-12", github: "", terminal: null, legacy: null, on: "away" };
+      const opened = ask("notes", { doc: { parent: "Solopreneur", title: "SOL-12" }, ...place, existing: true });
+      assert.equal(opened.code, 0);
+      assert.deepEqual([opened.out.doc.title, opened.out.doc.url], ["SOL-12", "https://linear.app/test/document/sol-12-d2"]);
+      // Nothing is there, and the notes cannot be read: nothing is made either.
+      const refused = ask("notes", { doc: { parent: "Solopreneur", title: "SOL-13" }, ...place });
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.said, /The notes could not be read, so no document was made/);
+      assert.equal(linear().documents.length, 2);
+    }, { HC_BIN: hc });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// A notes folder or file that cannot be read is no notes folder with nothing in it: the create makes nothing and says so,
+// and once it can be read again the notes are the draft they were — refused as a draft, not made into an empty document
+// with them left outside. The section a space's old file keeps for the terminal is read the same strict way.
+test("no document is made when the notes here cannot be read",
+  { skip: process.platform === "win32" ? "file modes" : false }, () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const notes = join(root, ".agents", "tasks");
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id: "SOL:document:Solopreneur/SOL-12", github: "",
+      root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    chmodSync(notes, 0o000);
+    try {
+      const refused = ask("notes", args);
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.said, /The notes could not be read, so no document was made/);
+      assert.deepEqual(linear().documents, []);
+    } finally { chmodSync(notes, 0o755); }
+    // Readable again: the draft is what it was, and no document is made empty over it.
+    const held = ask("notes", args);
+    assert.equal(held.out.missing, true);
+    assert.match(held.out.text, /Upload makes the document/);
+    assert.deepEqual(linear().documents, []);
+  });
+  // The old space file, holding the terminal's section, is read strictly too.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const notes = join(root, ".agents", "tasks");
+    wrote(root, "api.md", "# api\n\n## t42\n\nmy draft\n");
+    const args = { doc: { parent: "api", title: "t42" }, id: "SOL:document:api/t42", github: "", root, file: "api-t42.md",
+      heading: "api · t42", terminal: "t42", legacy: "api.md", on: null };
+    chmodSync(notes, 0o000);
+    try {
+      const refused = ask("notes", args);
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.said, /The notes could not be read, so no document was made/);
+      assert.deepEqual(linear().documents, []);
+    } finally { chmodSync(notes, 0o755); }
+    assert.equal(ask("notes", args).out.missing, true);
+    assert.deepEqual(linear().documents, []);
   });
 });
 
@@ -690,7 +1052,7 @@ test("an old naming rule's file at the new path is not this task's draft", () =>
       [true, false, "# alice/api#1: t\n\nalice's notes\n", false]);
     // Nothing is written at the path, and nothing of it goes up.
     assert.equal(readFileSync(file, "utf8"), old);
-    assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "legacy" });
+    assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "legacy", cached: false });
     assert.equal(linear().documents[1].content, "alice's notes\n");
   });
 });
@@ -729,7 +1091,7 @@ test("an unmarked file that cannot be told is kept only by the user's word", () 
       root, file: "alice-api-1.md", heading: "alice/api#1: t", on: null };
     const read = ask("docread", args);
     assert.deepEqual([read.out.unknown, read.out.text], [true, "# alice/api#1: t\n\nalice's notes\n"]);
-    assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "unknown" });
+    assert.deepEqual(ask("docupload", args).out, { doc: null, added: false, why: "unknown", cached: false });
     // The user's word: the file is this task's own from now on, unchanged, and Upload sends it.
     assert.deepEqual(ask("docclaim", { root, file: "alice-api-1.md", id: "SOL:document:alice/api#1",
       github: "alice/api#1", expect: read.out.cacheText, on: null }).out, { claimed: true });
@@ -766,7 +1128,7 @@ test("a stale Keep cannot claim another task's old-naming-rule file", () => {
     // And the read and Upload still treat it as another task's.
     assert.equal(ask("docread", { doc: { parent: "alice", title: "api#1" }, ...args, heading: "alice/api#1: t" }).out.legacy, true);
     assert.deepEqual(ask("docupload", { doc: { parent: "alice", title: "api#1" }, ...args, heading: "alice/api#1: t" }).out,
-      { doc: null, added: false, why: "legacy" });
+      { doc: null, added: false, why: "legacy", cached: false });
     assert.equal(linear().documents[1].content, "alice's notes\n");
   });
 });
@@ -838,11 +1200,11 @@ test("an upload appends the local notes to the document the task has, and makes 
     const uploaded = { doc: doc.doc, root, file: "SOL-12.md", on: null };
     const appended = ask("docupload", uploaded);
     assert.equal(appended.code, 0);
-    assert.deepEqual(appended.out, { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2" }, added: true, why: null });
+    assert.deepEqual(appended.out, { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2" }, added: true, why: null, cached: true });
     assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n");
     // The same file again is already at the end of the document: nothing is written, and the answer says so.
     assert.deepEqual(ask("docupload", uploaded).out,
-      { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2" }, added: false, why: "already" });
+      { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2" }, added: false, why: "already", cached: true });
     assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n");
     // The file as it reads now is what goes up: edited since, its new notes follow the ones already there.
     wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n\nand more\n");
@@ -894,13 +1256,13 @@ test("an upload reads the notes a space's old file kept for the terminal", () =>
 test("an upload with no local notes writes nothing, and the notes in files upload nothing at all", () => {
   withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
     const nothing = { doc: doc.doc, root, file: "SOL-12.md", on: null };
-    assert.deepEqual(ask("docupload", nothing).out, { doc: null, added: false, why: "empty" });
+    assert.deepEqual(ask("docupload", nothing).out, { doc: null, added: false, why: "empty", cached: false });
     wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\n");
-    assert.deepEqual(ask("docupload", nothing).out, { doc: null, added: false, why: "empty" });
+    assert.deepEqual(ask("docupload", nothing).out, { doc: null, added: false, why: "empty", cached: false });
     // A repo that was never there at all is no notes either.
-    assert.deepEqual(ask("docupload", { ...nothing, root: join(root, "gone") }).out, { doc: null, added: false, why: "empty" });
+    assert.deepEqual(ask("docupload", { ...nothing, root: join(root, "gone") }).out, { doc: null, added: false, why: "empty", cached: false });
     // A task whose notes were a Linear issue's keeps no file, and has nothing to upload.
-    assert.deepEqual(ask("docupload", { doc: doc.doc, root: null, file: "SOL-12.md", on: null }).out, { doc: null, added: false, why: "empty" });
+    assert.deepEqual(ask("docupload", { doc: doc.doc, root: null, file: "SOL-12.md", on: null }).out, { doc: null, added: false, why: "empty", cached: false });
     assert.deepEqual(linear().documents, []);
   });
   withApp(SETTINGS, TEAM, ({ ask, root, doc }) => {

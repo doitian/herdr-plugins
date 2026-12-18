@@ -22,7 +22,7 @@ test("an unmarked GitHub file is told apart by its title line before Linear answ
 // node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
+import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesSection, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
   busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
@@ -268,6 +268,16 @@ test("the Notes row offers to make the document while Linear has none, and names
   // A read that failed is not a document that is missing: no action, and the place the notes go, as before.
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: false, url: null }),
     { value: "Solopreneur / SOL-12", makes: false });
+  // A refresh of a task whose last answer said Linear has no document, while the notes here are read again: no Create,
+  // since what the notes hold is not known yet.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true, checked: false }),
+    { value: "Solopreneur / SOL-12", makes: false });
+  // A file waiting to become the notes makes the document with its text: the row names the notes rather than offering
+  // to make an empty document that the file would then have to fill.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true, upload: true }),
+    { value: "Solopreneur / SOL-12", makes: false });
+  // A file's notes still say so, whatever a document's Upload would do.
+  assert.deepEqual(notesRow(NOTE, "/Users/me/repo", { missing: true, upload: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
   // A document that cannot be named (an agent on no task and no notes.machine): the row says what to set, and its click
   // reports the whole of it where the notes are.
   const broken = { ...NOTE, doc: { parent: "api", title: "t42", problem: "notes.machine names no machine" } };
@@ -276,6 +286,71 @@ test("the Notes row offers to make the document while Linear has none, and names
   // Notes in files, and Linear's documents off: named as the prompt spells them, and copied.
   assert.deepEqual(notesRow(NOTE, "/Users/me/repo", { missing: true }), { value: ".agents/tasks/SC-15153.md", makes: false });
   assert.deepEqual(notesRow(NOTE, null, { documents: false }), { value: "/Users/me/repo/.agents/tasks/SC-15153.md", makes: false });
+});
+
+// What the Notes section offers and says, cell by cell: the document as the panel last knew it (not read, absent, or
+// there) against what is beside the documents (no notes, a draft, a draft still in a space's old file, a claimed file, the
+// document's own cache, or another task's file), each with what a read would have said of the two. A cell the section
+// gets wrong is a click that writes the wrong thing or words that promise one, so every cell is here rather than a sample
+// of them.
+const DRAFT = "# SOL-12: Revoke sessions\n\nmine\n", CACHE = "# SOL-12: Revoke sessions\n\ntheirs\n";
+const CACHE_SAID = "This file is the document's cache";
+const UNSENT_SAID = "These notes are not in their Linear document yet";
+const BOTH_SAID = "These notes and their Linear document have both changed";
+const GONE_UPLOAD_SAID = "The document is no longer in Linear: Upload makes a new one from this file.";
+const GONE_OPEN_SAID = "The document is no longer in Linear. Open in Linear makes a new one.";
+
+test("the Notes section decides every state once: what it offers and what it says", () => {
+  const open = (extra) => ({ open: true, upload: false, copy: false, notice: null, ...extra });
+  const cases = [
+    // Not read yet — the first paint, and a lookup that failed before it answered. Nothing says Linear has no document,
+    // so nothing is sent and nothing is opened that could make one: only Open, which asks for a document already there.
+    ["unknown, no notes at all", { documents: true }, open()],
+    ["unknown, a draft", { documents: true, body: DRAFT }, open()],
+    ["unknown, a space's draft", { documents: true, body: "my draft" }, open()],
+    ["unknown, a claimed file", { documents: true, body: DRAFT }, open()],
+    ["unknown, the document's cache", { documents: true, body: CACHE }, open()],
+    ["unknown, another task's file", { documents: true, body: "" }, open()],
+    // A refresh of a task whose last answer said Linear has no document: that answer is kept while the notes here are
+    // read again, and until it answers nothing may make a document — the notes may be there to send, unseen.
+    ["absent, a refresh with the notes here not read", { documents: true, missing: true, checked: false }, open({ open: false })],
+    ["there, a refresh with the notes here not read", { documents: true, missing: false, checked: false }, open()],
+    // Linear has no document. With notes to send, Upload is the only way, and it is what makes the document; with none,
+    // Open in Linear is what makes one.
+    ["absent, no notes at all", { documents: true, missing: true, checked: true }, open()],
+    ["absent, a draft", { documents: true, body: DRAFT, missing: true, checked: true }, open({ open: false, upload: true })],
+    ["absent, a space's draft", { documents: true, body: "my draft", missing: true, checked: true }, open({ open: false, upload: true })],
+    ["absent, a claimed file", { documents: true, body: DRAFT, missing: true, checked: true, unsent: true }, open({ open: false, upload: true })],
+    ["absent, its cache (the document went)", { documents: true, body: CACHE, missing: true, checked: true, unsent: true, gone: true },
+      open({ open: false, upload: true, notice: GONE_UPLOAD_SAID })],
+    ["absent, another task's file", { documents: true, body: "", missing: true, checked: true }, open()],
+    // The document is there: it is written in Linear, and the file is its cache. Notes the document does not have are
+    // shown, said, and copied whole — never uploaded.
+    ["there, no local file", { documents: true, missing: false, checked: true }, open()],
+    ["there, a draft the document lacks", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, shown: true },
+      open({ copy: true, notice: UNSENT_SAID })],
+    ["there, a space's draft the document lacks", { documents: true, body: "my draft", missing: false, checked: true, unsent: true, shown: true },
+      open({ copy: true, notice: UNSENT_SAID })],
+    ["there, a claimed file the document lacks", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, shown: true },
+      open({ copy: true, notice: UNSENT_SAID })],
+    ["there, and both changed", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, conflict: true, shown: true },
+      open({ copy: true, notice: BOTH_SAID })],
+    ["there, its cache", { documents: true, body: CACHE, missing: false, checked: true, unsent: false, shown: true },
+      open({ notice: CACHE_SAID })],
+    ["there, its cache with nothing to show", { documents: true, body: CACHE, missing: false, checked: true, unsent: false }, open()],
+    ["there, another task's file", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, foreign: true }, open()],
+    ["there, an old rule's file for another task", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, legacy: true }, open()],
+    ["there, a file that cannot be told", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, unknown: true }, open()],
+    // Notes kept in files are no documents' notes: Open notes, and nothing else, whatever else is said of them.
+    ["files, an absent document", { body: DRAFT, missing: true }, open()],
+    ["files, another task's file", { body: "", missing: false, foreign: true }, open()],
+  ];
+  for (const [why, state, want] of cases) {
+    const got = notesSection(state);
+    const notice = got.notice && got.notice.text;
+    assert.deepEqual({ open: got.open, upload: got.upload, copy: got.copy,
+      notice: want.notice === null ? notice : notice?.startsWith(want.notice) ? want.notice : notice }, want, why);
+  }
 });
 
 // What a `notes` answer means, decided once for the two views that complete one: the panel at the Properties row, and
@@ -292,6 +367,11 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
   assert.deepEqual(notesAnswer({ answer: { doc: DOC }, create: true }), { made: DOC, text: "The notes are in Linear." });
   assert.deepEqual(notesAnswer({ answer: null, error: "no team with the key \"SOL\"", create: true }),
     { error: "no team with the key \"SOL\"" });
+  // Asked only for a document that is there already, and there is none: nothing was made, and the panel says so and
+  // reads again instead of opening a file it did not ask about.
+  assert.deepEqual(notesAnswer({ answer: { missing: true } }), { missing: true, text: "" });
+  assert.deepEqual(notesAnswer({ answer: { missing: true, text: "These notes are in a file here" } }),
+    { missing: true, text: "These notes are in a file here" });
   assert.deepEqual(notesAnswer({ answer: null }), { file: true });
   assert.deepEqual(notesAnswer(), { file: true });
 });
@@ -300,11 +380,22 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
 // upload — the file holding only its title, or notes the document already ends with — or that Linear got it wrong.
 test("an upload's answer is the document and what became of the notes, or the failure", () => {
   const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true } }), { doc: DOC, text: "Uploaded into Linear.", error: null });
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already" } }),
-    { doc: DOC, text: "The document already ends with these notes: nothing to upload.", error: null });
+  // The document the notes were sent into, and that the file is its cache from then on — which is why the section stops
+  // offering Upload — or nothing to send, or the failure.
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true, cached: true } }),
+    { doc: DOC, sent: true, text: "Uploaded into Linear: the file is the document's cache now.", error: null });
+  // Written into Linear, but the cache was not published — a compare-and-swap rejected by a save made while the upload
+  // ran, a lock another read held, or a write that failed, which read the same from here: the words say only that,
+  // and nothing is claimed of the file's notes.
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true, cached: false } }),
+    { doc: DOC, sent: false, text: "Uploaded into Linear. The cache here was not brought up to the document, so the file is not marked as its cache yet.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already", cached: true } }),
+    { doc: DOC, sent: true, text: "The document already ends with these notes: nothing to upload.", error: null });
+  // A file that was already the document's cache is no upload, and nothing says it holds notes the document lacks.
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "cached", cached: true } }),
+    { doc: DOC, sent: true, text: "This file is the document's own cache, with no notes of yours in it since: nothing to upload.", error: null });
   assert.deepEqual(uploadAnswer({ answer: { doc: null, added: false, why: "empty" } }),
-    { doc: null, text: "Nothing to upload: the notes file is empty.", error: null });
+    { doc: null, sent: false, text: "Nothing to upload: the notes file is empty.", error: null });
   assert.deepEqual(uploadAnswer({ answer: null, error: "Linear answered 502" }), { doc: null, text: "Linear answered 502", error: "Linear answered 502" });
 });
 

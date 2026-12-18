@@ -104,16 +104,55 @@ export const promptOf = (n, cwd, doc = null) => {
 
 // The Notes row under Properties: the document's address once Linear has one, the place the notes go while it has not
 // been read, and, while Linear has no document for the task at all, the action that makes one — `makes`, so that the
-// row's click creates the document rather than copying the prompt. A document that cannot be named at all (an agent on
-// no task and no notes.machine) says so at the row, and its click reports what to set; files are named as the prompt
-// spells them, and copy as they always did: a file is made by the editor that opens it, not by this row.
-export const notesRow = (n, cwd, { documents = false, missing = false, url = null, foreign = false } = {}) => (documents && n.doc?.problem
+// row's click creates the document rather than copying the prompt. `upload` is whether the Notes section's Upload is
+// that action instead: a file waiting to become the notes makes the document with its text, so the row names the notes
+// rather than offering to make an empty document the file would then have to fill. `checked` is whether the notes here
+// were read for this answer: a document known to be absent while the notes are not is no offer to make one. A document that cannot be named at
+// all (an agent on no task and no notes.machine) says so at the row, and its click reports what to set; files are named
+// as the prompt spells them, and copy as they always did: a file is made by the editor that opens it, not by this row.
+export const notesRow = (n, cwd, { documents = false, missing = false, url = null, foreign = false, upload = false, checked = true } = {}) => (documents && n.doc?.problem
   ? { value: "Set notes.machine", makes: true }
-  : documents && missing
+  : documents && missing && !upload && checked
     ? { value: "Create in Linear", makes: true }
     : foreign && !documents
       ? { value: "Another task's file here", makes: false, foreign: true }
       : { value: documents ? url ?? docLabel(n.doc) : promptPath(n, cwd), makes: false });
+
+// What the Notes section offers, and what it says of the notes beside the document, from what is known of both. Every
+// way into Linear is decided here, once, rather than at a button: `documents` is whether the settings keep the notes in
+// Linear, `body` the text the local file — or the section a space's old file keeps for the terminal — holds to send
+// (nothing at all when there is none), and `shown` whether the section is showing notes. `missing` is what the last read found: true for
+// no document, false for one, null before it answers and after a lookup that failed. `unsent` is whether the notes hold
+// text the document does not, null until a read says; `gone` a document that left Linear; and `legacy`, `unknown` and
+// `foreign` files that are not this task's to send.
+//   open    Open in Linear, or Open notes for a file's notes: unless Upload is the only way, which is a confirmed
+//           absence with notes to send — making an empty document there would leave those notes outside it. `checked` is
+//           whether the notes here were read for this answer: an absence known while they are not is no reason to offer
+//           the one action that makes a document, since there may be notes to send, unseen.
+//   upload  only for a confirmed absence with notes to send: Upload is what makes the document, with them.
+//   copy    the notes' own Markdown, for a document that does not hold it yet: the section shows them with their
+//           Resources list taken out, so the clipboard is where that text is whole, to be put into Linear by hand.
+// `notice` is the one line the section says of the notes and the document: the document gone, the notes still outside
+// it, or the file being its cache. Nothing is said of another task's file, nor before a read answers.
+export const notesSection = ({ documents = false, body = "", shown = false, checked = false, missing = null, unsent = null,
+  conflict = false, gone = false, legacy = false, unknown = false, foreign = false } = {}) => {
+  if (!documents) return { open: true, upload: false, copy: false, notice: null };
+  const upload = Boolean(body) && missing === true;
+  const copy = Boolean(body) && missing === false && unsent === true;
+  const notice = gone
+    ? { tone: "working", text: upload
+      ? "The document is no longer in Linear: Upload makes a new one from this file."
+      : "The document is no longer in Linear. Open in Linear makes a new one." }
+    : legacy || unknown || foreign ? null
+      : missing === false && unsent === true
+        ? { tone: "working", text: conflict
+          ? "These notes and their Linear document have both changed: they are kept as you wrote them. Add what is missing in Linear, where they are written now — once the document ends with them, the next read keeps them as its cache. Copy notes copies them whole."
+          : "These notes are not in their Linear document yet. Add them there, where they are written now — once the document ends with them, the next read keeps them as its cache. Copy notes copies them whole." }
+        : missing === false && unsent === false && shown
+          ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
+          : null;
+  return { open: !upload && (checked || missing !== true), upload, copy, notice };
+};
 
 // A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
 // checkout's basename with whatever whitespace the folder has, so both sides compare the same way.
@@ -155,6 +194,9 @@ export const notesAnswer = ({ answer = null, error = null, create = false } = {}
   if (answer?.offers?.length) return { offers: answer.offers };
   if (error) return { error };
   if (answer?.foreign) return { error: answer.foreign };
+  // Asked for a document that is not there: nothing was made — the notes here may not be sent yet, in which case Upload
+  // is what makes the document with them. The panel says what this says, and reads again.
+  if (answer?.missing) return { missing: true, text: answer.text ?? "" };
   if (!answer?.doc) return { file: true };
   // Neutral words: the document may be the one that was there all along, found rather than made.
   return create ? { made: answer.doc, text: "The notes are in Linear." } : { open: answer.doc };
@@ -162,11 +204,19 @@ export const notesAnswer = ({ answer = null, error = null, create = false } = {}
 
 // What a `cc-task.mjs docupload` answer means to the Notes section that asked: the document the notes are in now, and
 // the words to say about them where the Upload was — what went into Linear, that there was nothing to upload, or that
-// the settings moved under the click.
+// the settings moved under the click. `cached` in the answer is whether the read's cache was published over the file, which
+// is no part of the notes having been written: a file or a draft saved in since is kept as the user wrote it. `sent` is
+// that publication — the document holds the file's notes and the file is its cache — and the words say the two apart,
+// since a draft the upload did not take is a note the next read still finds outside the document.
 export const uploadAnswer = ({ answer = null, error = null } = {}) => {
   if (error) return { doc: answer?.doc ?? null, text: error, error };
-  if (answer?.added) return { doc: answer.doc ?? null, text: "Uploaded into Linear.", error: null };
-  return { doc: answer?.doc ?? null, error: null,
+  if (answer?.added) return { doc: answer.doc ?? null, sent: Boolean(answer.cached), error: null,
+    // With Upload gone from a document's notes, the upload that took the action away is the one that says so; where the
+    // cache could not be brought up to the document here, the words say only that — a lock held by another read and a
+    // file written in since read the same from here.
+    text: answer.cached ? "Uploaded into Linear: the file is the document's cache now."
+      : "Uploaded into Linear. The cache here was not brought up to the document, so the file is not marked as its cache yet." };
+  return { doc: answer?.doc ?? null, sent: Boolean(answer?.cached), error: null,
     text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload."
       : answer?.why === "cached" ? "This file is the document's own cache, with no notes of yours in it since: nothing to upload."
       : answer?.why === "foreign" ? "This file is the cache of another task's notes, whose file name it shares: nothing to upload."
