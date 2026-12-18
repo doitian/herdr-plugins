@@ -113,6 +113,13 @@ and how many agents work under them, then `new tab`, `new space` and `new space 
 ↑ ↓ move, Enter goes to the tab, ctrl+d closes it, `earlier` unfolds, Esc leaves, the wheel scrolls. The commands behind
 the rows are the ones Herdr's picker runs: `tab.select`, `tab.close`, `tab.new` and `space.new`.
 
+Tab is deliberately not a key here. Peeking the selected tab's terminal before going to it would mean Herdr's own
+`terminal.peek` drawn over the picker, and that peek takes the keyboard from the picker: a Return pressed as it opens
+reaches the program in a terminal the person only meant to look at, and Esc then closes the peek instead of leaving
+(a mod cannot bind Esc there, and cannot name that overlay to close it alone). A read-only preview drawn inside the
+popup has none of those faults, but it is a screen of text rather than the terminal, and a peek of that kind is not what
+this picker is for. So Tab stays unbound: type, ↑ ↓, Enter to go, ctrl+d to close a tab, Esc to leave.
+
 A mod can't bind a key, so `node install.mjs` writes it into `~/.config/herdr-app/keys.json`: `cmd-p` opens
 `mod.open:cc-picker` on macOS, where Herdr's own picker moves to `cmd-alt-p` (⌘⌥P) first, so you are never left without
 a switcher. On Windows and Linux the app's own `cmd-p` is the Windows key's, which Windows keeps for its projection
