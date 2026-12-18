@@ -426,15 +426,35 @@ test("the space/path column says where a row is, or what it was found by when th
   const base = buildRows(world(), { machines });
   // Found by its own name: the space it is in.
   assert.equal(arrange(base, { query: "fuzzy" }).rows[0].where, "herdr-plugins");
-  // Found by a folder or a branch: that, since no other column of the row shows it.
-  assert.equal(arrange(base, { query: "worktrees" }).rows[0].where, "platform/sc-15226-backoffice");
-  assert.equal(arrange(base, { query: "backoffice" }).rows[0].where, "sc-15226-backoffice");
+  // Found by a folder or a branch: that, since no other column of the row shows it, behind the space it is in.
+  assert.equal(arrange(base, { query: "backoffice" }).rows[0].where, "herdr-plugins › sc-15226-backoffice");
+  // A folder whose path already names the space as one of its parts is not said twice.
+  assert.equal(arrange(base, { query: "worktrees" }).rows[0].where, "herdr-plugins › platform/sc-15226-backoffice");
+  const nested = world();
+  nested.spaces.push(space("s4", "quiet", [tab("t5", "5")]));
+  nested.panes.push(pane("t5", { cwd: "/Users/ian/codebase/quiet/notes" }));
+  assert.equal(arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows[0].where, "quiet/notes");
   // Found by an agent: the space, since the who column already names the agent.
   const claude = arrange(base, { query: "claude" }).rows[0];
   assert.equal(claude.who, "Claude Code");
   assert.equal(claude.where, "herdr-plugins");
-  // Found by a machine: the machine, which is on no other column.
-  assert.equal(arrange(base, { query: "d7l" }).rows[0].where, "d7l");
+  // Found by a machine: the machine, which is on no other column, behind the space.
+  assert.equal(arrange(base, { query: "d7l" }).rows[0].where, "platform › d7l");
   // The grouped list has no such column: the space is on the heading above the row.
   assert.ok(arrange(base, {}).rows.filter((r) => r.kind === "ctx").every((r) => r.where === undefined));
+});
+
+test("two tabs named the same in different spaces are told apart by the space/path column", () => {
+  // A tab called "1" on branch `main` in each of two spaces: the branch is the match on both, and ranked results have
+  // no group headings, so the space has to be on the row.
+  const both = ["frontend", "backend"].map((name, i) => space(`s${i}`, name, [tab(`t${i}`, "1")]));
+  const panes = both.map((w) => pane(w.tabs[0].id, { cwd: `/Users/ian/codebase/${w.name}`, branch: "main" }));
+  const { rows } = arrange(buildRows({ spaces: both, panes }, {}), { query: "main" });
+  const drawn = rows.filter((r) => r.kind === "ctx");
+  assert.deepEqual(drawn.map((r) => r.where), ["frontend › main", "backend › main"]);
+  assert.equal(new Set(drawn.map((r) => r.where)).size, drawn.length, "no two rows read the same");
+  assert.deepEqual(drawn.map((r) => r.tab.name), ["1", "1"]);
+  // Found by its own name, the space is the whole column, and that alone tells the two apart too.
+  const named = arrange(buildRows({ spaces: both, panes }, {}), { query: "1" }).rows.filter((r) => r.kind === "ctx");
+  assert.deepEqual(named.map((r) => r.where), ["frontend", "backend"]);
 });

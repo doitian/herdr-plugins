@@ -148,8 +148,10 @@ A row is drawn in fixed columns — the status mark, the name, the status word, 
 and only the name is flexible (`rowColumns` in `mods/cc-picker/rows.js`). The widths are what make every row's columns
 start at one x: a column never sizes itself by its own text, so a long name is cut with an ellipsis at the column's
 edge and nothing is ever drawn over the column beside it. While a query is in, the space/path column says where the row
-is, or what it was found by when that is not on the row — a folder or a branch is on no other column, while an agent's
-name is already under who. The grouped list has no space/path column, since the space is on the heading above its rows;
+is, and what it was found by when that is not on the row: a folder or a branch is on no other column, while an agent's
+name is already under who. The space leads it (`frontend › main`), so two tabs called `1` that both matched the branch
+`main` in different spaces still read differently — ranked results have no headings above them — and a path that
+already begins with its space's name is not said twice. The grouped list has no space/path column, since the space is on the heading above its rows;
 a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
 
 At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 + 112 px with 10 px between them. A popup too

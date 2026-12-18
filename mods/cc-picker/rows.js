@@ -219,10 +219,14 @@ function whyOf(field, space) {
   return label === space.name ? null : label;
 }
 
-// The space/path column: where the row is, or — when the match was on something the row does not otherwise show — what
-// it matched. A folder or a branch is on no other column; an agent's name is already in the who column.
+// The space/path column: where the row is, and — when the match was on something the row does not otherwise show —
+// what it matched. A folder or a branch is on no other column, while an agent's name is already in the who column. The
+// space leads it, so two tabs named "1" that both matched the branch `main` in different spaces still read differently
+// ("frontend › main", "backend › main"), and a path that already names its space is not said twice.
 function whereOf(row, why) {
-  return why && why !== row.who ? why : row.space.name;
+  const space = row.space.name;
+  if (!why || why === row.who) return space;
+  return String(why).split("/").includes(space) ? why : `${space} › ${why}`;
 }
 
 // Rows whose every typed word is found somewhere in them, best first; a tie keeps the order they came in, which is
