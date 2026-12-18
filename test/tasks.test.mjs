@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
+import { notesCacheId, notesLookupOwns } from "../mods/cc-tasks/files.js";
 
 const linear = (identifier, more = {}) => ({ provider: "linear", identifier, title: identifier, stateType: "unstarted", state: "Todo", branchName: "", ...more });
 const prOf = (branch, state, repo = "acme/api") => ({ number: 1, title: "pr", url: "", repo, branch, state, ci: "pass", review: null });
@@ -107,10 +108,10 @@ test("a task's notes name the Linear document they are kept in, by organization"
   const agent = { address: "t1", space: "s", spaceName: "api", pane: "p", tab: "tab", status: "idle", repo: { root: "/code/0" } };
   const notes = { machine: "d7l", machines: { d7r: "d7l" } };
   const doc = (item, extra = {}) => notesOf([{ ...agent, ...extra }], item, [], { notes }).doc;
-  assert.deepEqual(doc(linear("SOL-43")), { issue: "SOL-43", title: "notes" });
-  assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "Solopreneur", title: "SOL-12" });
+  assert.deepEqual(doc(linear("SOL-43")), { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" });
+  assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "Solopreneur", title: "SOL-12", alt: "SOL", notesId: "jira:SOL-12" });
   assert.deepEqual(doc({ provider: "github", identifier: "nervosnetwork/fiber#931", number: 931, repo: "nervosnetwork/fiber", title: "i" }),
-    { parent: "nervosnetwork", title: "nervosnetwork/fiber#931" });
+    { parent: "nervosnetwork", title: "nervosnetwork/fiber#931", notesId: "github:nervosnetwork/fiber#931" });
   // An agent on no task: its space's document, and its own document under it named by its machine and terminal.
   assert.deepEqual(notesOf([agent], null, [], { notes }).doc, { parent: "api", title: "d7l/t1" });
   // Another machine's terminal takes the canonical name the settings give it, under the same space's document.
@@ -119,7 +120,7 @@ test("a task's notes name the Linear document they are kept in, by organization"
   // Its file is the machine's own checkout's, where the terminal id is unique: the name it goes by stays there.
   assert.equal(notesOf([{ ...agent, machine: "d7r" }], null, [], { notes }).file, "api-t1.md");
   // An issue its branch names, with no item to say which tracker it is in: its key's prefix is the team or project.
-  assert.deepEqual(notesOf([{ ...agent, branch: "sol-7-x" }], null, ["sol"]).doc, { parent: "SOL", title: "SOL-7" });
+  assert.deepEqual(notesOf([{ ...agent, branch: "sol-7-x" }], null, ["sol"]).doc, { parent: "SOL", title: "SOL-7", notesId: "key:SOL-7" });
 });
 
 // A GitHub issue's or review's notes file carries the owner as well as the repository, so `alice/api#1` and
@@ -137,7 +138,7 @@ test("a GitHub issue's or review's notes file carries its owner", () => {
   assert.equal(of("alice-foo/bar#1", "alice-foo/bar").file, "alice-foo-bar-1.md");
   // The Linear document title is the identifier, and the key is the repository's: neither changes with the owner prefix.
   assert.deepEqual([of("alice/api#1", "alice/api").doc, of("alice/api#1", "alice/api").heading],
-    [{ parent: "alice", title: "alice/api#1" }, "alice/api#1: t"]);
+    [{ parent: "alice", title: "alice/api#1", notesId: "github:alice/api#1" }, "alice/api#1: t"]);
   // The identifier its generated title line names is kept, so a file another task made under the old name can be told.
   assert.equal(of("alice/api#1", "alice/api").github, "alice/api#1");
   assert.equal(notesOf([agent], linear("SOL-43"), []).github, undefined);
@@ -153,14 +154,14 @@ test("an agent in no git repo has document notes, and file notes only in one", (
   const notes = { machine: "d7l" };
   const item = { provider: "linear", identifier: "SOL-43", title: "t", labels: [] };
   assert.equal(notesOf([agent], item, []), null);
-  assert.deepEqual(notesOf([agent], item, [], { documents: true, notes }).doc, { issue: "SOL-43", title: "notes" });
+  assert.deepEqual(notesOf([agent], item, [], { documents: true, notes }).doc, { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" });
   const own = notesOf([agent], null, [], { documents: true, notes });
   assert.deepEqual([own.root, own.doc, own.key], [null, { parent: "api", title: "d7l/t1" }, "t1"]);
   // A listed issue keeps its notes with no agent on it at all: the document is the issue's. One of an agent's own
   // needs the agent, and the machine name it goes by.
   assert.equal(notesOf([], item, []), null);
   const idle = notesOf([], item, [], { documents: true, notes });
-  assert.deepEqual([idle.root, idle.agent, idle.doc, idle.file], [null, null, { issue: "SOL-43", title: "notes" }, "SOL-43.md"]);
+  assert.deepEqual([idle.root, idle.agent, idle.doc, idle.file], [null, null, { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" }, "SOL-43.md"]);
   assert.equal(notesOf([], null, [], { documents: true, notes }), null);
   // Without notes.machine an agent on no task has a document to say what is missing about, and no title to make one.
   const unnamed = notesOf([agent], null, [], { documents: true });
@@ -173,10 +174,11 @@ test("an agent in no git repo has document notes, and file notes only in one", (
 test("a branch naming a Linear ticket no longer listed keeps the issue's document", () => {
   const of = (issues, branch) => buildTasks({ linear: { issues }, repos: repos(1), documents: true }, live(["idle", branch]))
     .find((t) => t.notes)?.notes.doc;
-  assert.deepEqual(of([linear("SOL-43")], "sol-43-x"), { issue: "SOL-43", title: "notes" });
-  assert.deepEqual(of([linear("SOL-1")], "sol-43-x"), { issue: "SOL-43", title: "notes" });
+  assert.deepEqual(of([linear("SOL-43")], "sol-43-x"), { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" });
+  assert.deepEqual(of([linear("SOL-1")], "sol-43-x"), { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" });
+  // A prefix two trackers both use says nothing of which one the key is, so the identity names the key alone.
   assert.deepEqual(of([linear("SOL-1"), { provider: "jira", identifier: "SOL-2", project: "Solopreneur" }], "sol-43-x"),
-    { parent: "SOL", title: "SOL-43" });
+    { parent: "SOL", title: "SOL-43", alt: "Solopreneur", notesId: "key:SOL-43" });
 });
 
 // A space's name is a slug in the file, and the terminal is kept as it is: none of what the two spell is ambiguous.
@@ -923,4 +925,27 @@ test("a record whose resumed terminal runs is that agent's work, not a second on
   // t1's resume runs: the record is neither shown nor kept. t2's terminal never reported, so it stays to try again.
   assert.deepEqual(closed.map((a) => a.address), ["t2"]);
   assert.deepEqual(Object.keys(kept), ["t2"]);
+});
+
+// A ticket whose item leaves the fetched list can lose its provider when another tracker also uses the key's prefix:
+// the identity is then the key alone, and it still matches the mark the listed view wrote — the same ticket's notes —
+// while two trackers both known remain two notes.
+test("a ticket keeps its notes identity when its item leaves the list", () => {
+  const item = (identifier, more = {}) => ({ provider: "jira", identifier, title: identifier, project: "SC", stateType: "started", state: "In Progress", branchName: "", ...more });
+  const listed = buildTasks({ jira: { issues: [item("SC-9")] }, repos: repos(1), documents: true }, live(["idle", "sc-9-task"]))
+    .find((t) => t.notes?.file === "SC-9.md").notes;
+  // The item is gone; Jira's SC-1 and Linear's SC-2 still name the prefix, so which tracker the key is in is not known.
+  const tasks = buildTasks({ jira: { issues: [item("SC-1")] },
+    linear: { issues: [{ provider: "linear", identifier: "SC-2", title: "SC-2", stateType: "started", state: "In Progress" }] },
+    repos: repos(1), documents: true }, live(["idle", "sc-9-task"]));
+  const unlisted = tasks.find((t) => t.notes?.file === "SC-9.md").notes;
+  assert.deepEqual([listed.doc.notesId, unlisted.doc.notesId], ["jira:SC-9", "key:SC-9"]);
+  const listedId = notesCacheId(listed, true, "SOL"), unlistedId = notesCacheId(unlisted, true, "SOL");
+  assert.notEqual(listedId, unlistedId);
+  // Each view accepts the mark the other wrote: the same ticket's notes across the transition.
+  assert.ok(notesLookupOwns(listedId, unlisted, true, "SOL"));
+  assert.ok(notesLookupOwns(unlistedId, listed, true, "SOL"));
+  // Two trackers both known are two notes.
+  const linearNine = { ...unlisted, doc: { ...unlisted.doc, notesId: "linear:SC-9" } };
+  assert.ok(!notesLookupOwns(listedId, linearNine, true, "SOL"));
 });

@@ -35,18 +35,32 @@ export function documentsSetting(settings) {
 // `{ parent, title }`, a child document under the organization's. `item` is the task's issue, PR or review as the
 // sidebar has it; without one, `key` is the ticket a branch names — `provider` the tracker that key belongs to, when
 // the listed tasks say — or `space` and `terminal` name an agent's own notes, `machine` the hc name of the machine it
-// is on (null on this computer), and `notes` the settings that name the machines (see nameOfMachine).
-export function docOf({ item, key, provider, space, terminal, machine = null, notes = null }) {
+// is on (null on this computer), and `notes` the settings that name the machines (see nameOfMachine). `project` is a
+// Jira project a listed item of the key's prefix names, for a ticket a branch names whose own item is not listed. A
+// ticket's document can be under its project or under its key's prefix — the first is the organization, the second
+// where one was made while the item was not listed — so `parent` is the one to make a document under and `alt` the
+// other place to look for one; a caller must search both, and choose the same document whichever it resolved first.
+export function docOf({ item, key, provider, project = null, space, terminal, machine = null, notes = null }) {
   const id = String(item?.identifier ?? key ?? "").trim();
   const at = String(space ?? "").trim(), own = String(terminal ?? id).trim();
+  const prefix = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id)?.[1]?.toUpperCase() ?? null;
   if (item?.provider === "linear") return { issue: item.identifier, title: NOTES };
-  if (item) return { parent: organization(item, id), title: id || own };
+  if (item) {
+    const org = organization(item, id);
+    return { parent: org, title: id || own, ...(item.provider === "jira" && prefix && prefix !== org ? { alt: prefix } : {}) };
+  }
   // An issue its branch names, whose own item is gone from the list: a prefix the listed tasks call Linear's is a
   // Linear issue, so that the notes stay the document it had while it was listed; any other prefix is its own
   // organization's document.
   if (provider === "linear" && id) return { issue: id, title: NOTES };
-  const m = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id);
-  if (m) return { parent: m[1].toUpperCase(), title: id };
+  if (prefix) {
+    // A Jira ticket's project is where its document is made; a key whose tracker cannot be told makes it under its
+    // prefix (no guess between Jira and Linear), and the project is the other place a Jira one can be.
+    const named = String(project ?? "").trim();
+    const org = provider === "jira" && named ? named : prefix;
+    const alt = named && named !== org ? named : null;
+    return { parent: org, title: id, ...(alt ? { alt } : {}) };
+  }
   if (at) {
     const name = nameOfMachine(notes, machine);
     // No name to put before the terminal's id: the document is not named, and every path that would find or make one
@@ -237,6 +251,30 @@ export async function updateDocument(apiKey, id, input) {
   return data.documentUpdate.document;
 }
 
+// The organizations a ticket's document can be under: the one the task names (its project, or its key's prefix) and
+// the other place its item can have named. They are resolved to the top-level documents themselves and a document is
+// only this ticket's when it is a child of one of them by its id, with the ticket's title: a same-titled document under
+// another parent — even one whose title is an organization's name — is not its notes and is never opened or written.
+const parentsOf = (doc) => [...new Set([doc.parent, doc.alt].filter((p) => typeof p === "string" && p))];
+
+// The task's notes document as it is, wherever the task resolves it: the issue's, the organization's child, or a
+// ticket's child of one of the organizations its item can have named, the oldest when both have one so that every
+// caller picks the same document whichever place it named first. Null when it has none.
+async function existingNotes(apiKey, { team, doc }) {
+  if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
+  if (doc.notesId) {
+    const roots = (await Promise.all(parentsOf(doc).map((title) => rootDocument(apiKey, { team: team.key, title })))).filter(Boolean);
+    const children = [];
+    for (const root of roots) {
+      const child = await childDocument(apiKey, { parent: root.id, title: doc.title });
+      if (child) children.push(child);
+    }
+    return oldest(children);
+  }
+  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
+  return parent ? childDocument(apiKey, { parent: parent.id, title: doc.title }) : null;
+}
+
 // The task's notes as they stand in Linear, and null when it has none yet: a task whose organization's document was
 // never made has none to read, and nothing is made to read nothing. A document deleted in Linear is one no longer
 // there, which the next Open notes makes afresh.
@@ -246,9 +284,7 @@ export async function readNotes(apiKey, { doc, team: key }) {
   if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
   // A team the key can't see says so, as it does when the notes are made: no notes is the team's, not a task's.
   const team = await findTeam(apiKey, key);
-  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
-  if (!parent) return null;
-  return childDocument(apiKey, { parent: parent.id, title: doc.title });
+  return existingNotes(apiKey, { team, doc });
 }
 
 // The document the notes are in, making the organization's document and the notes' child as they are needed. An agent
@@ -263,6 +299,10 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
     return { document: found ?? await createDocument(apiKey, { title: doc.title, issueId: doc.issue }) };
   }
   const team = await findTeam(apiKey, key);
+  // The ticket's document may be under the organization its item named before it left the list: it is looked for in
+  // both places before a parent is made for it here, so a document is never made empty beside notes already somewhere.
+  const existing = from ? null : await existingNotes(apiKey, { team, doc });
+  if (existing) return { document: existing };
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
   // A picked document takes this terminal's title, if it is still one to take: it must still be under this parent, be
@@ -341,11 +381,9 @@ export const withUpload = (content, body) => {
 // appended to is the document as it stands rather than what a panel last showed; an edit made in Linear between this
 // read and the write is lost, as it is to any read-then-write. `title` says whether the text is a whole notes file, whose
 // first line is a title the document already has, or a section of a space's old file, whose headings are the notes'.
-// `synced` says the text is the document's own cache and nobody has written in it since, so it is no notes of the
-// user's to append: a document that changed under it is refreshed by the next read, not written to from a stale copy.
-// `added` says whether anything was written, and `why` why nothing was: "empty", "already" for notes the document
-// ends with, or "cached" for a cache left as it is.
-export async function uploadNotes(apiKey, { doc, text, title = true, team: key, synced = false }) {
+// `added` says whether anything was written, and `why` why nothing was: "empty", or "already" for notes the document
+// already ends with.
+export async function uploadNotes(apiKey, { doc, text, title = true, team: key }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
   place(doc);
   const body = uploadBody(text, { title });
@@ -353,16 +391,21 @@ export async function uploadNotes(apiKey, { doc, text, title = true, team: key, 
   const write = async (found, create) => {
     if (!found) return { document: await create(), added: true, why: null };
     if (alreadyUploaded(found.content, body)) return { document: found, added: false, why: "already" };
-    if (synced) return { document: found, added: false, why: "cached" };
     return { document: await updateDocument(apiKey, found.id, { content: withUpload(found.content, body) }), added: true, why: null };
   };
   if (doc.issue) return write(await issueDocument(apiKey, { issue: doc.issue, title: doc.title }),
     () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), issueId: doc.issue }));
   const team = await findTeam(apiKey, key);
+  // The ticket's document is appended to wherever it is — its project's, or its key prefix's — before a new one is made.
+  const found = await existingNotes(apiKey, { team, doc });
+  if (found) return write(found, null);
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
-  return write(await childDocument(apiKey, { parent: parent.id, title: doc.title }),
-    () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
+  // The parent took a moment to be made: another upload can have made the child under it meanwhile, and that is the
+  // document this one appends to rather than making a second.
+  const raced = await existingNotes(apiKey, { team, doc });
+  if (raced) return write(raced, null);
+  return write(null, () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
 }
 
 // The notes of a document as the file a file-backed task keeps them in: the title line the file opens with, then the
@@ -373,58 +416,4 @@ export function cachedNotes(heading, content) {
     title = String(heading ?? "").replace(/\r?\n/g, " ").trim();
   if (!title) return body ? `${body}\n` : "";
   return body ? `# ${title}\n\n${body}\n` : `# ${title}\n\n`;
-}
-
-// Whether a document's read is older than the one the cache holds: two reads can overtake each other, and the older
-// answer is no notes to write over the newer one.
-const older = (read, cached) => Boolean(read) && Boolean(cached) && String(read) < String(cached);
-
-// The mark kept beside a cache file: the document (`id`, `updatedAt`, `content`) and the file's own text (`text`), plus
-// the part of the document the file is (`content`) — all of it when the file holds the document's notes, and only what
-// was appended when the document held more than the file did. `lookup` is the notes the cache belongs to, added where
-// the notes' identity is known, so that two tasks whose notes files share a name do not read each other's cache.
-export const cacheMark = ({ id, updatedAt, content }, text) => ({ id, updatedAt, content: shaped(content), text });
-
-// What the Notes section shows, and what the notes' cache file gets, from a read of the task's document. The file is
-// the notes: it is shown first, from disk, and Linear's document refreshes it after that. `file` is the file's text as
-// it is now (null while there is none), `cache` what the last refresh or upload put there (null while there has been
-// none, or while the file was not made by one), and `read` the document's own:
-//   undefined  before it is read: the file as it is, and nothing else, so the first paint is no network call;
-//   null       Linear has no document for these notes: the file stays, and the row offers to make one;
-//   { error }  a read that failed: the file stays, with the reason said beside it;
-//   { id, content, updatedAt }  the document: the file is written from it while the file is still what the last refresh
-//              put there, and is never written over notes the user wrote since. A file that holds notes the document
-//              does not is a conflict, reported where the notes are: the file is kept as the user wrote it, and Upload
-//              is what sends it. A document deleted in Linear (`null`, with a cache) is `gone`, and its notes stay in
-//              the file. `write` is the whole text to publish at the file, `adopt` the mark to keep beside it, and
-//              `text` what the section shows.
-// The mark's `content` is what the file corresponds to in the document: all of it when the file holds the document's
-// notes, and only the part appended to it when the document held more than the file did. A file that is the cache of a
-// document that has more notes is written with the whole of them on the next read, rather than reading as unchanged
-// for ever.
-export function notesFrom({ heading = "", file = null, cache = null, read } = {}) {
-  const kept = { text: file ?? null, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: false };
-  if (read === undefined) return { ...kept, reading: true };
-  if (read === null) return { ...kept, gone: Boolean(cache?.id), missing: true };
-  if (read?.error) return { ...kept, error: read.error };
-  const content = read.content ?? "", text = cachedNotes(heading, content), doc = shaped(content);
-  const mark = cacheMark(read, text);
-  // No file yet: the document's notes make it, at the path the task's notes file would be at.
-  if (file === null) return { ...kept, text, write: text, adopt: mark };
-  const known = cache && cache.id === read.id ? cache : null;
-  // A read Linear answered before the one the cache holds is nothing to write, whatever it says.
-  if (known && older(read.updatedAt, known.updatedAt)) return { ...kept, text: file };
-  const unchanged = Boolean(known) && shaped(known.content) === doc;
-  // The file is still exactly what the last refresh put there: it is Linear's own notes, and a document that changed is
-  // written over it. Nothing is written when Linear has not changed, so an editor is not made to reload for nothing.
-  if (known && file === known.text) return unchanged ? { ...kept, text: file } : { ...kept, text, write: text, adopt: mark };
-  // The file holds notes the last refresh did not put there — the user's own, or a file kept before Linear did — or its
-  // document is another one. Nothing the user wrote is written over. Notes the document already ends with are where
-  // they belong: the file is kept, marked with the part of the document it is, and the next read brings the rest over.
-  const want = shaped(uploadBody(file));
-  if (file === text || (want && (doc === want || doc.endsWith(`\n\n${want}`)))) return { ...kept, text: file, adopt: cacheMark({ ...read, content: doc === want ? content : want }, file) };
-  // A document holding nothing, or one unchanged since the cache, holds nothing newer than the file: the file is shown,
-  // and a conflict is not said of what is not one.
-  if (unchanged || !doc.trim()) return { ...kept, text: file };
-  return { ...kept, text: file, conflict: true };
 }

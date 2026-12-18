@@ -23,7 +23,7 @@ test("an unmarked GitHub file is told apart by its title line before Linear answ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesSection, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, notesLookupOwns } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -117,18 +117,27 @@ test("a document picked is answered with its shown title and the notes in use no
   assert.deepEqual(notesArgs(own, { pick: false }, true), { doc: { parent: "api", title: "t42" }, pick: false, omit: [] });
 });
 
-// The panel keeps one task's notes under its identity: a document's own when the notes are documents — two tasks whose
-// files would share a name (`alice/api#1` and `bob/api#1` both `api-1`) are different documents — else the file's own
-// name, which carries the owner now, since the key is still the repository and number for the summary's sake.
-test("notes are cached under the document's own identity, and the file's otherwise", () => {
-  const alice = { ...SPACE, key: "api-1", file: "alice-api-1.md", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1" } };
-  const bob = { ...alice, file: "bob-api-1.md", doc: { parent: "bob", title: "bob/api#1" } };
-  assert.equal(notesCacheId(alice, true, "SOL"), "SOL:document:alice/alice/api#1");
+// The panel keeps one task's notes under the work item's own identity when it has one — the ticket or issue it is, not
+// the document's place, which moves with the organization a task is resolved under (a Jira item's project while it is
+// listed, its key's prefix while it is not) — and under a document's place only for an agent's own notes. Two tasks
+// whose files the accepted collision makes one (`alice/foo-bar#1` and `alice-foo/bar#1`) are still two identifiers.
+test("notes are cached under the work item's identity, its document's place only without one", () => {
+  const alice = { ...SPACE, key: "api-1", file: "alice-api-1.md", root: "/code/repo", doc: { parent: "alice", title: "alice/api#1", notesId: "github:alice/api#1" } };
+  const bob = { ...alice, file: "bob-api-1.md", doc: { parent: "bob", title: "bob/api#1", notesId: "github:bob/api#1" } };
+  assert.equal(notesCacheId(alice, true, "SOL"), "SOL:notes:github:alice/api#1");
   assert.notEqual(notesCacheId(alice, true, "SOL"), notesCacheId(bob, true, "SOL"));
+  // A ticket whose item is no longer listed names its document by its key's prefix, and is the same notes as the item
+  // that named its project: one identity, whatever place the task resolves the document under.
+  const listed = { ...alice, doc: { parent: "Gradual", title: "SC-15490", notesId: "jira:SC-15490" } };
+  const unlisted = { ...alice, doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" } };
+  assert.equal(notesCacheId(listed, true, "SOL"), notesCacheId(unlisted, true, "SOL"));
+  assert.notEqual(notesCacheId(listed, true, "SOL"), notesCacheId(alice, true, "SOL"));
+  // An agent's own notes have no item: their place is their identity.
+  assert.equal(notesCacheId({ ...SPACE, doc: { parent: "api", title: "d9l/t42" } }, true, "SOL"), "SOL:document:api/d9l/t42");
   // An issue's notes are the issue's, and the team they are kept in is part of it: the same issue in another team is
   // another place, and no repo is needed to name it.
-  const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes" } };
-  assert.equal(notesCacheId(issue, true, "SOL"), "SOL:document:issue:SOL-43");
+  const issue = { ...alice, root: null, doc: { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" } };
+  assert.equal(notesCacheId(issue, true, "SOL"), "SOL:notes:linear:SOL-43");
   assert.notEqual(notesCacheId(issue, true, "SOL"), notesCacheId(issue, true, "ENG"));
   // Off, the file's own name: the two tasks' key is one name, and their files — and their Notes state — are two.
   assert.notEqual(notesCacheId(alice, false, "SOL"), notesCacheId(bob, false, "SOL"));
@@ -136,6 +145,38 @@ test("notes are cached under the document's own identity, and the file's otherwi
   assert.equal(notesCacheId({ ...alice, machine: null }, false), ":/code/repo/.agents/tasks/alice-api-1.md");
   // A notes object with no file of its own still has an identity.
   assert.equal(notesCacheId({ ...alice, file: undefined }, false), "d9l:/code/repo/.agents/tasks/api-1");
+});
+
+// A mark beside a file names the notes it was made for. A work item keeps its own identity across the place its
+// document is resolved under (a Jira item's project, or its key's prefix once the item is not listed), so a mark the
+// other agent of the same task, terminal or machine left is this task's. Another task's mark is not: the accepted
+// collision's two tasks name different identifiers, and an agent's own notes have no item to fall back to.
+test("a mark is this task's by the work item it names, wherever its document was", () => {
+  const ticket = { ...SPACE, doc: { parent: "Gradual", title: "SC-15490", notesId: "jira:SC-15490" } };
+  // The identity the panel keeps the notes under, and the one a read writes beside the file.
+  assert.ok(notesLookupOwns("SOL:notes:jira:SC-15490", ticket, true, "SOL"));
+  // A mark #38 wrote, whose lookup was the document's place: under the project the item named, or the key's prefix.
+  assert.ok(notesLookupOwns("SOL:document:Gradual/SC-15490", ticket, true, "SOL"));
+  assert.ok(notesLookupOwns("SOL:document:SC/SC-15490", ticket, true, "SOL"));
+  // A Linear issue's old mark named the issue, not its place; and no mark at all is this task's own.
+  const issue = { ...SPACE, doc: { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" } };
+  assert.ok(notesLookupOwns("SOL:document:issue:SOL-43", issue, true, "SOL"));
+  assert.ok(notesLookupOwns(null, issue, true, "SOL"));
+  // Another task's: another team, another identifier, or a file mode id where a document is expected.
+  assert.ok(!notesLookupOwns("ENG:notes:jira:SC-15490", ticket, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:notes:jira:SC-15491", ticket, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:notes:linear:SC-15490", ticket, true, "SOL"));
+  // The accepted collision, whose two tasks' files are one name: the marks name different identifiers.
+  const a = { ...SPACE, doc: { parent: "alice", title: "alice/foo-bar#1", notesId: "github:alice/foo-bar#1" } };
+  const b = { ...SPACE, doc: { parent: "alice-foo", title: "alice-foo/bar#1", notesId: "github:alice-foo/bar#1" } };
+  assert.ok(notesLookupOwns("SOL:document:alice/alice/foo-bar#1", a, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:document:alice/alice/foo-bar#1", b, true, "SOL"));
+  // An agent's own notes are their file's place, exactly: another space's same terminal id is another notes.
+  const own = { ...SPACE, doc: { parent: "api", title: "d9l/t42" } };
+  assert.ok(notesLookupOwns("SOL:document:api/d9l/t42", own, true, "SOL"));
+  assert.ok(!notesLookupOwns("SOL:document:box/d9l/t42", own, true, "SOL"));
+  // With the notes in files there is no mark to own.
+  assert.ok(!notesLookupOwns("SOL:document:Gradual/SC-15490", ticket, false, "SOL"));
 });
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead
@@ -289,26 +330,22 @@ test("the Notes row offers to make the document while Linear has none, and names
 });
 
 // What the Notes section offers and says, cell by cell: the document as the panel last knew it (not read, absent, or
-// there) against what is beside the documents (no notes, a draft, a draft still in a space's old file, a claimed file, the
-// document's own cache, or another task's file), each with what a read would have said of the two. A cell the section
-// gets wrong is a click that writes the wrong thing or words that promise one, so every cell is here rather than a sample
-// of them.
+// there) against what is beside the documents (no notes, a draft, a draft still in a space's old file, the document's own
+// cache, or another task's file), each with what a read would have said of the two. A cell the section gets wrong is a
+// click that writes the wrong thing or words that promise one, so every cell is here rather than a sample of them.
 const DRAFT = "# SOL-12: Revoke sessions\n\nmine\n", CACHE = "# SOL-12: Revoke sessions\n\ntheirs\n";
 const CACHE_SAID = "This file is the document's cache";
-const UNSENT_SAID = "These notes are not in their Linear document yet";
-const BOTH_SAID = "These notes and their Linear document have both changed";
 const GONE_UPLOAD_SAID = "The document is no longer in Linear: Upload makes a new one from this file.";
 const GONE_OPEN_SAID = "The document is no longer in Linear. Open in Linear makes a new one.";
 
 test("the Notes section decides every state once: what it offers and what it says", () => {
-  const open = (extra) => ({ open: true, upload: false, copy: false, notice: null, ...extra });
+  const open = (extra) => ({ open: true, upload: false, notice: null, ...extra });
   const cases = [
     // Not read yet — the first paint, and a lookup that failed before it answered. Nothing says Linear has no document,
     // so nothing is sent and nothing is opened that could make one: only Open, which asks for a document already there.
     ["unknown, no notes at all", { documents: true }, open()],
     ["unknown, a draft", { documents: true, body: DRAFT }, open()],
     ["unknown, a space's draft", { documents: true, body: "my draft" }, open()],
-    ["unknown, a claimed file", { documents: true, body: DRAFT }, open()],
     ["unknown, the document's cache", { documents: true, body: CACHE }, open()],
     ["unknown, another task's file", { documents: true, body: "" }, open()],
     // A refresh of a task whose last answer said Linear has no document: that answer is kept while the notes here are
@@ -320,27 +357,16 @@ test("the Notes section decides every state once: what it offers and what it say
     ["absent, no notes at all", { documents: true, missing: true, checked: true }, open()],
     ["absent, a draft", { documents: true, body: DRAFT, missing: true, checked: true }, open({ open: false, upload: true })],
     ["absent, a space's draft", { documents: true, body: "my draft", missing: true, checked: true }, open({ open: false, upload: true })],
-    ["absent, a claimed file", { documents: true, body: DRAFT, missing: true, checked: true, unsent: true }, open({ open: false, upload: true })],
-    ["absent, its cache (the document went)", { documents: true, body: CACHE, missing: true, checked: true, unsent: true, gone: true },
+    ["absent, its cache (the document went)", { documents: true, body: CACHE, missing: true, checked: true, gone: true },
       open({ open: false, upload: true, notice: GONE_UPLOAD_SAID })],
     ["absent, another task's file", { documents: true, body: "", missing: true, checked: true }, open()],
-    // The document is there: it is written in Linear, and the file is its cache. Notes the document does not have are
-    // shown, said, and copied whole — never uploaded.
+    // The document is there: it is written in Linear, and the file is its cache — the section says so once it has notes.
     ["there, no local file", { documents: true, missing: false, checked: true }, open()],
-    ["there, a draft the document lacks", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, shown: true },
-      open({ copy: true, notice: UNSENT_SAID })],
-    ["there, a space's draft the document lacks", { documents: true, body: "my draft", missing: false, checked: true, unsent: true, shown: true },
-      open({ copy: true, notice: UNSENT_SAID })],
-    ["there, a claimed file the document lacks", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, shown: true },
-      open({ copy: true, notice: UNSENT_SAID })],
-    ["there, and both changed", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, conflict: true, shown: true },
-      open({ copy: true, notice: BOTH_SAID })],
-    ["there, its cache", { documents: true, body: CACHE, missing: false, checked: true, unsent: false, shown: true },
-      open({ notice: CACHE_SAID })],
-    ["there, its cache with nothing to show", { documents: true, body: CACHE, missing: false, checked: true, unsent: false }, open()],
-    ["there, another task's file", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, foreign: true }, open()],
-    ["there, an old rule's file for another task", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, legacy: true }, open()],
-    ["there, a file that cannot be told", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, unknown: true }, open()],
+    ["there, its cache", { documents: true, body: CACHE, missing: false, checked: true, shown: true }, open({ notice: CACHE_SAID })],
+    ["there, its cache with nothing to show", { documents: true, body: CACHE, missing: false, checked: true }, open()],
+    ["there, another task's file", { documents: true, body: "", missing: false, checked: true, shown: true, foreign: true }, open()],
+    ["there, an old rule's file for another task", { documents: true, body: "", missing: false, checked: true, shown: true, legacy: true }, open()],
+    ["there, a file that cannot be told", { documents: true, body: "", missing: false, checked: true, shown: true, unknown: true }, open()],
     // Notes kept in files are no documents' notes: Open notes, and nothing else, whatever else is said of them.
     ["files, an absent document", { body: DRAFT, missing: true }, open()],
     ["files, another task's file", { body: "", missing: false, foreign: true }, open()],
@@ -348,7 +374,7 @@ test("the Notes section decides every state once: what it offers and what it say
   for (const [why, state, want] of cases) {
     const got = notesSection(state);
     const notice = got.notice && got.notice.text;
-    assert.deepEqual({ open: got.open, upload: got.upload, copy: got.copy,
+    assert.deepEqual({ open: got.open, upload: got.upload,
       notice: want.notice === null ? notice : notice?.startsWith(want.notice) ? want.notice : notice }, want, why);
   }
 });
@@ -380,22 +406,14 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
 // upload — the file holding only its title, or notes the document already ends with — or that Linear got it wrong.
 test("an upload's answer is the document and what became of the notes, or the failure", () => {
   const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
-  // The document the notes were sent into, and that the file is its cache from then on — which is why the section stops
-  // offering Upload — or nothing to send, or the failure.
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true, cached: true } }),
-    { doc: DOC, sent: true, text: "Uploaded into Linear: the file is the document's cache now.", error: null });
-  // Written into Linear, but the cache was not published — a compare-and-swap rejected by a save made while the upload
-  // ran, a lock another read held, or a write that failed, which read the same from here: the words say only that,
-  // and nothing is claimed of the file's notes.
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true, cached: false } }),
-    { doc: DOC, sent: false, text: "Uploaded into Linear. The cache here was not brought up to the document, so the file is not marked as its cache yet.", error: null });
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already", cached: true } }),
-    { doc: DOC, sent: true, text: "The document already ends with these notes: nothing to upload.", error: null });
-  // A file that was already the document's cache is no upload, and nothing says it holds notes the document lacks.
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "cached", cached: true } }),
-    { doc: DOC, sent: true, text: "This file is the document's own cache, with no notes of yours in it since: nothing to upload.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true } }),
+    { doc: DOC, text: "Uploaded into Linear: the file is the document's cache now.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already" } }),
+    { doc: DOC, text: "The document already ends with these notes: nothing to upload.", error: null });
   assert.deepEqual(uploadAnswer({ answer: { doc: null, added: false, why: "empty" } }),
-    { doc: null, sent: false, text: "Nothing to upload: the notes file is empty.", error: null });
+    { doc: null, text: "Nothing to upload: the notes file is empty.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: null, added: false, why: "foreign" } }),
+    { doc: null, text: "This file is the cache of another task's notes, whose file name it shares: nothing to upload.", error: null });
   assert.deepEqual(uploadAnswer({ answer: null, error: "Linear answered 502" }), { doc: null, text: "Linear answered 502", error: "Linear answered 502" });
 });
 

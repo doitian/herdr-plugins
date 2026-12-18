@@ -58,13 +58,49 @@ export const firstPaintFile = (text, cache, github, own = true) => {
 export const notesCached = (had, { doc = false, src = "" } = {}) => Boolean(had) && !had.stale
   && Boolean(had.doc) === Boolean(doc) && (!doc || had.src === src);
 
-// The key one task's notes are kept under in the panel, and what its last action said: a document's own identity when
-// the notes are documents — two tasks whose file would share a name (`alice/api#1` and `bob/api#1` both `api-1`) have
-// different documents — else the file's own name, which carries the owner for a GitHub task: the key stayed `api-1` for
-// the summary's sake, and the files are what tell the two tasks apart.
+// The key one task's notes are kept under in the panel, and what its last action said: the work item's own identity when
+// it has one (`n.doc.notesId`, source-qualified: `jira:SC-15490`, `github:alice/api#1`), because a document's place is not
+// its identity — a Jira item's project names the document while the item is listed, its key's prefix while it is not —
+// else the document's place for an agent's own notes, or the file's own name when the notes are files. Two tasks whose
+// files would share a name (`alice/api#1` and `bob/api#1`) have different identifiers, and their documents differ too.
 export const notesCacheId = (n, documents = false, team = "") => documents && n.doc
-  ? `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
+  ? n.doc.notesId
+    ? `${team}:notes:${n.doc.notesId}`
+    : `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
   : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.file ?? n.key}`;
+
+// Whether two notes identities are one work item's: the same identity, or a ticket whose provider is not known
+// (`key:`) against a known provider that uses the organization's document as it does — a Jira ticket's, never the
+// issue document a Linear ticket's notes are.
+const sameTicket = (theirs, mine) => {
+  if (theirs === mine) return true;
+  if (!(theirs.startsWith("key:") || mine.startsWith("key:"))) return false;
+  const known = theirs.startsWith("key:") ? mine : theirs;
+  return !known.startsWith("linear:") && theirs.slice(theirs.indexOf(":") + 1) === mine.slice(mine.indexOf(":") + 1);
+};
+
+// Whether a lookup recorded beside a notes file names this task's notes: the work item's own, source-qualified identity,
+// or — for a mark written before the identity was the item's — the document's place it was keyed by then. An issue's
+// place is its identifier; a GitHub task's is its owner and identifier, which does not move; a Jira item's project and
+// its key's prefix are two places of one ticket, so either is its own (as an unknown tracker's two places would be).
+// Another task's mark names another identifier, so the accepted `alice/foo-bar#1` vs `alice-foo/bar#1` collision is
+// still two tasks' notes. An agent's own notes have no item to fall back to: their place is their whole identity.
+export const notesLookupOwns = (lookup, n, documents = false, team = "") => {
+  if (!lookup) return true;
+  if (lookup === notesCacheId(n, documents, team)) return true;
+  const notes = documents && n?.doc?.notesId ? n.doc.notesId : "";
+  if (!notes) return false;
+  // A ticket whose item left the list can lose its provider where another tracker also uses the key's prefix (`key:`).
+  // That task's document is the organization's child, as a Jira ticket's is, so it is the same notes as the listed
+  // Jira one; a Linear ticket's notes are the issue's document, which is another notes for the same file, and stays
+  // another task's. Two known providers are two as well.
+  const prefix = `${team}:notes:`;
+  if (lookup.startsWith(prefix)) return sameTicket(lookup.slice(prefix.length), notes);
+  if (n.doc.issue) return lookup === `${team}:document:issue:${n.doc.issue}`;
+  const drifts = notes.startsWith("jira:") || notes.startsWith("key:");
+  if (!drifts) return lookup === `${team}:document:${n.doc.parent}/${n.doc.title}`;
+  return lookup.startsWith(`${team}:document:`) && lookup.endsWith(`/${n.doc.title}`);
+};
 
 // A task's summary is not its notes: it is written in `.agents/tasks/.summary/<key>.json` of the checkout its lead agent
 // works in, so it is keyed by that file — its root and machine — and separately from the notes, whose notes kept in a
@@ -121,37 +157,29 @@ export const notesRow = (n, cwd, { documents = false, missing = false, url = nul
 // What the Notes section offers, and what it says of the notes beside the document, from what is known of both. Every
 // way into Linear is decided here, once, rather than at a button: `documents` is whether the settings keep the notes in
 // Linear, `body` the text the local file — or the section a space's old file keeps for the terminal — holds to send
-// (nothing at all when there is none), and `shown` whether the section is showing notes. `missing` is what the last read found: true for
-// no document, false for one, null before it answers and after a lookup that failed. `unsent` is whether the notes hold
-// text the document does not, null until a read says; `gone` a document that left Linear; and `legacy`, `unknown` and
-// `foreign` files that are not this task's to send.
+// (nothing at all when there is none), and `shown` whether the section is showing notes. `missing` is what the last read
+// found: true for no document, false for one, null before it answers and after a lookup that failed. `gone` is a
+// document that left Linear; `legacy`, `unknown` and `foreign` are files that are not this task's to send.
 //   open    Open in Linear, or Open notes for a file's notes: unless Upload is the only way, which is a confirmed
 //           absence with notes to send — making an empty document there would leave those notes outside it. `checked` is
 //           whether the notes here were read for this answer: an absence known while they are not is no reason to offer
 //           the one action that makes a document, since there may be notes to send, unseen.
 //   upload  only for a confirmed absence with notes to send: Upload is what makes the document, with them.
-//   copy    the notes' own Markdown, for a document that does not hold it yet: the section shows them with their
-//           Resources list taken out, so the clipboard is where that text is whole, to be put into Linear by hand.
-// `notice` is the one line the section says of the notes and the document: the document gone, the notes still outside
-// it, or the file being its cache. Nothing is said of another task's file, nor before a read answers.
-export const notesSection = ({ documents = false, body = "", shown = false, checked = false, missing = null, unsent = null,
-  conflict = false, gone = false, legacy = false, unknown = false, foreign = false } = {}) => {
-  if (!documents) return { open: true, upload: false, copy: false, notice: null };
+// `notice` is the one line the section says of the notes and the document: the document gone, or the file being the
+// document's cache. Nothing is said of another task's file, nor before a read answers.
+export const notesSection = ({ documents = false, body = "", shown = false, checked = false, missing = null,
+  gone = false, legacy = false, unknown = false, foreign = false } = {}) => {
+  if (!documents) return { open: true, upload: false, notice: null };
   const upload = Boolean(body) && missing === true;
-  const copy = Boolean(body) && missing === false && unsent === true;
   const notice = gone
     ? { tone: "working", text: upload
       ? "The document is no longer in Linear: Upload makes a new one from this file."
       : "The document is no longer in Linear. Open in Linear makes a new one." }
     : legacy || unknown || foreign ? null
-      : missing === false && unsent === true
-        ? { tone: "working", text: conflict
-          ? "These notes and their Linear document have both changed: they are kept as you wrote them. Add what is missing in Linear, where they are written now — once the document ends with them, the next read keeps them as its cache. Copy notes copies them whole."
-          : "These notes are not in their Linear document yet. Add them there, where they are written now — once the document ends with them, the next read keeps them as its cache. Copy notes copies them whole." }
-        : missing === false && unsent === false && shown
-          ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
-          : null;
-  return { open: !upload && (checked || missing !== true), upload, copy, notice };
+      : missing === false && shown
+        ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
+        : null;
+  return { open: !upload && (checked || missing !== true), upload, notice };
 };
 
 // A space's name as its document parent: docOf trims the name it is given, and an unnamed space's name is the
@@ -204,24 +232,15 @@ export const notesAnswer = ({ answer = null, error = null, create = false } = {}
 
 // What a `cc-task.mjs docupload` answer means to the Notes section that asked: the document the notes are in now, and
 // the words to say about them where the Upload was — what went into Linear, that there was nothing to upload, or that
-// the settings moved under the click. `cached` in the answer is whether the read's cache was published over the file, which
-// is no part of the notes having been written: a file or a draft saved in since is kept as the user wrote it. `sent` is
-// that publication — the document holds the file's notes and the file is its cache — and the words say the two apart,
-// since a draft the upload did not take is a note the next read still finds outside the document.
+// the settings moved under the click.
 export const uploadAnswer = ({ answer = null, error = null } = {}) => {
   if (error) return { doc: answer?.doc ?? null, text: error, error };
-  if (answer?.added) return { doc: answer.doc ?? null, sent: Boolean(answer.cached), error: null,
-    // With Upload gone from a document's notes, the upload that took the action away is the one that says so; where the
-    // cache could not be brought up to the document here, the words say only that — a lock held by another read and a
-    // file written in since read the same from here.
-    text: answer.cached ? "Uploaded into Linear: the file is the document's cache now."
-      : "Uploaded into Linear. The cache here was not brought up to the document, so the file is not marked as its cache yet." };
-  return { doc: answer?.doc ?? null, sent: Boolean(answer?.cached), error: null,
+  if (answer?.added) return { doc: answer.doc ?? null, error: null, text: "Uploaded into Linear: the file is the document's cache now." };
+  return { doc: answer?.doc ?? null, error: null,
     text: answer?.why === "already" ? "The document already ends with these notes: nothing to upload."
-      : answer?.why === "cached" ? "This file is the document's own cache, with no notes of yours in it since: nothing to upload."
       : answer?.why === "foreign" ? "This file is the cache of another task's notes, whose file name it shares: nothing to upload."
       : answer?.why === "legacy" ? "This file was made for another task by the naming rule this change replaces: nothing to upload."
-      : answer?.why === "unknown" ? "This unmarked file cannot be told from another task's: keep it as this task's own notes first."
+      : answer?.why === "unknown" ? "This unmarked file cannot be told from another task's: nothing to upload."
       : "Nothing to upload: the notes file is empty." };
 };
 

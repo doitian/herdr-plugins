@@ -18,25 +18,22 @@
 //                                 document is never made empty under notes those hold — they go into one with `docupload` —
 //                                 and the answer is then {missing: true} with the words for it, or the document that is
 //                                 there.
-//   cc-task.mjs docread <json>    the notes as Linear has them, and the notes' cache file refreshed from them: {doc, id,
-//                                 root, file, heading, terminal, legacy, github, on}, {doc, text, conflict, gone, missing,
-//                                 wrote, cacheError, legacy, unknown, cacheText}. `github` is a GitHub task's identifier,
-//                                 whose generated title line tells an old naming rule's file for another task from this
-//                                 one's; `cacheText` is the file the read looked at. No document is made here; the file
-//                                 is, from the document, at the path a file-backed task's notes use.
-//   cc-task.mjs docclaim <json>   the user's word that an unmarked file at a GitHub task's path is its own: {root, file,
-//                                 id, github, expect, on}, {claimed}, or why not (`legacy` for the old rule's file for
-//                                 another task, `changed` for a file not the one inspected). The file is not changed.
+//   cc-task.mjs docread <json>    the notes as Linear has them, and the notes' cache file written from them: {doc, id,
+//                                 root, file, heading, terminal, legacy, github, on}, {doc, text, missing, wrote,
+//                                 cacheError, legacy, unknown, foreign}. `github` is a GitHub task's identifier, whose
+//                                 generated title line tells an old naming rule's file for another task from this one's.
+//                                 No document is made here; the file is, from the document, at the path a file-backed
+//                                 task's notes use, over whatever was in it: the file is a cache, and Linear is what it
+//                                 holds.
 //   cc-task.mjs doccheck <json>   a notes file as it reads on the machine it is on: {root, file, terminal, legacy, on},
 //                                 {text, cache, kept} — read where the notes are, for the prompt's own check.
 //   cc-task.mjs docupload <json>  the Notes section's Upload: the local notes file's text, read where the file is
 //                                 ({doc, id, root, file, heading, terminal, legacy, github, on, team}), written into the task's
 //                                 document — appended to what it holds, and into a new document when it has none: {doc,
 //                                 added, why}. `why` says there was nothing to upload ("empty"), that the document
-//                                 already ends with it ("already"), that the file is that document's untouched cache
-//                                 ("cached"), that it is the cache of other notes ("foreign"), that it is an old naming
-//                                 rule's file for another task ("legacy") or one that cannot be told ("unknown"). The file is marked as,
-//                                 and brought up to, the document's cache after a write.
+//                                 already ends with it ("already"), that it is the cache of other notes ("foreign"), that
+//                                 it is an old naming rule's file for another task ("legacy") or one that cannot be told
+//                                 ("unknown"). The file is written from the document it went into, as its cache.
 //   cc-task.mjs summarize <json>  summarize a task's agents from their own transcripts (Claude Code, pi):
 //                                 {notes: {root, key, file, terminal, legacy, on}, title, branch, present: [agent keys],
 //                                 agents: [{key, label, agent, cwd, terminal, on, branch}]}: each agent's own, then one
@@ -54,7 +51,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 const HOME = homedir();
@@ -198,9 +195,10 @@ function writeNew(file, text) {
   try { writeFileSync(file, text, { flag: "wx" }); return true; } catch (e) { if (e.code === "EEXIST") return false; throw e; }
 }
 
-// The notes file a document's notes are cached in, and what the last refresh or upload put there (`notesFrom`'s mark),
-// read where the file is: another machine's notes are read there, as its notes file is read for an upload. `kept` is the
-// notes a space's old file still holds for this terminal while it has no file of its own: a draft the cache must not hide.
+// The notes file a document's notes are cached in, and the mark beside it that says whose notes it is, read where the
+// file is: another machine's notes are read there, as its notes file is read for an upload. `kept` is the notes a
+// space's old file still holds for this terminal while it has no file of its own: the notes a task has until its
+// document or its own file holds them.
 function docFile({ root, file, terminal, legacy }) {
   if (!root || !file) return { text: null, cache: null, kept: "" };
   const dir = join(root, ".agents", "tasks"), path = join(dir, file), mine = isFile(path);
@@ -225,15 +223,9 @@ function docHeld({ root, file, terminal, legacy }) {
   return { text, cache, kept: text === null && terminal && legacy ? keptSectionStrict(join(dir, legacy), terminal) : "" };
 }
 
-// Whether a mark is exactly the one a read or upload would write: a cache of that document, its notes as they were, and
-// this notes' own. A claim's mark is no cache, nor is one from another state of the document.
-const sameMark = (had, want) => Boolean(had) && !had.claim && had.id === want.id && had.text === want.text
-  && had.content === want.content && String(had.updatedAt ?? "") === String(want.updatedAt ?? "")
-  && String(had.lookup ?? "") === String(want.lookup ?? "");
-
 // What an unmarked notes file says it is, where a GitHub issue's file name changed and an older rule's file can land at
 // the same path: a generated title line names its identifier ("# alice/api#1: Fix it"), so a file naming another one
-// belongs to that other task, and one with no such line cannot be told — it is the user's to keep or leave.
+// belongs to that other task, and one with no such line cannot be told from another task's, so it is refused.
 const GITHUB_ID = /^[^/\s]+\/[^/\s]+#[0-9]+$/;
 const headingId = (text) => /^# (\S+): /.exec(String(text ?? "").split("\n")[0])?.[1] ?? "";
 const unmarkedKind = (text, github) => {
@@ -243,79 +235,124 @@ const unmarkedKind = (text, github) => {
   return id === github ? "own" : "foreign";
 };
 
-// What a document's read gives its cache, written where the file is: the notes file as it now reads (`text`, null to
-// keep it as it is) and the mark beside it, the document and the notes it was last brought into step with. `expect` is
-// the place the read planned against — the file, its mark, and the draft still in a space's old file while the terminal
-// has none of its own — and the write is published only while all of it is still what is there. The folders, the notes
-// folder's git exclude and the text written aside are all done before that check, and one publisher at a time holds the
-// lock beside the cache, so the place checked is the place published: everything slow is out of the window between them.
-// A cache made where no file was is linked into place, never over a file that appeared meanwhile. `ok` says whether the
-// write was published at all, which is false when the place changed under the read or another publisher had it.
-function docWrite({ root, file, terminal, legacy, text = null, cache = null, expect = null }) {
-  if (!root || !file) return { ok: false, written: false };
+// Whether two notes identities are one work item's: the same identity, or a ticket whose provider is not known
+// (`key:`) against a known provider that uses the organization's document as it does — a Jira ticket's, never the
+// issue document a Linear ticket's notes are.
+const sameTicket = (theirs, mine) => {
+  if (theirs === mine) return true;
+  if (!(theirs.startsWith("key:") || mine.startsWith("key:"))) return false;
+  const known = theirs.startsWith("key:") ? mine : theirs;
+  return !known.startsWith("linear:") && theirs.slice(theirs.indexOf(":") + 1) === mine.slice(mine.indexOf(":") + 1);
+};
+
+// Whether a cache mark's `lookup` names this task's notes: the work item's own, source-qualified identity (the panel's
+// `id`), or — for a mark written before the identity was the item's — the document's place it was keyed by then. An
+// issue's place is its identifier; a GitHub task's is its owner and identifier, which does not move; a Jira item's
+// project and its key's prefix are two places of one ticket, so either is its own. Another task's mark names another
+// identifier, so a file two tasks' names collide on is still refused. An agent's own notes have no item to fall back
+// to: their place is their whole identity. files.js's notesLookupOwns is the panel's copy of this rule; the tests keep
+// the two alike.
+const ownsNotes = (lookup, id, doc, team) => {
+  if (!lookup || !id) return true;
+  if (lookup === id) return true;
+  if (!doc?.notesId) return false;
+  // A ticket whose item left the list can lose its provider where another tracker also uses the key's prefix (`key:`).
+  // That task's document is the organization's child, as a Jira ticket's is, so it is the same notes as the listed
+  // Jira one; a Linear ticket's notes are the issue's document, which is another notes for the same file, and stays
+  // another task's. Two known providers are two as well.
+  const prefix = `${team}:notes:`;
+  if (lookup.startsWith(prefix)) return sameTicket(lookup.slice(prefix.length), doc.notesId);
+  if (doc.issue) return lookup === `${team}:document:issue:${doc.issue}`;
+  const drifts = doc.notesId.startsWith("jira:") || doc.notesId.startsWith("key:");
+  if (!drifts) return lookup === `${team}:document:${doc.parent}/${doc.title}`;
+  return lookup.startsWith(`${team}:document:`) && lookup.endsWith(`/${doc.title}`);
+};
+
+// Whether this task may write the place it planned against: it is still this task's notes, or still exactly the place
+// the action saw. A mark that names another task, and a body that changed under no mark at all (so whose it is cannot
+// be told), are left as they are: writing would stamp this task's mark on another task's notes. The check runs where
+// the file is, in the same command as the writes, and under the cache's publication lock, so no other cache can check
+// and write between them either.
+const mayPublish = (now, local, owns) => {
+  if (!now) return false;
+  const lookup = now.cache?.lookup ?? "";
+  if (lookup) return lookup === (local?.cache?.lookup ?? "") ? true : owns(lookup);
+  return now.text === (local?.text ?? null);
+};
+
+// The notes file a document's notes are cached in, written over whatever is there: the file is a cache, and Linear is
+// what it holds. The mark beside it names the notes it belongs to (`lookup`), and nothing else. A file or a draft
+// written in since the read is overwritten, as the next refresh would overwrite it — unless the place is another
+// task's now, or its body changed under no mark, which is refused here where the write is and while the cache's
+// publication lock is held, so that a competing cache is neither overwritten nor given this task's mark. `owner` is
+// this task's identity; a write without one is the data command's own, unguarded.
+function docWrite({ root, file, text = null, cache = null, owner = null, expected = null }) {
+  if (!root || !file) return { ok: false, written: false, foreign: false };
   const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
   mkdirSync(dirname(mark), { recursive: true });
   ensureIgnored(root);
-  const aside = (target, body) => {
-    const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
-    writeFileSync(tmp, body);
-    return tmp;
-  };
-  let asideText = null, asideMark = null;
+  // The check and the two writes are one publication: a lock beside the cache makes them indivisible on this host, so
+  // no other process's cache can be checked and written between them. It is held for the two renames only.
+  const held = lockPublication(dir, file);
+  if (!held) return { ok: false, written: false, foreign: false };
+  // The token is checked again immediately before each rename: a holder whose lock was taken over — a mistaken
+  // takeover, a reused pid — publishes nothing rather than only its mark or only its body.
+  const lost = () => !held.holds();
   try {
-    if (text !== null) asideText = aside(path, text);
-    if (cache) asideMark = aside(mark, `${JSON.stringify(cache)}\n`);
-  } catch (e) {
-    for (const tmp of [asideText, asideMark]) if (tmp) rmSync(tmp, { force: true });
-    throw e;
-  }
-  const release = lockCache(dir, file);
-  if (!release) {
-    for (const tmp of [asideText, asideMark]) if (tmp) rmSync(tmp, { force: true });
-    return { ok: false, written: false };
-  }
-  try {
-    const now = isFile(path) ? readFileSync(path, "utf8") : null, had = readJson(mark);
-    const kept = terminal && legacy && now === null ? keptSection(join(dir, legacy), terminal) : "";
-    if (expect && (now !== (expect.text ?? null) || JSON.stringify(had) !== JSON.stringify(expect.cache ?? null)
-      || (expect.kept !== undefined && kept !== expect.kept))) return { ok: false, written: false };
-    if (asideText) {
-      if (now === null) { if (!linkNew(asideText, path)) return { ok: false, written: false }; }
-      else renameSync(asideText, path);
+    const now = { text: isFile(path) ? readFileSync(path, "utf8") : null, cache: readJson(mark) };
+    if (owner) {
+      const owns = (lookup) => ownsNotes(lookup, owner.id, owner.doc, owner.team);
+      if (!mayPublish(now, expected ?? {}, owns)) return { ok: false, written: false, foreign: Boolean(now.cache?.lookup && !owns(now.cache.lookup)) };
     }
-    if (asideMark) renameSync(asideMark, mark);
-    return { ok: true, written: Boolean(asideText) };
-  } finally {
-    release();
-    for (const tmp of [asideText, asideMark]) if (tmp) rmSync(tmp, { force: true });
-  }
+    if (lost()) return { ok: false, written: false, foreign: false };
+    if (text !== null) writeAside(path, text);
+    if (cache) {
+      if (lost()) return { ok: false, written: false, foreign: false };
+      writeAside(mark, `${JSON.stringify(cache)}\n`);
+    }
+    return { ok: true, written: text !== null, foreign: false };
+  } finally { held.release(); }
 }
 
-// The text at a name that has none: linked in, which fails rather than replace a file that appeared meanwhile, or
-// written with `wx` on a filesystem without hard links. False when something is at the name already.
-function linkNew(aside, file) {
-  try { linkSync(aside, file); return true; }
-  catch (e) {
-    if (e.code === "EEXIST") return false;
-    try { writeFileSync(file, readFileSync(aside, "utf8"), { flag: "wx" }); return true; }
-    catch (err) { if (err.code === "EEXIST") return false; throw err; }
-  }
-}
+// One publisher at a time for a cache file, across processes on the host it is on: a lock made with `wx`, waited for,
+// and taken over only from a holder that is gone. The lock records the publisher's host, pid and a token for this
+// acquisition; a same-host pid that is alive is never dispossessed, however old the lock, and a lock that cannot say
+// whose it is (another host, an unreadable file) is taken over only when it is a minute old. `null` when it could not be
+// had, which is no publication rather than one over an unknown place. The lock carries no other state and decides
+// nothing about edits: it only keeps the ownership check and the writes that follow it from being separated by another
+// publisher.
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+};
 
-// The lock a publisher holds for its check and its renames. It is held for microseconds: one held now is waited for a
-// little, and one left by a process that died is taken over after a moment. null when it could not be had, which the
-// read that asked takes as a place another publisher has, and reads again.
-function lockCache(dir, file) {
-  const lock = join(dir, ".doc", `${file}.lock`);
-  for (let attempt = 0; attempt < 20; attempt++) {
-    try { writeFileSync(lock, String(process.pid), { flag: "wx" }); return () => rmSync(lock, { force: true }); }
-    catch (e) {
+function lockPublication(dir, file) {
+  const lock = join(dir, ".doc", `${file}.lock`), token = randomBytes(8).toString("hex"), host = hostname();
+  const mine = () => readJson(lock)?.token === token;
+  for (let attempt = 0; attempt < 3000; attempt++) {
+    try {
+      writeFileSync(lock, `${JSON.stringify({ host, pid: process.pid, token })}\n`, { flag: "wx" });
+      return { holds: mine, release: () => { if (mine()) rmSync(lock, { force: true }); } };
+    } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      try { if (Date.now() - statSync(lock).mtimeMs > 5_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      const held = readJson(lock);
+      // A holder that is here and alive keeps its lock whatever its age; one whose process is gone is taken over now.
+      if (held?.host === host && Number.isInteger(held.pid)) {
+        if (!alive(held.pid)) { rmSync(lock, { force: true }); continue; }
+      } else {
+        try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
   return null;
+}
+
+// A file written whole under a name no other writer draws: written aside and renamed into place, so a reader sees the
+// old file or the new one, never half of it.
+function writeAside(target, body) {
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(tmp, body);
+  try { renameSync(tmp, target); } finally { rmSync(tmp, { force: true }); }
 }
 
 // The notes file as it reads on the machine it is on, for a panel that checks a GitHub task's file before copying its
@@ -323,30 +360,6 @@ function lockCache(dir, file) {
 // came from.
 async function docCheck(t) {
   console.log(JSON.stringify(at(t.on ?? null, "docfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy })));
-}
-
-// What a GitHub task's unmarked file is claimed to be (`docclaimfile` in DATA, asked with `at`): its notes, not a cache beside the document. The mark keeps the
-// claim and the notes it belongs to, and is written under the publisher's lock only while the place still has no
-// established mark (a claim of this task's own is kept) and the file is still there.
-function docClaimFile({ root, file, id, github, expect }) {
-  if (!root || !file) return { claimed: false };
-  const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
-  mkdirSync(dirname(mark), { recursive: true });
-  const release = lockCache(dir, file);
-  if (!release) return { claimed: false };
-  try {
-    // The file the panel showed, and no other: one written since is not the file the user kept, and a recognizable
-    // old naming rule file for another task is never claimed, however stale the Keep that asked for it.
-    const now = isFile(path) ? readFileSync(path, "utf8") : null;
-    if (now === null || now !== (expect ?? null)) return { claimed: false, changed: true };
-    if (unmarkedKind(now, github) === "foreign") return { claimed: false, legacy: true };
-    const had = readJson(mark);
-    if (had && (!had.claim || (had.lookup && id && had.lookup !== id))) return { claimed: false };
-    const aside = join(dir, `.${file}.${randomBytes(6).toString("hex")}.claim`);
-    writeFileSync(aside, `${JSON.stringify({ ...(id ? { lookup: id } : {}), claim: true })}\n`);
-    try { renameSync(aside, mark); } finally { rmSync(aside, { force: true }); }
-    return { claimed: true };
-  } finally { release(); }
 }
 
 // What a space's old file kept for a terminal under "## <terminal>", before each terminal had a file of its own, exactly
@@ -658,7 +671,7 @@ function activity({ since, until = Date.now() }) {
   return { sessions, commits };
 }
 
-const DATA = { read, context, store, activity, docfile: docFile, docheld: docHeld, docwrite: docWrite, docclaimfile: docClaimFile };
+const DATA = { read, context, store, activity, docfile: docFile, docheld: docHeld, docwrite: docWrite };
 
 const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
 const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
@@ -920,7 +933,7 @@ function heldNotes(linear, t) {
   if (!t.root || !t.file) return false;
   const local = at(t.on ?? null, "docheld", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy });
   const mark = local?.cache ?? null;
-  if (mark?.lookup && t.id && mark.lookup !== t.id) return false;
+  if (mark?.lookup && t.id && !ownsNotes(mark.lookup, t.id, t.doc, linear.team)) return false;
   const kind = mark ? null : unmarkedKind(local?.text ?? null, t.github);
   if (kind === "foreign" || kind === "unknown") return false;
   return Boolean(linear.uploadBody(local?.text ?? local?.kept ?? "", { title: local?.text !== null }));
@@ -969,97 +982,66 @@ async function notes(t) {
   console.log(JSON.stringify({ doc: { id, title, url } }));
 }
 
-// The notes as Linear has them, for the panel to show, and the notes' cache file brought up to date: the file is the
-// notes, read from disk first by the panel, and refreshed from the document here while it is still what the last refresh
-// put there (`notesFrom`). The document is read first and the file after it, so a save made while Linear is answering is
-// what the file is compared as, and `docwrite` publishes only over the file and mark this read saw. The answer's `text`
-// is what the section shows — the file's notes while they are the user's, the document's when the file was refreshed —
-// and a file and document that both changed since they last matched is a `conflict`, the file left as the user wrote it.
-// `unsent` is whether the file holds notes the document does not, which Upload is not offered for once the document
-// exists: what the section says of such a file, and nothing of a file that is the document's own cache. Nothing is made
-// here but the cache; a cache that cannot be written is `cacheError`, with the notes still returned, since an unwritable
-// checkout is no reason to hide Linear's own notes.
+// The notes as Linear has them, for the panel to show, and the notes' cache file written from them: the file is a
+// cache, so the document is what it holds, and a local edit not yet in Linear is overwritten by the next read. The
+// answer's `text` is what the section shows — the document's notes — and `wrote` whether the file was written. A file
+// that is another task's is not used: the section shows this task's document without it (`foreign`, `legacy` or
+// `unknown`), and the file is left as it is. A file with no document is the notes themselves, shown as they are. Nothing
+// is made here but the cache; a cache that cannot be written is `cacheError`, with the notes still returned, since an
+// unwritable checkout is no reason to hide Linear's own notes.
 async function docRead(t) {
   const linear = await documentsHere();
   const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
-  const read = found ? { id: found.id, content: found.content ?? "", updatedAt: found.updatedAt } : null;
   const doc = found ? { id: found.id, title: found.title, url: found.url } : null;
+  const shown = found ? linear.cachedNotes(t.heading ?? "", found.content ?? "") : null;
   if (!t.root || !t.file) {
-    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError: null, unsent: false }));
+    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, missing: !found, foreign: false, legacy: false,
+      unknown: false, wrote: false, cacheError: null }));
     return;
   }
   const where = { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy };
-  const mark = (adopt) => (adopt && t.id ? { ...adopt, lookup: t.id } : adopt);
-  // The user's word that an unmarked file is this task's own: a mark that records nothing else, so the file reads as
-  // the notes it is, never as a copy of the document.
-  const claimed = (cache) => Boolean(cache?.claim && (!cache.lookup || !t.id || cache.lookup === t.id));
-  const noFile = () => ({ text: found ? linear.cachedNotes(t.heading ?? "", found.content ?? "") : null, write: null, adopt: null,
-    conflict: false, gone: false, missing: !found, unsent: false });
-  const planOver = (place) => {
-    // A mark generated for other notes — a file carried over by the accepted name collision, or a notes identity
-    // changed under it — stays where it is: this read shows the document's own notes without a file, and nothing of it
-    // is a draft of this task's: `foreign`, so that no Upload or word of notes still to send is said of it.
-    if (place.cache?.lookup && t.id && place.cache.lookup !== t.id) return { ...noFile(), foreign: true };
-    // An unmarked file at a GitHub issue's path can be a file the naming rule this change replaces made for another
-    // task: its title line says whose it is, and one that says nothing is not guessed at.
-    const kind = place.cache ? null : unmarkedKind(place.text, t.github);
-    if (kind === "foreign" || kind === "unknown")
-      return { ...noFile(), legacy: kind === "foreign", unknown: kind === "unknown" };
-    const plan = linear.notesFrom({ heading: t.heading ?? "", file: place.text, cache: claimed(place.cache) ? null : place.cache, read });
-    // A terminal's own notes still in its space's old file are its draft: no cache file is made over them while the
-    // document does not have them — the section shows them as they are, since a document that exists offers no Upload to
-    // send them with — and once the document ends with them, the file the panel reads is made from the document and
-    // marked as its cache, the migration an upload used to do.
-    if (!place.text && place.kept.trim()) {
-      const want = linear.uploadBody(place.kept, { title: false });
-      return !want || (found && linear.alreadyUploaded(found.content, want)) ? plan
-        : { ...plan, text: linear.cachedNotes(t.heading ?? "", want), write: null, adopt: null };
-    }
-    return plan;
-  };
-  let local, plan = null, cacheError = null, wrote = false;
+  let local, cacheError = null;
   try { local = at(t.on ?? null, "docfile", where); } catch (e) { cacheError = String(e?.message ?? e); }
   if (!local) {
-    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError, unsent: false }));
+    console.log(JSON.stringify({ doc, text: shown, missing: !found, foreign: false, legacy: false, unknown: false, wrote: false, cacheError }));
     return;
   }
-  for (let attempt = 0; ; attempt++) {
-    plan = planOver(local);
-    if (plan.write === null && !plan.adopt) break;
-    if (attempt === 3) break;
-    let said;
-    try { said = at(t.on ?? null, "docwrite", { ...where, text: plan.write, cache: mark(plan.adopt), expect: { text: local.text, cache: local.cache, kept: local.kept } }); }
-    catch (e) { cacheError = String(e?.message ?? e); break; }
-    if (said?.ok) { wrote = plan.write !== null; break; }
-    // The file or its mark changed while the document was being read: plan again over what is there now.
-    try { local = at(t.on ?? null, "docfile", where); } catch (e) { cacheError = String(e?.message ?? e); break; }
+  // Is this file this task's notes? A mark that names other notes, an unmarked file an old naming rule made for another
+  // task, and one that cannot be told are refused; everything else — the same task's, whichever agent, terminal or
+  // machine touched it last — is its own.
+  let foreign = Boolean(local.cache?.lookup && t.id && !ownsNotes(local.cache.lookup, t.id, t.doc, linear.team));
+  const kind = local.cache || foreign ? null : unmarkedKind(local.text, t.github);
+  const legacy = kind === "foreign", unknown = kind === "unknown", usable = !foreign && !legacy && !unknown;
+  let text = shown, wrote = false;
+  if (found) {
+    // Linear wins: the document is written over the cache, and the mark says whose notes it is. The publication decides
+    // whether the place is still this task's; one that another task's read took meanwhile is left as it is.
+    if (usable) {
+      const want = linear.cachedNotes(t.heading ?? "", found.content ?? "");
+      if (local.text !== want || String(local.cache?.lookup ?? "") !== String(t.id ?? "")) {
+        try {
+          const said = at(t.on ?? null, "docwrite", { ...where, text: local.text !== want ? want : null,
+            cache: t.id ? { lookup: t.id } : null,
+            ...(t.id ? { owner: { id: t.id, doc: t.doc, team: linear.team } } : {}),
+            expected: { text: local.text, cache: local.cache ?? null } });
+          if (said?.ok) wrote = Boolean(said.written);
+          else if (said?.foreign) foreign = true;
+        } catch (e) { cacheError = String(e?.message ?? e); }
+      }
+    }
+  } else if (usable) {
+    // No document: the file, or the section a space's old file kept for the terminal, is the notes.
+    text = local.text ?? (local.kept.trim() ? linear.cachedNotes(t.heading ?? "", linear.uploadBody(local.kept, { title: false })) : null);
   }
-  console.log(JSON.stringify({ doc, text: plan ? plan.text : found ? found.content ?? "" : null, conflict: Boolean(plan?.conflict),
-    gone: Boolean(plan?.gone), missing: plan ? plan.missing : !found, wrote, cacheError,
-    legacy: Boolean(plan?.legacy), unknown: Boolean(plan?.unknown), foreign: Boolean(plan?.foreign), cacheText: local?.text ?? null,
-    unsent: unsentNotes(local, plan, wrote, found, linear) }));
+  console.log(JSON.stringify({ doc, text, missing: !found, foreign, legacy, unknown, wrote, cacheError }));
 }
 
-// Whether the file or the draft in a space's old file holds notes the document does not: the text an upload would send,
-// not already at the end of the document. What this read left there is what counts — a refresh wrote the document's own
-// notes over it — and a file the read would not use at all (another naming rule's, one that cannot be told, or another
-// notes' cache) is no notes of this task's to send.
-function unsentNotes(local, plan, wrote, found, linear) {
-  if (plan?.legacy || plan?.unknown || plan?.foreign) return false;
-  const held = wrote ? plan?.text ?? "" : local?.text ?? local?.kept ?? "";
-  const whole = wrote ? true : local?.text !== null && local?.text !== undefined;
-  const body = linear.uploadBody(held, { title: whole });
-  return Boolean(body) && !(found && linear.alreadyUploaded(found.content, body));
-}
-
-// The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document
-// holds and into a new one when Linear has none. The file is read where it is — here, or on the machine the notes are on
-// (`at`), as a summary's notes are — so its text never rides on a command line, and the document is read by `uploadNotes`
-// right before it is written. One snapshot of the file, its mark and the draft in a space's old file is both what is
-// sent and what the cache is later published against: a save made since keeps the newer text where it is, unmarked. The
-// team is the one the action was drawn under: one changed since is refused, before anything is written, rather than
-// appended in a team the click was not about. A file that is the cache of other notes, or still exactly the cache of
-// its own document, is not notes the user wrote: nothing is sent from it.
+// The Notes section's Upload: the local notes file's text written into the task's document, appended to what the
+// document holds and into a new one when Linear has none. The file is read where it is — here, or on the machine the
+// notes are on (`at`) — so its text never rides on a command line, and the document is read by `uploadNotes` right
+// before it is written. The team is the one the action was drawn under: one changed since is refused, before anything
+// is written, rather than appended in a team the click was not about. A file that names other notes is not this
+// task's: nothing is sent from it. What the document holds is written back over the file as its cache.
 async function docUpload(t) {
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
@@ -1070,55 +1052,33 @@ async function docUpload(t) {
   const stored = local?.cache ?? null;
   // Two tasks whose notes files share a name: a cache that names other notes is not this task's Upload source, and
   // sending it would put another document's notes into this one.
-  if (stored?.lookup && t.id && stored.lookup !== t.id) {
-    console.log(JSON.stringify({ doc: null, added: false, why: "foreign", cached: false }));
+  if (stored?.lookup && t.id && !ownsNotes(stored.lookup, t.id, t.doc, linear.team)) {
+    console.log(JSON.stringify({ doc: null, added: false, why: "foreign" }));
     return;
   }
   // An unmarked file at a GitHub issue's path may be one the naming rule this change replaces made for another task:
-  // its title line says whose it is, and one that says nothing is not sent until the user keeps it.
-  const claimed = Boolean(stored?.claim && (!stored.lookup || !t.id || stored.lookup === t.id));
+  // its title line says whose it is, and one that says nothing is not sent.
   const kind = stored ? null : unmarkedKind(local?.text ?? null, t.github);
   if (kind === "foreign" || kind === "unknown") {
-    console.log(JSON.stringify({ doc: null, added: false, why: kind === "foreign" ? "legacy" : "unknown", cached: false }));
+    console.log(JSON.stringify({ doc: null, added: false, why: kind === "foreign" ? "legacy" : "unknown" }));
     return;
   }
-  const cache = claimed ? null : stored;
-  // Untouched since the document's cache was written, the file holds no notes of the user's: Linear's own notes are no
-  // upload, and a document that changed under the cache is the next read's to refresh.
-  const synced = Boolean(cache && local.text === cache.text);
-  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text, title, team: linear.team, synced });
-  // The document holds the whole of the notes now. The file is brought up to it — a draft in a space's old file is
-  // carried into a file of its own — and marked as the document's cache, but published only over the snapshot it was
-  // sent from: a file or draft written in since stays the user's, and is not marked as sent. `cached` says whether that
-  // publication happened, which is no part of what Linear wrote: a rejected check, a held lock or a file system that
-  // would not take the write leaves the newer notes where they are, and the answer says the two apart so that nothing
-  // says the file is the document's cache when it is not.
-  let cached = false;
+  const made = await linear.uploadNotes(linear.apiKey, { doc: t.doc, text, title, team: linear.team });
+  // The document holds the notes now: the file is their cache, written from it where it is.
   if (made.document && t.root && t.file) {
     const full = linear.cachedNotes(t.heading ?? "", made.document.content ?? "");
-    const next = linear.cacheMark(made.document, full), wanted = t.id ? { ...next, lookup: t.id } : next;
-    // The file is the document's cache only when the mark beside it is the one this upload would write: a claim's mark,
-    // or one from before the document changed, is no cache, and is published — the mark, under the same publisher lock
-    // and compare-and-swap as any read, and the text only where the file does not already hold what the document does.
-    if (full === (local?.text ?? null) && sameMark(local?.cache, wanted)) cached = true;
-    else {
-      try { cached = Boolean(at(t.on ?? null, "docwrite", { ...where, text: full === (local?.text ?? null) ? null : full, cache: wanted,
-        expect: { text: local?.text ?? null, cache: local?.cache ?? null, kept: local?.kept ?? "" } })?.ok); } catch { /* the upload itself is done */ }
-    }
+    try {
+      at(t.on ?? null, "docwrite", { ...where, text: (local?.text ?? null) === full ? null : full,
+        cache: t.id ? { lookup: t.id } : null,
+        ...(t.id ? { owner: { id: t.id, doc: t.doc, team: linear.team } } : {}),
+        expected: { text: local?.text ?? null, cache: local?.cache ?? null } });
+    } catch { /* the upload itself is done */ }
   }
   const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
-  console.log(JSON.stringify({ doc, added: made.added, why: made.why, cached }));
+  console.log(JSON.stringify({ doc, added: made.added, why: made.why }));
 }
 
-// The user's word that an unmarked file at a GitHub task's notes path is its own, where the old naming rule and the new
-// one can share that path and the file cannot say whose it is: a mark records the claim and nothing else, so the file
-// stays the notes it is, never a copy of the document, and Upload sends it from then on. Nothing is changed in the file.
-async function docClaim(t) {
-  console.log(JSON.stringify(at(t.on ?? null, "docclaimfile",
-    { root: t.root, file: t.file, id: t.id ?? null, github: t.github ?? "", expect: t.expect ?? null })));
-}
-
-const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, docclaim: docClaim, doccheck: docCheck };
+const COMMANDS = { notes, summarize, clear, draft, prompt: firstPrompt, branch, standup, docread: docRead, docupload: docUpload, doccheck: docCheck };
 // notes and clear are file work only: with `on` the whole command runs there. Notes kept in a Linear document are no
 // machine's file, so `notes` runs here — Linear is reached from this computer, with its own key — and `docread` and
 // `docupload` read and write the cache file where it is (`docfile`, `docwrite`, through `at`) rather than running there.
