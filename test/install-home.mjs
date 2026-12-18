@@ -1,7 +1,7 @@
 // One throwaway app home and an installer run against it, for the tests that read what `install.mjs` writes: the live
 // home holds tokens and is never the install's target.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -48,6 +48,11 @@ function installer(app, limit, args, check = "exit 0") {
 }
 
 export const install = (app, limit = null) => installer(app, limit, []);
+// The standalone diagnostic: the checks and the window's answer, and no install.
+export const check = (app) => installer(app, null, ["--check"]);
+// The installer as a child process the caller can watch: the point is what the app home looks like while it runs.
+export const installAsync = (app) => spawn(process.execPath, [join(root, "install.mjs")],
+  { env: { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app) : "" }, stdio: "ignore" });
 export const uninstall = (app) => installer(app, null, ["--uninstall"]);
 // An install whose mod checks all fail.
 export const installFailing = (app) => installer(app, null, [], "exit 1");

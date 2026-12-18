@@ -52,6 +52,9 @@ const CAPTION_WIDTH = 16 + 3 * (process.platform === "win32" ? 28 : 22) + 2 * 8;
 const args = new Set(process.argv.slice(2));
 
 const mods = readdirSync(join(here, "mods")).filter((m) => m.startsWith("cc-"));
+// The mods this repository installs, including the tab-row copy the install may make.
+const MINE = new Set([...mods, TABS_COPY]);
+const SWITCH_KEY = process.platform === "darwin" ? "cmd-shift-l" : "ctrl-shift-l";
 const themes = readdirSync(join(here, "themes")).filter((f) => f.endsWith(".json"));
 const herdr = (...a) => execFileSync("herdr-app", a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
@@ -261,30 +264,46 @@ const programEntry = (app) => Object.assign({}, ...["name", "icon", "tint", "til
 const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((found, c) => found ?? findNode(c, id), null);
 
 // Herdr watches mods/ while it runs, and a block whose mod is gone is a broken layout: an app that *starts* on one drops
-// the whole window to `main` with an empty `errors` list. So a mod folder is never absent for the length of a copy. The
-// new one is made in `.install-staging/` — not in mods/ or layouts/, where Herdr reads what it finds as a mod or a
-// layout — and two renames put it in place, the old one going in the same step; one `rename` apart is as close as a
-// folder swap gets, where deleting first was a whole copy long. A copy that fails leaves the mod it was replacing as it
-// was, and the staging folder goes however the install ends.
-const STAGING = join(app, ".install-staging");
-process.on("exit", () => rmSync(STAGING, { recursive: true, force: true }));
-
-function swapIn(staging, target) {
-  // The old copy waits here too, not beside the target: a folder in mods/ is a mod to Herdr, and `cc-tasks.old-1234`
-  // would be one.
-  const old = join(STAGING, `${basename(target)}.old-${process.pid}`);
-  rmSync(old, { recursive: true, force: true });
-  if (existsSync(target)) renameSync(target, old);
-  try { renameSync(staging, target); }
-  catch (e) { if (existsSync(old)) renameSync(old, target); throw e; }
-  rmSync(old, { recursive: true, force: true });
+// the whole window to `main` with an empty `errors` list. So a mod is never taken out of `mods/`: its files are published
+// into the folder it already has — each one whole, beside itself and renamed over — and the folder is never absent, not
+// even for the length of one rename. The entry file goes last, so a killed install leaves the main.js the app has beside
+// the files it imports (a mod that is a mix of two versions at worst breaks a feature and is reported; a missing one
+// costs the pane). Files the new version no longer has go after that, and a `.cc-tmp-<pid>` file is no mod file Herdr
+// reads, so nothing of a half-finished write is ever loaded.
+function filesUnder(dir, base = dir) {
+  const found = new Map();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) for (const [relative, file] of filesUnder(path, base)) found.set(relative, file);
+    else found.set(path.slice(base.length + 1), path);
+  }
+  return found;
 }
 
-function stageCopy(from, target) {
-  const staging = join(STAGING, basename(target));
-  rmSync(staging, { recursive: true, force: true });
-  cpSync(from, staging, { recursive: true });
-  return staging;
+function publishMod(from, target, { edits = {}, marker }) {
+  const source = filesUnder(from);
+  for (const relative of Object.keys(edits)) source.set(relative, null);
+  for (const relative of [...source.keys()].sort((a, b) => Number(a === "main.js") - Number(b === "main.js"))) {
+    const bytes = edits[relative] === undefined ? readFileSync(source.get(relative)) : Buffer.from(edits[relative]);
+    const destination = join(target, relative);
+    if (existsSync(destination) && readFileSync(destination).equals(bytes)) continue;
+    mkdirSync(dirname(destination), { recursive: true });
+    const staged = join(dirname(destination), `.${basename(destination)}.cc-tmp-${process.pid}`);
+    try { writeFileSync(staged, bytes); renameSync(staged, destination); }
+    catch (e) { rmSync(staged, { force: true }); throw e; }
+  }
+  // What this version no longer ships, and the folders that held it: after the entry file, which may not import them.
+  const emptied = new Set();
+  for (const relative of filesUnder(target).keys()) {
+    if (source.has(relative) || relative === MARKER || relative.endsWith(`.cc-tmp-${process.pid}`)) continue;
+    rmSync(join(target, relative), { force: true });
+    emptied.add(dirname(relative));
+  }
+  for (const dir of [...emptied].sort((a, b) => b.length - a.length)) {
+    if (dir === ".") continue;
+    try { rmSync(join(target, dir)); } catch { /* still holds something */ }
+  }
+  if (!existsSync(join(target, MARKER)) || readFileSync(join(target, MARKER), "utf8") !== marker) writeFileSync(join(target, MARKER), marker);
 }
 
 // Herdr's sheet-tabs, from this app's own copy, with the window's buttons left to the Tasks button. Done on every
@@ -294,10 +313,9 @@ function copySheetTabs() {
   const anchor = "w = window();";
   const main = existsSync(join(from, "main.js")) ? readFileSync(join(from, "main.js"), "utf8") : "";
   if (main.split(anchor).length !== 2) return null;
-  const staging = stageCopy(from, target);
-  writeFileSync(join(staging, "main.js"), main.replace(anchor, "w = window() && { ...window(), buttons: false };"));
-  writeFileSync(join(staging, MARKER), "Made from Herdr's sheet-tabs by herdr-plugins' install.mjs; replaced on every install.\n");
-  swapIn(staging, target);
+  mkdirSync(target, { recursive: true });
+  publishMod(from, target, { edits: { "main.js": main.replace(anchor, "w = window() && { ...window(), buttons: false };") },
+    marker: "Made from Herdr's sheet-tabs by herdr-plugins' install.mjs; replaced on every install.\n" });
   return TABS_COPY;
 }
 
@@ -309,11 +327,10 @@ function writeLayout(tabs) {
     button.content.props = { ...button.content.props, captions: true };
     button.size = { px: button.size.px + CAPTION_WIDTH };
   }
-  // Written whole and renamed in: a half-written layout read by the running app is a layout error, and it keeps the
-  // last good one — the install has no reason to make it read one.
-  const file = join(app, "layouts", `${LAYOUT}.json`), staging = join(STAGING, `${LAYOUT}.json`);
-  writeFileSync(staging, JSON.stringify(layout, null, 2) + "\n");
-  renameSync(staging, file);
+  // Written in place, as a layout file may be a link to one kept somewhere else: a rename would replace the link with a
+  // plain file and leave the file it pointed at stale. A read of a half-written one is a layout error the app reports,
+  // and it keeps the last good layout.
+  writeFileSync(join(app, "layouts", `${LAYOUT}.json`), JSON.stringify(layout, null, 2) + "\n");
 }
 
 checkLetters();
@@ -336,18 +353,6 @@ if (args.has("--uninstall")) {
 
 mkdirSync(join(app, "layouts"), { recursive: true });
 mkdirSync(join(app, "mods"), { recursive: true });
-// A run killed between swapIn's two renames leaves a folder missing and its replacement here, and the app would start on
-// a layout without it. The next run puts it back before it touches anything, then starts clean. The new copy is put in
-// first, so a crash that also left the old one behind restores the replacement rather than the version it replaced.
-if (existsSync(STAGING)) {
-  const staged = readdirSync(STAGING).sort((a, b) => Number(a.includes(".old-")) - Number(b.includes(".old-")));
-  for (const name of staged) {
-    const target = name === `${LAYOUT}.json` ? join(app, "layouts", name) : join(app, "mods", name);
-    if (!existsSync(target)) renameSync(join(STAGING, name), target);
-  }
-  rmSync(STAGING, { recursive: true, force: true });
-}
-mkdirSync(STAGING, { recursive: true });
 cpSync(join(here, "layouts", `${LAYOUT}.svg`), join(app, "layouts", `${LAYOUT}.svg`));
 mkdirSync(THEMES, { recursive: true });
 for (const t of themes) {
@@ -364,15 +369,7 @@ let failed = !settleFile();
 copyLookChoices();
 fixCursor(true);
 
-// A mod we used to ship stays behind after an update; its marker says it's ours to remove.
 const appMods = join(app, "mods");
-for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
-  const target = join(appMods, m);
-  if (m.startsWith("cc-") && !mods.includes(m) && m !== TABS_COPY && existsSync(join(target, MARKER))) {
-    rmSync(target, { recursive: true, force: true });
-    console.log(`  ${m}: removed (no longer shipped)`);
-  }
-}
 const installed = new Set();
 for (const m of mods) {
   const target = join(app, "mods", m);
@@ -381,15 +378,23 @@ for (const m of mods) {
     failed = true;
     continue;
   }
-  const staging = stageCopy(join(here, "mods", m), target);
-  writeFileSync(join(staging, MARKER), "Installed from herdr-plugins; replaced on every install.\n");
-  swapIn(staging, target);
+  mkdirSync(target, { recursive: true });
+  publishMod(join(here, "mods", m), target, { marker: "Installed from herdr-plugins; replaced on every install.\n" });
   installed.add(m);
 }
+// The tab row's copy is published before the layout names it, and a mod this version no longer ships is removed only
+// after the layout written here stops naming it: at no point does the installed layout want a mod that isn't there.
 const tabs = CAPTIONS && !(existsSync(join(appMods, TABS_COPY)) && !existsSync(join(appMods, TABS_COPY, MARKER))) ? copySheetTabs() : null;
 if (CAPTIONS && !tabs) console.log("  sheet-tabs: couldn't make a copy without the window's buttons, so Tasks comes after them");
-if (!tabs && existsSync(join(appMods, TABS_COPY, MARKER))) rmSync(join(appMods, TABS_COPY), { recursive: true, force: true });
 writeLayout(tabs);
+for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
+  const target = join(appMods, m);
+  if (m.startsWith("cc-") && !mods.includes(m) && m !== TABS_COPY && existsSync(join(target, MARKER))) {
+    rmSync(target, { recursive: true, force: true });
+    console.log(`  ${m}: removed (no longer shipped)`);
+  }
+}
+if (!tabs && existsSync(join(appMods, TABS_COPY, MARKER))) rmSync(join(appMods, TABS_COPY), { recursive: true, force: true });
 editKeys(true);
 editPrograms(true);
 
@@ -420,7 +425,6 @@ else if (mods.includes(PICKER_MOD)) {
 // A pane can also be gone with the right layout shown and nothing in `errors`: its block is hidden by a saved click
 // (`layouts/.state/<layout>.json`), which survives restarts. So every mod this installer places in the layout that isn't
 // on screen gets one line saying why — the window is on another layout, or its block is hidden — and what puts it back.
-const SWITCH_KEY = process.platform === "darwin" ? "cmd-shift-l" : "ctrl-shift-l";
 
 // The blocks of a layout that show one of `mine`, and whether each is drawn: a block is hidden when a click hid it or one
 // of the nodes it sits in (`nodes` is the shown layout's saved clicks, and `hiddenBy` the id that did it). cc-tasks'
