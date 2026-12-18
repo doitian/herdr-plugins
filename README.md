@@ -78,9 +78,9 @@ is installed, in Start and in Herdr's own new-tab menu (where it then shows as n
 for Cursor yourself is left alone, and `--uninstall` removes the installer's.
 
 The new-tab menu (⌘⇧T, Alt+Shift+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the
-apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`t`), Neovim (`e`), Lazygit (`g`) and
-Yazi (`y`) — then the agents installed on the space's host (`1`–`9`), then the plannotator entries below, then New
-space (`n`), New worktree (`w`) and Open worktree (`o`).
+apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Neovim (`e`), Lazygit (`g`) and Yazi (`y`) — then the agents
+installed on the space's host (`1`–`9`), then the plannotator entries below, then New space (`n`), New worktree (`w`)
+and Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
 left alone by the other apps and the menu's own keys.
 

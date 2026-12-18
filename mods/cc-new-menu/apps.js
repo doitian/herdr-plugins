@@ -8,11 +8,24 @@ export const RESERVED_KEYS = ["n", "w", "o", ...PLANNOTATOR.map((p) => p.letter)
 
 export const APPS = {
   fa: { letter: "a", name: "FZF Agent", icon: "icons/agent.svg", tint: true, tile: "#7c3aed", color: "#ffffff", run: ["fa"] },
-  tuicr: { letter: "t", name: "Git Changes", icon: "mods/cc-new-menu/icons/tuicr.svg", tint: true, tile: "#5b6ee1", color: "#ffffff", run: ["tuicr"] },
   nvim: { letter: "e", run: ["nvim"] },
   lazygit: { letter: "g", name: "Lazygit", run: ["lazygit"] },
   yazi: { letter: "y", name: "Yazi", icon: "mods/cc-new-menu/icons/yazi.svg", tint: true, tile: "#d99a2b", color: "#ffffff", run: ["yazi"] },
 };
+// Programs that left the menu, whose key is dropped from whatever a machine reports installed: install.mjs keeps a
+// programs.json entry the person wrote themselves, and Git Changes was one of the menu's apps once, so its key can
+// still come back from knownAgents(). It is neither a row nor an agent — a digit and a click are ways to start one.
+const RETIRED = new Set(["tuicr"]);
+
+// The menu's rows, from the programs each machine reported: the ones installed that are apps in apps.js, by letter,
+// then every other installed program as an agent.
+export function menuRows(reported) {
+  const shown = reported.filter((a) => a.installed && !RETIRED.has(a.key));
+  return {
+    apps: shown.filter((a) => APPS[a.key]).sort((a, b) => APPS[a.key].letter.localeCompare(APPS[b.key].letter)),
+    agents: shown.filter((a) => !APPS[a.key]),
+  };
+}
 // What a plain key does in the menu: an index into the apps shown, an agent's index (a digit), a plannotator
 // entry's action, "terminal", "space", "worktree-new", "worktree-open", or null for a key the menu ignores.
 export function menuAction(key, apps, agents) {
