@@ -6,11 +6,15 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, machines, settings } from "herdr";
+import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, writeTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
+import { guarded } from "./errors.js";
+
+// A click that throws or a spawned task that rejects is shown and written down (errors.js).
+const { click, spawn } = guarded({ mod: "cc-start", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
@@ -140,7 +144,7 @@ export default class Start extends View {
     this.fieldsFit = true;
     this.handle = cx.focus_handle();
     this.asked = 0;
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       setShared("cc.repos.scan", Date.now());
       await this.loadAgents(this.host);
       cx.notify();
@@ -204,7 +208,7 @@ export default class Start extends View {
     this.messageState = "asking";
     // `until`: how long this dialog waits for it, so that cc-sync keeps an ask that queued behind a slow build.
     setShared("cc.start.ask", { id, at: Date.now(), until: Date.now() + wait, item });
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (let waited = 0; waited < wait; waited += 250) {
         // A request that was replaced has its own answer to show.
         if (this.reqId !== id) return;
@@ -316,7 +320,7 @@ export default class Start extends View {
     const ask = { id: `${Date.now()}-${item.identifier}`, at: Date.now(), until: Date.now() + wait, item };
     this.branchAsk = ask;
     setShared(BRANCH_ASK, ask);
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (let waited = 0; waited < wait; waited += 250) {
         // Gone on without it: the answer is nobody's now.
         if (this.branchAsk !== ask) return;
@@ -444,22 +448,22 @@ export default class Start extends View {
     // A dialog opened before settings loaded, or a save while it is open: the field follows them while it still holds the
     // name it was given (a name you typed stays, and so does an emptied field), and the summary with it.
     if (branchField && this.branch.value() === this.branchDraft && this.branchNow() !== this.branch.value())
-      cx.spawn(async (cx) => this.followBranch(cx));
+      spawn(cx, async (cx) => this.followBranch(cx));
     const cap = this.cap();
 
     const heading = (text) => div().pt(14).pb(6).text_size(11).font_medium().text_color(t.dim).child(text);
     const seg = (id, options, value, pick) => h_flex().p(3).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border).children(options.map((o) =>
       div().id(`${id}-${o.id}`).flex_1().py(6).rounded(6).text_center().text_size(12.5).cursor_pointer()
         .bg(value === o.id ? t.selected : t.background).text_color(value === o.id ? t.foreground : t.muted)
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { pick(o.id, cx); cx.notify(); }).child(o.label)));
+        .hover((s) => s.bg(t.hover)).on_click(click((_e, cx) => { pick(o.id, cx); cx.notify(); })).child(o.label)));
     const button = (id, text, primary, action, enabled = true, denied) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => enabled ? action(cx) : denied?.(cx)).child(text);
+      .hover((s) => s.opacity(enabled ? 0.88 : 0.5)).on_click(click((_e, cx) => enabled ? action(cx) : denied?.(cx))).child(text);
     // A pill that adds or drops a part of the message, drawn as the task list's filters are: short labels, one row.
     const pill = (id, text, on, action) => h_flex().id(id).flex_none().h(24).px(10).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
       .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { action(); cx.notify(); }).child(text);
+      .hover((s) => s.bg(t.hover)).on_click(click((_e, cx) => { action(); cx.notify(); })).child(text);
     // A step's content is laid out afresh: it fits again until it says otherwise.
     const go = (step, cx) => { this.step = step; this.fieldsFit = true; if (step === 2) { this.dropBranchAsk(); this.ask(cx); } cx.notify(); };
 
@@ -485,7 +489,7 @@ export default class Start extends View {
               this.host = v === "local" ? "" : v;
               this.repo = null;
               // That machine's own agents, with this computer's list meanwhile.
-              cx.spawn(async (cx) => { await this.loadAgents(this.host); cx.notify(); });
+              spawn(cx, async (cx) => { await this.loadAgents(this.host); cx.notify(); });
             })))
           .child(Input.new(this.filter).mt(8).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5))
           // overflow_y_scrollbar() would wrap the list and clip its border, so the frame and the scrolling list are separate.
@@ -493,7 +497,7 @@ export default class Start extends View {
             .child(v_flex().id("repo-list").absolute().inset_0().overflow_y_scroll().p(4).gap(1)
               .children(shown.map((r, n) => h_flex().id(`repo-${n}`).flex_none().h(28).px(8).gap(8).items_center().rounded(6).cursor_pointer()
                 .bg(repo === r ? t.selected : t.background).hover((s) => s.bg(t.hover))
-                .on_click((_e, cx) => { this.repo = r.root; cx.notify(); })
+                .on_click(click((_e, cx) => { this.repo = r.root; cx.notify(); }))
                 .child(div().flex_none().text_size(12.5).text_color(repo === r ? t.foreground : t.muted).child(r.name))
                 .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(path(r)))
                 .when(Boolean(r.open), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.done).child("open")))
@@ -523,7 +527,7 @@ export default class Start extends View {
             .when(offered.length > 0, (el) => el.child(h_flex().pt(6).gap(6).flex_wrap()
               .children(offered.map((m, n) => div().id(`model-${n}`).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
                 .border_color(model === m ? t.accent : t.border).text_color(model === m ? t.accent : t.muted).hover((s) => s.bg(t.hover))
-                .on_click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); }).child(m))))))
+                .on_click(click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); })).child(m))))))
           // The heading, and beside it what the message carries as two pills drawn like the task list's filters: shown
           // while the box is empty (an empty box is composed from them at Start) and once the answer names their part; a
           // box you have written in hides the ones the answer hasn't named, since they could not change it. The ticket

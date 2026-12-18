@@ -9,7 +9,7 @@ import { issueTypes, createIssue as createJira, setParent as parentJira } from "
 const JOBS = "cc.create.jobs";
 
 export class CreateJobs {
-  constructor() { this.running = false; this.metaAsked = shared("cc.create.meta.request")?.at ?? 0; }
+  constructor(spawn) { this.spawn = spawn; this.running = false; this.metaAsked = shared("cc.create.meta.request")?.at ?? 0; }
 
   // Call when shared state changes. `host` is cc-sync: its settings, and fetch to read the source again once the ticket exists.
   check(cx, host) {
@@ -18,7 +18,7 @@ export class CreateJobs {
     const job = (shared(JOBS) ?? [])[0];
     if (this.running || !job) return;
     this.running = true;
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       let result;
       try {
         const made = job.provider === "jira" ? await createJira(host.settings.jira, job) : await createLinear(host.settings.linear.apiKey, job);
@@ -43,7 +43,7 @@ export class CreateJobs {
     const job = (shared("cc.parent.jobs") ?? [])[0];
     if (this.parenting || !job) return;
     this.parenting = true;
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       const name = job.provider === "jira" ? "Jira" : "Linear";
       try {
         if (job.provider === "jira") await parentJira(host.settings.jira, job.child, job.parent);
@@ -64,7 +64,7 @@ export class CreateJobs {
     const asked = shared("cc.create.meta.request");
     if (!asked?.at || asked.at <= this.metaAsked) return;
     this.metaAsked = asked.at;
-    cx.spawn(async () => {
+    this.spawn(cx, async () => {
       const s = host.settings, meta = { at: asked.at };
       if (s.linear.enabled !== false && s.linear.apiKey) meta.linear = await teams(s.linear.apiKey).then((list) => ({ teams: list }), (e) => ({ error: String(e?.message ?? e).slice(0, 160) }));
       if (s.jira.enabled !== false && s.jira.apiToken && asked.project) {

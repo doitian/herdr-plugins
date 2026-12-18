@@ -9,12 +9,16 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, terminals, panes, run, hc, settings, theme, props, closeOverlay, shared, setShared } from "herdr";
+import { agents, spaces, terminals, panes, run, hc, settings, theme, props, closeOverlay, shared, setShared, notify, appHome, readTextFile, writeTextFile } from "herdr";
 import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
+import { guarded } from "./errors.js";
 
 // The width the list has in the popup `mod.json` describes (640), less the picker's own padding (18 a side): what the
 // columns are worked out from until the first frame has been laid out.
+// A click that throws or a spawned task that rejects is shown and written down (errors.js).
+const { click, spawn } = guarded({ mod: "cc-picker", notify, appHome, readText: readTextFile, writeText: writeTextFile });
+
 const LIST_WIDTH = 640 - 36;
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
@@ -81,7 +85,7 @@ export default class Picker extends View {
     cx.timer.after(600, () => this.input.focus());
     this.handle = cx.focus_handle();
     // The machines to offer "new space on …" for, as Herdr's picker asks hc for them.
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       try {
         const r = await hc(["machine", "ls", "--json"]);
         if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => m.state === "connected" && !m.temporary).map((m) => m.name);
@@ -184,7 +188,7 @@ export default class Picker extends View {
         .border_t(1).border_color(t.border).text_size(12).text_color(t.dim).cursor_pointer()
         .when(on, (el) => el.bg(t.selected).text_color(t.foreground))
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => this.go(pickable.indexOf(r), cx))
+        .on_click(click((_e, cx) => this.go(pickable.indexOf(r), cx)))
         .child(div().w(MARKER).flex_none().child(this.showEarlier ? "▾" : "▸"))
         .child(div().min_w(0).truncate().child(`earlier: ${r.count} quiet space${r.count > 1 ? "s" : ""}`));
     }
@@ -193,7 +197,7 @@ export default class Picker extends View {
         .text_color(t.muted).cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => this.go(pickable.indexOf(r), cx))
+        .on_click(click((_e, cx) => this.go(pickable.indexOf(r), cx)))
         .child(div().w(MARKER).flex_none().child("+"))
         .child(div().min_w(0).truncate().child(r.label));
     }
@@ -202,7 +206,7 @@ export default class Picker extends View {
     return h_flex().id(`cc-picker-${r.tab.id}`).mx(ROW.margin).px(ROW.pad).h(boxOf(r)).rounded(7).gap(gap).items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.go(pickable.indexOf(r), cx))
+      .on_click(click((_e, cx) => this.go(pickable.indexOf(r), cx)))
       .child(this.glyph(t, r.tab.status))
       .child(div().w(cols.name).flex_none().min_w(0).truncate().text_color(t.foreground).when(r.here, (d) => d.font_semibold()).child(r.tab.name))
       .child(div().w(cols.status).flex_none().min_w(0).truncate().text_size(11).when(Boolean(color), (d) => d.text_color(color)).child(badge))
@@ -281,7 +285,7 @@ export default class Picker extends View {
         .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Go to…"))
         .child(div().id("cc-picker-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => this.close()).child("Esc")))
+          .on_click(click(() => this.close())).child("Esc")))
       .child(h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
         .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(t.dim))
         .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)))

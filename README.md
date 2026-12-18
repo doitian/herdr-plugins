@@ -125,6 +125,16 @@ The layout uses `catppuccin-latte` in light mode and Herdr's `graphite` in dark 
 `<name>.json.before-command-center` when the installer replaces it, and `--uninstall` only deletes theme files
 still byte-for-byte the ones it copied.
 
+When something in a mod fails, it is said: a click that throws or a background task that rejects shows Herdr's
+notification (`Command Center: a click failed`, `Command Center: a background task failed`) and writes the message and
+the stack to that mod's log in the app home — `cc-errors-cc-tasks.log`, `cc-errors-cc-sync.log`, `cc-errors-cc-start.log`,
+`cc-errors-cc-new-menu.log` and `cc-errors-cc-picker.log` (`~/.config/herdr-app` by default; `HERDR_APP_HOME` moves
+them with the rest). Each mod has a log of its own, so five failing at once cannot contend for one file, and a
+notification says when its line could not be recorded. The same failure from the same place is written at most once a
+minute, and one place says a failure on screen at most once a minute whatever its message, so a loop cannot flood the
+window. Each log keeps its last 128 KiB: a failure too large for the room loses the tail of its stack, never the
+line that says what failed.
+
 ## Go to (⌘P, Ctrl+Shift+K on Windows and Linux)
 
 Herdr's own Go to… switcher, with a search box that is fuzzy. Type any part of a tab's name, its folder, its branch, its
