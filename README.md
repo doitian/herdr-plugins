@@ -149,16 +149,20 @@ and only the name is flexible (`rowColumns` in `mods/cc-picker/rows.js`). The wi
 start at one x: a column never sizes itself by its own text, so a long name is cut with an ellipsis at the column's
 edge and nothing is ever drawn over the column beside it. While a query is in, the space/path column says where the row
 is, and what it was found by when that is not on the row: a folder or a branch is on no other column, while an agent's
-name is already under who. The space leads it (`frontend › main`), so two tabs called `1` that both matched the branch
-`main` in different spaces still read differently — ranked results have no headings above them — and a path that
-already begins with its space's name is not said twice. The grouped list has no space/path column, since the space is on the heading above its rows;
+name is already under who. The space is a cell of its own in front of the match (`frontend › main`),
+so two tabs called `1` that both matched the branch `main` in different spaces still read differently — ranked
+results have no headings above them — and a path that begins with its own space's name keeps only the part that adds
+something (`gradual-platform › sc-14758-…`). The two cells have widths of their own, so a long space name cannot eat
+the match. The grouped list has no space/path column, since the space is on the heading above its rows;
 a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
 
-At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 + 112 px with 10 px between them. A popup too
-narrow to keep the name's 160 px does not squeeze the name: it drops whole columns, the space/path one first (below a
-604 px popup, 36 px narrower than `mod.json`'s, where the name then gets 325 px) and who is in the tab next (below
-438 px), leaving the name and the status word. The width is read from the list itself, so a narrower overlay sorts
-itself out, and nothing is dropped at the 640 px popup.
+At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 (88 for the space and 64 for the match, 4 px
+between them) + 112 px, with 10 px between the columns. A popup too narrow to keep the name's 160 px does not squeeze
+the name: cells go instead, the match first (below a 604 px popup, 36 px narrower than `mod.json`'s, where the name
+then gets 227 px and the space stays — it is what tells two rows apart), then the whole space/path column (below
+536 px, where the name gets 257 px) and who is in the tab after it (below 326 px), leaving the name and the status
+word. The width is read from the list itself, so a narrower overlay sorts itself out, and nothing is dropped at the
+640 px popup.
 
 The leading column is the tab's status, not a selection circle (the selection is the row's band): the spinner while an
 agent works, a hollow circle while the tab is idle, a filled one when it needs you or is finished, and nothing at all

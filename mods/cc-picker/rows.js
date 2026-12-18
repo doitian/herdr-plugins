@@ -20,19 +20,23 @@ export const aboveOf = (row) => ABOVE[row.kind] ?? 0;
 // are fixed, so every row's columns start at one x, and the name takes what they leave. None of them is sized by its
 // own text, which is what used to let a long space name paint over the row beside it.
 export const MARKER = 12;
-export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, where: 156, who: 112 };
+export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSpace: 88, whereGap: 4, whereMatch: 64, who: 112 };
 
-// The width of each column in a list `width` wide, and 0 for the ones a narrow popup leaves out: the name is the row's
-// own content, so whole columns go rather than squeezing it under `ROW.name` — the space/path column first (it only
-// says why the row was found), then who is in the tab. Below that the name alone is left.
+// The width of each column in a list `width` wide, and 0 for the cells a narrow popup leaves out: the name is the row's
+// own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has two: the space, then
+// what the row matched. The match goes first (the space is what tells two rows apart), then the space, then who is in
+// the tab; below that the name alone is left. `where` is the whole column, both cells and the gap between them.
 export function rowColumns(width, { searching = false } = {}) {
   const inner = Math.max(0, width - 2 * (ROW.pad + ROW.margin));
-  let where = searching ? ROW.where : 0;
+  let whereSpace = searching ? ROW.whereSpace : 0;
+  let whereMatch = searching ? ROW.whereMatch : 0;
   let who = ROW.who;
-  const name = () => inner - MARKER - ROW.status - where - who - ROW.gap * (2 + (where ? 1 : 0) + (who ? 1 : 0));
-  if (name() < ROW.name) where = 0;
+  const where = () => (whereSpace ? whereSpace + (whereMatch ? ROW.whereGap + whereMatch : 0) : 0);
+  const name = () => inner - MARKER - ROW.status - where() - who - ROW.gap * (2 + (whereSpace ? 1 : 0) + (who ? 1 : 0));
+  if (name() < ROW.name) whereMatch = 0;
+  if (name() < ROW.name) whereSpace = 0;
   if (name() < ROW.name) who = 0;
-  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where, who };
+  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMatch, who };
 }
 
 // The list is one strip of fixed-height rows under a window: where each row starts and how long the strip is.
@@ -219,14 +223,16 @@ function whyOf(field, space) {
   return label === space.name ? null : label;
 }
 
-// The space/path column: where the row is, and — when the match was on something the row does not otherwise show —
-// what it matched. A folder or a branch is on no other column, while an agent's name is already in the who column. The
-// space leads it, so two tabs named "1" that both matched the branch `main` in different spaces still read differently
-// ("frontend › main", "backend › main"), and a path that already names its space is not said twice.
+// The space/path column: the space the row is in, and — when the match was on something the row does not otherwise
+// show — what it matched. A folder or a branch is on no other column, while an agent's name is already in the who
+// column. The space is a cell of its own, so two tabs called "1" that both matched the branch `main` in two spaces read
+// differently ("frontend › main", "backend › main"), and a path that begins with its own space's name is shortened to
+// the part that says something ("sc-14758-…" under "gradual-platform").
 function whereOf(row, why) {
   const space = row.space.name;
-  if (!why || why === row.who) return space;
-  return String(why).split("/").includes(space) ? why : `${space} › ${why}`;
+  if (!why || why === row.who) return { space, match: null };
+  if (String(why).startsWith(`${space}/`)) return { space, match: String(why).slice(space.length + 1) };
+  return { space, match: why };
 }
 
 // Rows whose every typed word is found somewhere in them, best first; a tie keeps the order they came in, which is

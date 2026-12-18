@@ -206,7 +206,13 @@ export default class Picker extends View {
       .child(this.glyph(t, r.tab.status))
       .child(div().w(cols.name).flex_none().min_w(0).truncate().text_color(t.foreground).when(r.here, (d) => d.font_semibold()).child(r.tab.name))
       .child(div().w(cols.status).flex_none().min_w(0).truncate().text_size(11).when(Boolean(color), (d) => d.text_color(color)).child(badge))
-      .when(cols.where > 0, (el) => el.child(div().w(cols.where).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where ?? "")))
+      // The space/path column: the space, then what the row matched, each in a cell of its own so a long space name
+      // cannot eat the match (and the match cannot hide in a truncated space name).
+      .when(cols.whereSpace > 0, (el) => el.child(h_flex().w(cols.where).flex_none().gap(ROW.whereGap).items_center()
+        .child(div().w(cols.whereSpace).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where?.space ?? ""))
+        .when(Boolean(cols.whereMatch) && Boolean(r.where?.match), (d) => d
+          .child(div().flex_none().text_size(11).text_color(t.dim).child("›"))
+          .child(div().w(cols.whereMatch).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where.match)))))
       .when(cols.who > 0, (el) => el.child(h_flex().w(cols.who).flex_none().gap(4).items_center()
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.dim).child(r.who))
         .when(r.team > 0, (d) => d.child(div().flex_none().text_size(11).text_color(t.dim).child(`+${r.team}`)))));
