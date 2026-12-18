@@ -260,6 +260,31 @@ const programEntry = (app) => Object.assign({}, ...["name", "icon", "tint", "til
 
 const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((found, c) => found ?? findNode(c, id), null);
 
+// Herdr watches mods/ while it runs, and a block whose mod is gone is a broken layout: an app that *starts* on one drops
+// the whole window to `main` with an empty `errors` list. So a mod folder is never absent for the length of a copy. The
+// new one is made in `.install-staging/` — not in mods/ or layouts/, where Herdr reads what it finds as a mod or a
+// layout — and two renames put it in place, the old one going in the same step; one `rename` apart is as close as a
+// folder swap gets, where deleting first was a whole copy long. A copy that fails leaves the mod it was replacing as it
+// was, and the staging folder goes however the install ends.
+const STAGING = join(app, ".install-staging");
+process.on("exit", () => rmSync(STAGING, { recursive: true, force: true }));
+
+function swapIn(staging, target) {
+  const old = `${target}.old-${process.pid}`;
+  rmSync(old, { recursive: true, force: true });
+  if (existsSync(target)) renameSync(target, old);
+  try { renameSync(staging, target); }
+  catch (e) { if (existsSync(old)) renameSync(old, target); throw e; }
+  rmSync(old, { recursive: true, force: true });
+}
+
+function stageCopy(from, target) {
+  const staging = join(STAGING, basename(target));
+  rmSync(staging, { recursive: true, force: true });
+  cpSync(from, staging, { recursive: true });
+  return staging;
+}
+
 // Herdr's sheet-tabs, from this app's own copy, with the window's buttons left to the Tasks button. Done on every
 // install, so it follows the Herdr it was made from; null when sheet-tabs no longer reads the window where it did.
 function copySheetTabs() {
@@ -267,10 +292,10 @@ function copySheetTabs() {
   const anchor = "w = window();";
   const main = existsSync(join(from, "main.js")) ? readFileSync(join(from, "main.js"), "utf8") : "";
   if (main.split(anchor).length !== 2) return null;
-  rmSync(target, { recursive: true, force: true });
-  cpSync(from, target, { recursive: true });
-  writeFileSync(join(target, "main.js"), main.replace(anchor, "w = window() && { ...window(), buttons: false };"));
-  writeFileSync(join(target, MARKER), "Made from Herdr's sheet-tabs by herdr-plugins' install.mjs; replaced on every install.\n");
+  const staging = stageCopy(from, target);
+  writeFileSync(join(staging, "main.js"), main.replace(anchor, "w = window() && { ...window(), buttons: false };"));
+  writeFileSync(join(staging, MARKER), "Made from Herdr's sheet-tabs by herdr-plugins' install.mjs; replaced on every install.\n");
+  swapIn(staging, target);
   return TABS_COPY;
 }
 
@@ -282,7 +307,11 @@ function writeLayout(tabs) {
     button.content.props = { ...button.content.props, captions: true };
     button.size = { px: button.size.px + CAPTION_WIDTH };
   }
-  writeFileSync(join(app, "layouts", `${LAYOUT}.json`), JSON.stringify(layout, null, 2) + "\n");
+  // Written whole and renamed in: a half-written layout read by the running app is a layout error, and it keeps the
+  // last good one — the install has no reason to make it read one.
+  const file = join(app, "layouts", `${LAYOUT}.json`), staging = join(STAGING, `${LAYOUT}.json`);
+  writeFileSync(staging, JSON.stringify(layout, null, 2) + "\n");
+  renameSync(staging, file);
 }
 
 checkLetters();
@@ -304,6 +333,9 @@ if (args.has("--uninstall")) {
 }
 
 mkdirSync(join(app, "layouts"), { recursive: true });
+mkdirSync(join(app, "mods"), { recursive: true });
+rmSync(STAGING, { recursive: true, force: true });
+mkdirSync(STAGING, { recursive: true });
 cpSync(join(here, "layouts", `${LAYOUT}.svg`), join(app, "layouts", `${LAYOUT}.svg`));
 mkdirSync(THEMES, { recursive: true });
 for (const t of themes) {
@@ -337,9 +369,9 @@ for (const m of mods) {
     failed = true;
     continue;
   }
-  rmSync(target, { recursive: true, force: true });
-  cpSync(join(here, "mods", m), target, { recursive: true });
-  writeFileSync(join(target, MARKER), "Installed from herdr-plugins; replaced on every install.\n");
+  const staging = stageCopy(join(here, "mods", m), target);
+  writeFileSync(join(staging, MARKER), "Installed from herdr-plugins; replaced on every install.\n");
+  swapIn(staging, target);
   installed.add(m);
 }
 const tabs = CAPTIONS && !(existsSync(join(appMods, TABS_COPY)) && !existsSync(join(appMods, TABS_COPY, MARKER))) ? copySheetTabs() : null;
