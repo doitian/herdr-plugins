@@ -1307,7 +1307,8 @@ if (process.env.GATE_ON === "body") {
   const read = fs.readFileSync;
   let gated = false;
   fs.readFileSync = function (path, ...rest) {
-    if (!gated && String(path).includes("/.doc/") && String(path).endsWith(".json")) { gated = true; started(); }
+    const parts = String(path).split(String.fromCharCode(92)).join("/").split("/");
+    if (!gated && parts.includes(".doc") && String(path).endsWith(".json")) { gated = true; started(); }
     return read.call(fs, path, ...rest);
   };
 }
@@ -1333,6 +1334,7 @@ test("a publication holds the cache while it checks and writes, and age does not
     // B takes the lock and pauses after checking the vacant place. Its lock is made to look hours old while B is alive.
     const b = run("jira:A-1", "B body", { NODE_OPTIONS: `--require=${gate}`, GATE_STARTED: started, GATE_RELEASE: release });
     for (let i = 0; i < 500 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(existsSync(started), "the held publication never started");
     const old = new Date(Date.now() - 3_600_000);
     utimesSync(lock, old, old);
     // A starts and must not take the lock from the live holder, whatever its age.
@@ -1369,6 +1371,7 @@ test("a holder whose lock is taken over publishes no mark", async () => {
     });
     const a = run({ NODE_OPTIONS: `--require=${gate}`, GATE_ON: "body", GATE_STARTED: started, GATE_RELEASE: release });
     for (let i = 0; i < 500 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(existsSync(started), "the held publication never started");
     // It has renamed its body and is paused before its mark: a takeover puts another token in the lock.
     writeFileSync(lock, `${JSON.stringify({ host: "elsewhere", pid: process.pid, token: "another" })}\n`);
     writeFileSync(release, "");
