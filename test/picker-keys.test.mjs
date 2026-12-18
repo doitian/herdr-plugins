@@ -246,7 +246,7 @@ test("a folder of that name that isn't ours takes no key and loses none", { skip
   const { said, status } = install(app);
   assert.notEqual(status, 0);
   assert.deepEqual(pickerKeysOf(app), { "cmd-p": PICKER, "cmd-alt-p": undefined, "ctrl-shift-k": undefined });
-  assert.match(said, /cc-picker: a folder of that name exists and isn't ours; skipped/);
+  assert.match(said, /cc-picker: a folder of that name exists and isn't ours; left it alone/);
   assert.match(said, /cc-picker wasn't installed, so ((cmd-p|ctrl-shift-k) is left as it is|its key goes back)/);
   assert.equal(existsSync(join(app, KEYS_STATE)), false);
   // The uninstall leaves it too: the folder isn't ours to remove, and neither is the shortcut.

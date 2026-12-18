@@ -1,8 +1,8 @@
 // One throwaway app home and an installer run against it, for the tests that read what `install.mjs` writes: the live
 // home holds tokens and is never the install's target.
 
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +26,9 @@ export function appHome(text = null) {
 function stubHerdr(app, check = "exit 0") {
   const bin = join(app, "bin");
   mkdirSync(bin, { recursive: true });
-  const status = `case "$1" in status) s="${bin}/status.json"; if [ -f "$s" ]; then while IFS= read -r l; do printf '%s\\n' "$l"; done < "$s"; fi; exit 0 ;; esac`;
-  writeFileSync(join(bin, "herdr-app"), `#!/bin/sh\n${status}\necho "check failed" >&2\n${check}\n`, { mode: 0o755 });
+  // A `check` needs a mod with an entry file, as the app's own does; the rest of the work is the `check` argument.
+  const cases = `case "$1" in status) s="${bin}/status.json"; if [ -f "$s" ]; then while IFS= read -r l; do printf '%s\\n' "$l"; done < "$s"; fi; exit 0 ;; check) if [ ! -f "$2/main.js" ]; then echo "no main.js in $2" >&2; exit 1; fi ;; esac`;
+  writeFileSync(join(bin, "herdr-app"), `#!/bin/sh\n${cases}\necho "check failed" >&2\n${check}\n`, { mode: 0o755 });
   return bin;
 }
 
@@ -37,8 +38,8 @@ export const windowShows = (app, status) => {
   writeFileSync(join(app, "bin", "status.json"), JSON.stringify(status) + "\n");
 };
 
-function installer(app, limit, args, check = "exit 0") {
-  const env = { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app, check) : "" };
+function installer(app, limit, args, check = "exit 0", extra = {}) {
+  const env = { ...process.env, ...extra, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app, check) : "" };
   const run = limit
     // A file-size limit makes a bigger write fail with EFBIG like a full disk does, rather than half-write it.
     ? ["/bin/sh", ["-c", 'trap "" XFSZ 2>/dev/null; ulimit -f "$1" || exit 1; shift; exec "$@"', "sh", String(limit), process.execPath, join(root, "install.mjs"), ...args]]
@@ -48,6 +49,40 @@ function installer(app, limit, args, check = "exit 0") {
 }
 
 export const install = (app, limit = null) => installer(app, limit, []);
+// The standalone diagnostic: the checks and the window's answer, and no install.
+export const check = (app) => installer(app, null, ["--check"]);
+// The installer as a child process the caller can watch: the point is what the app home looks like while it runs.
+function launched(args, app, env) {
+  const child = spawn(process.execPath, [join(root, "install.mjs"), ...args],
+    { env: { ...process.env, ...env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app) : "" }, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (b) => { out += b; });
+  child.stderr.on("data", (b) => { out += b; });
+  // What it said and how it ended, collected from the moment it starts: a child that has already exited still has its
+  // pipes read this way.
+  child.done = new Promise((resolve) => child.once("close", (status) => resolve({ status, said: out })));
+  return child;
+}
+export const installAsync = (app, env = {}) => launched([], app, env);
+export const uninstallAsync = (app, env = {}) => launched(["--uninstall"], app, env);
+// A child's whole output and exit status.
+export const finished = (child) => child.done;
+// Until `file` is there, or the deadline passes: the pause hook's signal, and a child's own work.
+export async function waitFor(file, deadline = 30_000) {
+  const until = Date.now() + deadline;
+  while (!existsSync(file) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10));
+  return existsSync(file);
+}
+// The same, for a child that may die first: "paused" when the pause hook's file appears, "exited" when the child is gone.
+export async function waitForPause(file, child, deadline = 15_000) {
+  const until = Date.now() + deadline;
+  while (Date.now() < until) {
+    if (existsSync(file)) return "paused";
+    if (child.exitCode !== null || child.signalCode) return "exited";
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return existsSync(file) ? "paused" : "timeout";
+}
 export const uninstall = (app) => installer(app, null, ["--uninstall"]);
 // An install whose mod checks all fail.
 export const installFailing = (app) => installer(app, null, [], "exit 1");
