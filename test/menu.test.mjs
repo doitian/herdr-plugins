@@ -10,12 +10,22 @@ import { APPS, checkLetters, menuAction, launchArgv } from "../mods/cc-new-menu/
 const shown = (...keys) => keys.map((key) => ({ key }));
 
 test("an app's letter starts it, whatever the case", () => {
-  const apps = shown("fa", "tuicr", "nvim", "lazygit", "yazi");
-  for (const key of ["fa", "tuicr", "nvim", "lazygit", "yazi"]) {
+  const apps = shown("fa", "nvim", "lazygit", "yazi");
+  for (const key of ["fa", "nvim", "lazygit", "yazi"]) {
     const app = apps.findIndex((a) => a.key === key);
     assert.deepEqual(menuAction(APPS[key].letter, apps, 4), { app });
     assert.deepEqual(menuAction(APPS[key].letter.toUpperCase(), apps, 4), { app });
   }
+});
+
+// Git Changes left the menu, and its letter went with it: no row and no icon left to draw it, so nothing offers it
+// even where tuicr is installed, and the installer drops the programs.json entry it wrote for it. `t` is free again.
+test("tuicr is not a row, and t starts nothing", () => {
+  assert.equal(APPS.tuicr, undefined);
+  const apps = shown("fa", "nvim", "lazygit", "yazi");
+  assert.equal(menuAction("t", apps, 0), null);
+  assert.equal(menuAction("T", apps, 0), null);
+  assert.equal(existsSync(new URL("../mods/cc-new-menu/icons/tuicr.svg", import.meta.url)), false);
 });
 
 test("an app that isn't shown has no key", () => {

@@ -1,6 +1,6 @@
 # Icons
 
-- tuicr.svg (lucide-file-diff), yazi.svg (lucide-folder-open) and plannotator.svg (lucide-message-square-text)
+- yazi.svg (lucide-folder-open) and plannotator.svg (lucide-message-square-text)
   are Lucide icons (https://lucide.dev), ISC. Other programs' icons come from the Herdr app's own table.
 
 ISC License
