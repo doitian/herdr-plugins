@@ -146,8 +146,8 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // ("eng", "sc"). `prefix` is what the files of one space share: an agent without a task may carry on with another
 // one of them, and `legacy` is the file that space's terminals shared before each had its own. `doc` is where the same
 // notes go when settings keep them in Linear documents instead of these files (docs.js); `documents` is whether they
-// do, and `sources` which tracker a ticket's key prefix belongs to, for a ticket a branch names whose own item is no
-// longer listed. Notes kept in documents need no repo — an agent outside one has them — where files do, and `root` is
+// do, `sources` which tracker a ticket's key prefix belongs to and `projects` the Jira project it names, for a ticket
+// a branch names whose own item is no longer listed. Notes kept in documents need no repo — an agent outside one has them — where files do, and `root` is
 // where a file or the summary goes. `notes` is the settings' `notes`: the machine names a terminal's document title is
 // made of (docs.js's nameOfMachine).
 // A ticket's or issue's document carries its own `notesId` — the source-qualified identifier the work item has
@@ -156,7 +156,7 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // from either. The mark a read leaves beside the file is keyed by that identifier, so `alice/foo-bar#1` and
 // `alice-foo/bar#1`, whose files the accepted collision makes one, are still two notes. An agent's own notes have no
 // such identifier: they are the file's.
-export function notesOf(agents, item, teams, { documents = false, sources = {}, notes = {} } = {}) {
+export function notesOf(agents, item, teams, { documents = false, sources = {}, projects = {}, notes = {} } = {}) {
   const lead = agents.find((a) => !a.machine && a.repo?.root) ?? agents.find((a) => !a.offline && a.repo?.root)
     ?? (documents ? agents.find((a) => !a.offline) ?? agents[0] : null);
   // A listed issue keeps its notes in a Linear document with no agent on it at all: an issue's document is the issue's,
@@ -180,8 +180,12 @@ export function notesOf(agents, item, teams, { documents = false, sources = {}, 
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
   if (m) {
+    // A ticket's project is the organization its document is under; the key's prefix is the other place a document of
+    // the same ticket can be under (one made while the item was not listed). `docOf` keeps both, and the key alone is
+    // the identity, so a task keeps its notes when the item leaves or rejoins the list.
     const id = `${m[1].toUpperCase()}-${m[2]}`, provider = sources[m[1].toUpperCase()] ?? null;
-    return { ...base, key: id, file: `${id}.md`, heading: id, doc: { ...docOf({ key: id, provider }), notesId: `${provider ?? "key"}:${id}` } };
+    const project = provider === "linear" ? null : projects[m[1].toUpperCase()] ?? null;
+    return { ...base, key: id, file: `${id}.md`, heading: id, doc: { ...docOf({ key: id, provider, project }), notesId: `${provider ?? "key"}:${id}` } };
   }
   const terminal = String(lead.address).split("/").pop(), space = slug(lead.spaceName);
   return { ...base, key: slug(terminal), file: `${space}-${terminal}.md`, heading: `${lead.spaceName} · ${terminal}`,
@@ -237,11 +241,15 @@ export function buildTasks(data, live) {
   const teams = [...new Set(items.filter((i) => i.provider === "linear" || i.provider === "jira").map((i) => esc(i.identifier.split("-")[0].toLowerCase())))];
   // Which tracker each ticket key's prefix belongs to, from the listed tasks: a prefix two trackers both use is
   // nobody's, and a branch naming a ticket whose own item went is still placed by its prefix's tracker.
-  const sources = {};
+  const sources = {}, projects = {};
   for (const i of items) {
     if (i.provider !== "linear" && i.provider !== "jira") continue;
     const prefix = String(i.identifier).split("-")[0].toUpperCase();
     sources[prefix] = prefix in sources && sources[prefix] !== i.provider ? null : i.provider;
+    // A Jira project names the documents of its tickets while their items are listed, and is the only record of that
+    // for a ticket a branch names once the item is not. Two Jira items with one prefix naming different projects say
+    // nothing, as two trackers with one prefix do for `sources`.
+    if (i.provider === "jira" && i.project) projects[prefix] = prefix in projects && projects[prefix] !== i.project ? null : i.project;
   }
   const documents = Boolean(data.documents);
   const notes = data.notes ?? {};
@@ -296,7 +304,7 @@ export function buildTasks(data, live) {
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;
     Object.assign(task, stand(agents, data.chosen?.[task.key], merged(task)),
-      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources, notes }), parent: null, children: [] });
+      { starred: stars.has(task.key), notes: notesOf([...agents, ...(task.closed ?? [])], item, teams, { documents, sources, projects, notes }), parent: null, children: [] });
     task.rank = rank(task, day);
     return task;
   // A finished issue goes, and the agents on its branch with it; so does one you ignore.

@@ -970,7 +970,7 @@ test("a ticket's notes are found under the project its item named after the item
     { id: "d2", title: "SC-15490", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
   ] };
   withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
-    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" }, id = "SOL:notes:jira:SC-15490";
+    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" }, id = "SOL:notes:jira:SC-15490";
     const args = { doc, id, root, file: "SC-15490.md", heading: "SC-15490", on: null, team: "SOL" };
     // No file and no mark: the document is looked for where the task says, and then under the project its item named.
     const first = ask("docread", args).out;
@@ -1005,7 +1005,7 @@ test("both agents of one ticket show its notes, and two uploads add them once", 
     { id: "d2", title: "SC-15490", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
   ] };
   await withApp(LIN_DOCS, state, async ({ ask, askAsync, root, dir, linear, setLinear }) => {
-    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" }, id = "SOL:notes:jira:SC-15490";
+    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" }, id = "SOL:notes:jira:SC-15490";
     const args = { doc, id, root, file: "SC-15490.md", heading: "SC-15490", on: null, team: "SOL" };
     // Agent A's read, over a mark written while the item was listed: it shows the notes and leaves its own mark.
     wrote(root, "SC-15490.md", "# SC-15490\n\nthe notes\n");
@@ -1040,7 +1040,7 @@ test("two agents' uploads of one ticket's notes from two checkouts add them once
     { id: "d2", title: "SC-15490", content: "", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
   ] };
   withApp(LIN_DOCS, state, ({ ask, root, dir, linear }) => {
-    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" }, id = "SOL:notes:jira:SC-15490";
+    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" }, id = "SOL:notes:jira:SC-15490";
     const here = join(dir, "here"), there = join(dir, "there");
     wrote(here, "SC-15490.md", "# SC-15490\n\nthe notes\n");
     wrote(there, "SC-15490.md", "# SC-15490\n\nthe notes\n");
@@ -1093,18 +1093,27 @@ test("another task's mark is still refused, now that the work item names the not
 // The document is chosen the same way by the read and by Open in Linear: the notes under the organization the task names
 // first, and the ticket's document under the project its item named only when that one has none. A document under both
 // places is read and opened as the one the task names.
-test("a document under both places is read and opened as the one the task names", () => {
+test("a document under both places is the oldest, whichever place the caller named", () => {
   const state = { ...TEAM, documents: [
     { id: "d1", title: "SC", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
     { id: "d2", title: "SC-15490", content: "under the prefix\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
     { id: "d3", title: "Gradual", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:03.000Z" },
     { id: "d4", title: "SC-15490", content: "under the project\n", team: "SOL", parentId: "d3", createdAt: "2026-01-01T00:00:04.000Z" },
   ] };
-  withApp(LIN_DOCS, state, ({ ask, root }) => {
-    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" };
-    const args = { doc, id: "SOL:notes:jira:SC-15490", root, file: "SC-15490.md", heading: "SC-15490", on: null, team: "SOL" };
-    assert.deepEqual([ask("docread", args).out.text, ask("docread", args).out.doc.id], ["# SC-15490\n\nunder the prefix\n", "d2"]);
-    assert.equal(ask("notes", { doc, existing: true, on: null }).out.doc.id, "d2");
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const id = "SOL:notes:jira:SC-15490";
+    // Two callers, each resolving the ticket's other place first: the notes are one document, chosen the same way.
+    const prefix = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" };
+    const project = { parent: "Gradual", title: "SC-15490", notesId: "jira:SC-15490", alt: "SC" };
+    const at = (doc) => ({ doc, id, root, file: "SC-15490.md", heading: "SC-15490", on: null, team: "SOL" });
+    assert.deepEqual([ask("docread", at(prefix)).out.text, ask("docread", at(prefix)).out.doc.id], ["# SC-15490\n\nunder the prefix\n", "d2"]);
+    assert.deepEqual([ask("docread", at(project)).out.text, ask("docread", at(project)).out.doc.id], ["# SC-15490\n\nunder the prefix\n", "d2"]);
+    assert.deepEqual([ask("notes", { doc: prefix, existing: true }).out.doc.id, ask("notes", { doc: project, existing: true }).out.doc.id], ["d2", "d2"]);
+    // Upload from either appends to that one, and the other places it was not read from are left as they are.
+    wrote(root, "SC-15490.md", "# SC-15490\n\nadded\n");
+    assert.equal(ask("docupload", at(project)).out.added, true);
+    assert.equal(linear().documents.find((d) => d.id === "d2").content, "under the prefix\n\nadded\n");
+    assert.equal(linear().documents.find((d) => d.id === "d4").content, "under the project\n");
   });
 });
 
@@ -1134,5 +1143,94 @@ test("a create is held back only by this task's own marked notes", () => {
     assert.equal(made.doc.title, "alice-foo/bar#1");
     assert.equal(readFileSync(join(root, ".agents", "tasks", file), "utf8"), text);
     assert.equal(JSON.parse(readFileSync(join(root, ".agents", "tasks", ".doc", `${file}.json`), "utf8")).lookup, "SOL:document:alice/alice/foo-bar#1");
+  });
+});
+
+// A document with the ticket's title is not its notes unless it is a child of the organization the ticket's item named
+// (its project, or its key's prefix): a same-titled document nested elsewhere is never read, opened or written from.
+test("a same-titled document elsewhere is not this ticket's notes", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Other", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "Nested", content: "", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "SC-9", content: "someone else's\n", team: "SOL", parentId: "d2", createdAt: "2026-01-01T00:00:03.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const doc = { parent: "SC", title: "SC-9", notesId: "jira:SC-9" };
+    const args = { doc, id: "SOL:notes:jira:SC-9", root, file: "SC-9.md", heading: "SC-9", on: null, team: "SOL" };
+    const draft = "# SC-9\n\nthe draft\n";
+    wrote(root, "SC-9.md", draft);
+    // No document under the ticket's own organization: the draft is the notes, and the nested document is untouched.
+    const read = ask("docread", args).out;
+    assert.deepEqual([read.doc, read.missing, read.text, read.wrote], [null, true, draft, false]);
+    assert.equal(readFileSync(join(root, ".agents", "tasks", "SC-9.md"), "utf8"), draft);
+    // Upload makes the ticket's own document under its key's prefix, not into the one that only shares its title.
+    assert.equal(ask("docupload", args).out.added, true);
+    assert.equal(linear().documents.find((d) => d.id === "d3").content, "someone else's\n");
+    const made = linear().documents.filter((d) => d.title === "SC-9" && d.id !== "d3");
+    assert.equal(made.length, 1);
+    assert.equal(linear().documents.find((d) => d.id === made[0].parentId).title, "SC");
+    assert.equal(made[0].content, "the draft\n");
+  });
+});
+
+// An upload in flight must not claim a file that another task's read has written meanwhile: its cache publication is
+// refused when the path now names another task, so that task's body and mark stay as they are, and a retry refuses it.
+test("an upload in flight does not claim another task's file", async () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "alice/foo-bar#1", content: "", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "alice-foo", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:03.000Z" },
+    { id: "d4", title: "alice-foo/bar#1", content: "B notes\n", team: "SOL", parentId: "d3", createdAt: "2026-01-01T00:00:04.000Z" },
+  ] };
+  await withApp(LIN_DOCS, state, async ({ ask, askAsync, root, dir, linear, setLinear }) => {
+    const file = "alice-foo-bar-1.md", path = join(root, ".agents", "tasks", file), mark = join(root, ".agents", "tasks", ".doc", `${file}.json`);
+    const A = { doc: { parent: "alice", title: "alice/foo-bar#1", notesId: "github:alice/foo-bar#1" },
+      id: "SOL:notes:github:alice/foo-bar#1", root, file, heading: "alice/foo-bar#1: t", github: "alice/foo-bar#1", on: null, team: "SOL" };
+    const B = { ...A, doc: { parent: "alice-foo", title: "alice-foo/bar#1", notesId: "github:alice-foo/bar#1" },
+      id: "SOL:notes:github:alice-foo/bar#1", github: "alice-foo/bar#1" };
+    wrote(root, file, "# alice/foo-bar#1: t\n\nA draft\n");
+    // A has read its file and is waiting for Linear; meanwhile B's read writes its document over the shared path.
+    setLinear({ ...linear(), gate: join(dir, "gate") });
+    writeFileSync(join(dir, "gate"), "");
+    const pending = askAsync("docupload", A);
+    for (let i = 0; i < 500 && !existsSync(join(dir, "gate.waiting")); i++) await new Promise((r) => setTimeout(r, 10));
+    writeFileSync(path, "# alice-foo/bar#1: t\n\nB notes\n");
+    mkdirSync(join(root, ".agents", "tasks", ".doc"), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ lookup: B.id }));
+    rmSync(join(dir, "gate"), { force: true });
+    const up = await pending;
+    assert.equal(up.out.added, true, up.said);
+    // B's pair is preserved, and A's document holds only A's draft.
+    assert.equal(readFileSync(path, "utf8"), "# alice-foo/bar#1: t\n\nB notes\n");
+    assert.deepEqual(JSON.parse(readFileSync(mark, "utf8")), { lookup: B.id });
+    assert.equal(linear().documents.find((d) => d.id === "d2").content, "A draft\n");
+    // A retry refuses B's file instead of uploading B's notes into A's document.
+    assert.deepEqual(ask("docupload", A).out, { doc: null, added: false, why: "foreign" });
+    assert.equal(linear().documents.find((d) => d.id === "d2").content, "A draft\n");
+  });
+});
+
+// The mark the listed view wrote is the same ticket's notes to the view that no longer knows its tracker: a task on
+// `key:SC-9` reads and uploads the file a `jira:SC-9` mark names, and the other way round.
+test("a ticket whose provider is not known accepts the mark the listed view wrote", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "SC", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SC-9", content: "the notes\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const file = "SC-9.md", path = join(root, ".agents", "tasks", file), mark = join(root, ".agents", "tasks", ".doc", `${file}.json`);
+    const doc = { parent: "SC", title: "SC-9", notesId: "key:SC-9" };
+    const args = { doc, id: "SOL:notes:key:SC-9", root, file, heading: "SC-9", on: null, team: "SOL" };
+    wrote(root, file, "# SC-9\n\nthe notes\n");
+    mkdirSync(join(root, ".agents", "tasks", ".doc"), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:jira:SC-9" }));
+    const read = ask("docread", args).out;
+    assert.deepEqual([read.foreign, read.text], [false, "# SC-9\n\nthe notes\n"]);
+    assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:notes:key:SC-9");
+    assert.deepEqual(ask("docupload", args).out, { doc: { id: "d2", title: "SC-9", url: "https://linear.app/test/document/sc-9-d2" }, added: false, why: "already" });
+    assert.equal(linear().documents[1].content, "the notes\n");
+    // Two trackers both known are two notes: a Linear SC-9's mark is not this task's.
+    writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:linear:SC-9" }));
+    assert.deepEqual([ask("docread", args).out.foreign, ask("docupload", args).out.why], [true, "foreign"]);
   });
 });

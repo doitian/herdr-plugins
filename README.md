@@ -491,13 +491,17 @@ a GitHub identifier), not the agent, terminal or machine whose read or upload le
 found under. Every agent of one task — a second terminal on it, another Herdr window, another computer — reads the same
 notes as the task's, and uploads from them; a note's document is the task's, and a Jira item's project naming it while
 the item is listed and its key's prefix naming it while it is not are the same document's two places, not two tasks'.
+A ticket whose item leaves the list keeps its notes even where the key's prefix is also another tracker's: the key is
+then its identity, and a Jira ticket's organization's document is the same notes — a Linear ticket's notes are its
+issue's document, which is another task's.
 A file whose mark names other notes, carried over by the accepted owner/dash collision or by a notes identity changed
 under it, is another task's and is left where it is: not shown, not written over, and nothing of it is uploaded. A
 Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
-document named after its project (its key's prefix when the issue carries no project name, and the project's document
-when the ticket's item is no longer listed: the document is looked for under the project first and then under the
-prefix, so notes made either way are found), a GitHub issue's or review's
+document named after its project (its key's prefix when the issue carries no project name; a document made while the
+ticket's item was not listed is under the prefix, so the notes are looked for under both organizations and the oldest
+is the one, wherever the task happened to name first — a same-titled document under any other parent is not this
+task's), a GitHub issue's or review's
 under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
 space, its own named by the machine it is on and the terminal's id (`d7l/t42`): a terminal's id is unique on its
 machine only, and two machines' spaces of one name share the space's document, so the title carries the machine. This

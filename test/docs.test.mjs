@@ -40,7 +40,7 @@ test("a Linear issue keeps its notes in the document named notes in the issue", 
 // Jira's organization is its project's name, which is what a project is called. Without one, the ticket's key prefix
 // is the project's key, so the notes still go under the project rather than under one document for all of Jira.
 test("a Jira ticket's notes go under its project's name, and by its key without one", () => {
-  assert.deepEqual(docOf({ item: { provider: "jira", identifier: "SOL-12", project: "Solopreneur" } }), { parent: "Solopreneur", title: "SOL-12" });
+  assert.deepEqual(docOf({ item: { provider: "jira", identifier: "SOL-12", project: "Solopreneur" } }), { parent: "Solopreneur", title: "SOL-12", alt: "SOL" });
   assert.deepEqual(docOf({ item: { provider: "jira", identifier: "SOL-12", project: "" } }), { parent: "SOL", title: "SOL-12" });
   assert.deepEqual(docOf({ item: { provider: "jira", identifier: "ENG-3" } }), { parent: "ENG", title: "ENG-3" });
   // No project and no key: plainly Jira.
@@ -447,7 +447,7 @@ test("two uploads in flight add the same text once, and two creates make two doc
     // A document that is there: both append, and the same text is in it once.
     let both = barrier();
     holdWrites("Update", both);
-    const doc9 = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" };
+    const doc9 = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" };
     const [a, b] = await Promise.all([
       uploadNotes("key", { doc: doc9, text: "# SC-15490\n\nboth of us\n", team: "SOL" }),
       uploadNotes("key", { doc: doc9, text: "# SC-15490\n\nboth of us\n", team: "SOL" }),
@@ -467,5 +467,35 @@ test("two uploads in flight add the same text once, and two creates make two doc
     const read = await readNotes("key", { doc: fresh, team: "SOL" });
     assert.equal(read.content, "the notes\n");
     assert.equal(read.id, state.documents.find((d) => d.title === "SC-9999").id);
+  } finally { globalThis.fetch = original; }
+});
+
+// The parent a ticket's document goes under can take a moment to be made: another upload can make the child under it
+// meanwhile. The one that was making the parent finds that child and appends to it, rather than making a second.
+test("an upload that made the parent finds the child another made under it", async () => {
+  const state = { ...STATE(), documents: [] };
+  const original = globalThis.fetch;
+  let held = false, release;
+  const parentMade = new Promise((r) => { release = r; });
+  globalThis.fetch = async (_url, init) => {
+    const { query, variables } = JSON.parse(init.body);
+    const said = answer(state, query, variables); // the state changes before the answer is held
+    if (!held && /documentCreate/.test(query)) { held = true; await parentMade; }
+    return { ok: true, status: 200, json: async () => said };
+  };
+  try {
+    const doc = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" };
+    const text = "# SC-15490\n\nthe notes\n";
+    const a = uploadNotes("key", { doc, text, team: "SOL" });
+    // A has made the parent and waits for its answer; B sees the parent and makes the child.
+    for (let i = 0; i < 500 && !state.documents.some((d) => d.title === "SC"); i++) await new Promise((r) => setTimeout(r, 1));
+    const b = await uploadNotes("key", { doc, text, team: "SOL" });
+    release();
+    const ra = await a;
+    assert.equal(state.documents.filter((d) => d.title === "SC-15490").length, 1);
+    assert.equal(b.added, true);
+    // The notes are the same text: A finds B's child and appends nothing.
+    assert.deepEqual([ra.added, ra.why], [false, "already"]);
+    assert.equal(state.documents.find((d) => d.title === "SC-15490").content, "the notes\n");
   } finally { globalThis.fetch = original; }
 });

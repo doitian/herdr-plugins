@@ -35,18 +35,32 @@ export function documentsSetting(settings) {
 // `{ parent, title }`, a child document under the organization's. `item` is the task's issue, PR or review as the
 // sidebar has it; without one, `key` is the ticket a branch names — `provider` the tracker that key belongs to, when
 // the listed tasks say — or `space` and `terminal` name an agent's own notes, `machine` the hc name of the machine it
-// is on (null on this computer), and `notes` the settings that name the machines (see nameOfMachine).
-export function docOf({ item, key, provider, space, terminal, machine = null, notes = null }) {
+// is on (null on this computer), and `notes` the settings that name the machines (see nameOfMachine). `project` is a
+// Jira project a listed item of the key's prefix names, for a ticket a branch names whose own item is not listed. A
+// ticket's document can be under its project or under its key's prefix — the first is the organization, the second
+// where one was made while the item was not listed — so `parent` is the one to make a document under and `alt` the
+// other place to look for one; a caller must search both, and choose the same document whichever it resolved first.
+export function docOf({ item, key, provider, project = null, space, terminal, machine = null, notes = null }) {
   const id = String(item?.identifier ?? key ?? "").trim();
   const at = String(space ?? "").trim(), own = String(terminal ?? id).trim();
+  const prefix = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id)?.[1]?.toUpperCase() ?? null;
   if (item?.provider === "linear") return { issue: item.identifier, title: NOTES };
-  if (item) return { parent: organization(item, id), title: id || own };
+  if (item) {
+    const org = organization(item, id);
+    return { parent: org, title: id || own, ...(item.provider === "jira" && prefix && prefix !== org ? { alt: prefix } : {}) };
+  }
   // An issue its branch names, whose own item is gone from the list: a prefix the listed tasks call Linear's is a
   // Linear issue, so that the notes stay the document it had while it was listed; any other prefix is its own
   // organization's document.
   if (provider === "linear" && id) return { issue: id, title: NOTES };
-  const m = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id);
-  if (m) return { parent: m[1].toUpperCase(), title: id };
+  if (prefix) {
+    // A Jira ticket's project is where its document is made; a key whose tracker cannot be told makes it under its
+    // prefix (no guess between Jira and Linear), and the project is the other place a Jira one can be.
+    const named = String(project ?? "").trim();
+    const org = provider === "jira" && named ? named : prefix;
+    const alt = named && named !== org ? named : null;
+    return { parent: org, title: id, ...(alt ? { alt } : {}) };
+  }
   if (at) {
     const name = nameOfMachine(notes, machine);
     // No name to put before the terminal's id: the document is not named, and every path that would find or make one
@@ -237,27 +251,24 @@ export async function updateDocument(apiKey, id, input) {
   return data.documentUpdate.document;
 }
 
-// The task's notes under the organization the task names: its child document, and — for a ticket whose own item has left
-// the fetched list — the document its project's organization holds, wherever the task now says the notes are. A Jira
-// item's project names its document while the item is listed; unlisted, the task names its key's prefix instead, and
-// the document stays under the project. The ticket's title is unique in the team, so the oldest live child of that title
-// under any organization is its notes; an issue's title ("notes") is not, and its document is found through the issue.
-async function titledNotes(apiKey, { team, doc }) {
-  // Only a Jira ticket's parent moves (its project, or its key's prefix while the item is not listed): an issue's title
-  // is its identifier, a GitHub task's owner does not move, and a GitHub document must not be found by title at large.
-  const drifts = Boolean(doc.notesId) && (doc.notesId.startsWith("jira:") || doc.notesId.startsWith("key:")) && !doc.issue;
-  if (!drifts) return null;
-  const nodes = await pages(apiKey, TEAM_TITLED, { key: team.key, title: doc.title });
-  return oldest(nodes.filter((n) => n.parentDocument));
-}
+// The organizations a ticket's document can be under: the one the task names (its project, or its key's prefix) and
+// the other place its item can have named. A document is only this ticket's when it is a child of one of them, with
+// the ticket's title — a same-titled document elsewhere (nested under another document, or under another
+// organization) is not its notes and is never opened or written.
+const parentsOf = (doc) => [...new Set([doc.parent, doc.alt].filter((p) => typeof p === "string" && p))];
 
-// The task's notes document as it is, wherever the task resolves it: the issue's, or the organization's child, or the
-// ticket's document under the organization its item named before the item was no longer listed. Null when it has none.
+// The task's notes document as it is, wherever the task resolves it: the issue's, the organization's child, or a
+// ticket's child of one of the organizations its item can have named, the oldest when both have one so that every
+// caller picks the same document whichever place it named first. Null when it has none.
 async function existingNotes(apiKey, { team, doc }) {
   if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
+  if (doc.notesId) {
+    const parents = parentsOf(doc);
+    const nodes = await pages(apiKey, TEAM_TITLED, { key: team.key, title: doc.title });
+    return oldest(nodes.filter((n) => n.parentDocument && parents.includes(n.parentDocument.title)));
+  }
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
-  return (parent ? await childDocument(apiKey, { parent: parent.id, title: doc.title }) : null)
-    ?? await titledNotes(apiKey, { team, doc });
+  return parent ? childDocument(apiKey, { parent: parent.id, title: doc.title }) : null;
 }
 
 // The task's notes as they stand in Linear, and null when it has none yet: a task whose organization's document was
@@ -284,9 +295,8 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
     return { document: found ?? await createDocument(apiKey, { title: doc.title, issueId: doc.issue }) };
   }
   const team = await findTeam(apiKey, key);
-  // The ticket's document may be under the organization its item named before it left the list: it is looked for where
-  // the task says first and then there, before a parent is made for it here, so a document is never made empty beside
-  // notes that are already somewhere.
+  // The ticket's document may be under the organization its item named before it left the list: it is looked for in
+  // both places before a parent is made for it here, so a document is never made empty beside notes already somewhere.
   const existing = from ? null : await existingNotes(apiKey, { team, doc });
   if (existing) return { document: existing };
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
@@ -387,6 +397,10 @@ export async function uploadNotes(apiKey, { doc, text, title = true, team: key }
   if (found) return write(found, null);
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
     ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
+  // The parent took a moment to be made: another upload can have made the child under it meanwhile, and that is the
+  // document this one appends to rather than making a second.
+  const raced = await existingNotes(apiKey, { team, doc });
+  if (raced) return write(raced, null);
   return write(null, () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), teamId: team.id, parentId: parent.id }));
 }
 

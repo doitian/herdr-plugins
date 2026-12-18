@@ -235,6 +235,16 @@ const unmarkedKind = (text, github) => {
   return id === github ? "own" : "foreign";
 };
 
+// Whether two notes identities are one work item's: the same identity, or a ticket whose provider is not known
+// (`key:`) against a known provider that uses the organization's document as it does — a Jira ticket's, never the
+// issue document a Linear ticket's notes are.
+const sameTicket = (theirs, mine) => {
+  if (theirs === mine) return true;
+  if (!(theirs.startsWith("key:") || mine.startsWith("key:"))) return false;
+  const known = theirs.startsWith("key:") ? mine : theirs;
+  return !known.startsWith("linear:") && theirs.slice(theirs.indexOf(":") + 1) === mine.slice(mine.indexOf(":") + 1);
+};
+
 // Whether a cache mark's `lookup` names this task's notes: the work item's own, source-qualified identity (the panel's
 // `id`), or — for a mark written before the identity was the item's — the document's place it was keyed by then. An
 // issue's place is its identifier; a GitHub task's is its owner and identifier, which does not move; a Jira item's
@@ -246,10 +256,26 @@ const ownsNotes = (lookup, id, doc, team) => {
   if (!lookup || !id) return true;
   if (lookup === id) return true;
   if (!doc?.notesId) return false;
+  // A ticket whose item left the list can lose its provider where another tracker also uses the key's prefix (`key:`).
+  // That task's document is the organization's child, as a Jira ticket's is, so it is the same notes as the listed
+  // Jira one; a Linear ticket's notes are the issue's document, which is another notes for the same file, and stays
+  // another task's. Two known providers are two as well.
+  const prefix = `${team}:notes:`;
+  if (lookup.startsWith(prefix)) return sameTicket(lookup.slice(prefix.length), doc.notesId);
   if (doc.issue) return lookup === `${team}:document:issue:${doc.issue}`;
   const drifts = doc.notesId.startsWith("jira:") || doc.notesId.startsWith("key:");
   if (!drifts) return lookup === `${team}:document:${doc.parent}/${doc.title}`;
   return lookup.startsWith(`${team}:document:`) && lookup.endsWith(`/${doc.title}`);
+};
+
+// Whether this task may write the place it planned against: it is still this task's notes, or still exactly the place
+// the action saw. A mark that names another task, and a body that changed under no mark at all (so whose it is cannot
+// be told), are left as they are: writing would stamp this task's mark on another task's notes.
+const mayPublish = (now, local, owns) => {
+  if (!now) return false;
+  const lookup = now.cache?.lookup ?? "";
+  if (lookup) return lookup === (local?.cache?.lookup ?? "") ? true : owns(lookup);
+  return now.text === (local?.text ?? null);
 };
 
 // The notes file a document's notes are cached in, written over whatever is there: the file is a cache, and Linear is
@@ -937,8 +963,12 @@ async function docRead(t) {
       const want = linear.cachedNotes(t.heading ?? "", found.content ?? "");
       if (local.text !== want || String(local.cache?.lookup ?? "") !== String(t.id ?? "")) {
         try {
-          at(t.on ?? null, "docwrite", { ...where, text: local.text !== want ? want : null, cache: t.id ? { lookup: t.id } : null });
-          wrote = local.text !== want;
+          const now = at(t.on ?? null, "docfile", where);
+          const owns = (lookup) => ownsNotes(lookup, t.id, t.doc, linear.team);
+          if (mayPublish(now, local, owns)) {
+            at(t.on ?? null, "docwrite", { ...where, text: now.text !== want ? want : null, cache: t.id ? { lookup: t.id } : null });
+            wrote = now.text !== want;
+          } else if (now?.cache?.lookup && !owns(now.cache.lookup)) foreign = true;
         } catch (e) { cacheError = String(e?.message ?? e); }
       }
     }
@@ -980,8 +1010,12 @@ async function docUpload(t) {
   // The document holds the notes now: the file is their cache, written from it where it is.
   if (made.document && t.root && t.file) {
     const full = linear.cachedNotes(t.heading ?? "", made.document.content ?? "");
-    try { at(t.on ?? null, "docwrite", { ...where, text: full === (local?.text ?? null) ? null : full, cache: t.id ? { lookup: t.id } : null }); }
-    catch { /* the upload itself is done */ }
+    try {
+      const now = at(t.on ?? null, "docfile", where);
+      const owns = (lookup) => ownsNotes(lookup, t.id, t.doc, linear.team);
+      if (mayPublish(now, local, owns))
+        at(t.on ?? null, "docwrite", { ...where, text: now.text === full ? null : full, cache: t.id ? { lookup: t.id } : null });
+    } catch { /* the upload itself is done */ }
   }
   const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;
   console.log(JSON.stringify({ doc, added: made.added, why: made.why }));

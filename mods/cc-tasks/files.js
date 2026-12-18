@@ -69,6 +69,16 @@ export const notesCacheId = (n, documents = false, team = "") => documents && n.
     : `${team}:document:${n.doc.issue ? `issue:${n.doc.issue}` : `${n.doc.parent}/${n.doc.title}`}`
   : `${n.machine ?? ""}:${n.root ?? ""}/.agents/tasks/${n.file ?? n.key}`;
 
+// Whether two notes identities are one work item's: the same identity, or a ticket whose provider is not known
+// (`key:`) against a known provider that uses the organization's document as it does — a Jira ticket's, never the
+// issue document a Linear ticket's notes are.
+const sameTicket = (theirs, mine) => {
+  if (theirs === mine) return true;
+  if (!(theirs.startsWith("key:") || mine.startsWith("key:"))) return false;
+  const known = theirs.startsWith("key:") ? mine : theirs;
+  return !known.startsWith("linear:") && theirs.slice(theirs.indexOf(":") + 1) === mine.slice(mine.indexOf(":") + 1);
+};
+
 // Whether a lookup recorded beside a notes file names this task's notes: the work item's own, source-qualified identity,
 // or — for a mark written before the identity was the item's — the document's place it was keyed by then. An issue's
 // place is its identifier; a GitHub task's is its owner and identifier, which does not move; a Jira item's project and
@@ -80,6 +90,12 @@ export const notesLookupOwns = (lookup, n, documents = false, team = "") => {
   if (lookup === notesCacheId(n, documents, team)) return true;
   const notes = documents && n?.doc?.notesId ? n.doc.notesId : "";
   if (!notes) return false;
+  // A ticket whose item left the list can lose its provider where another tracker also uses the key's prefix (`key:`).
+  // That task's document is the organization's child, as a Jira ticket's is, so it is the same notes as the listed
+  // Jira one; a Linear ticket's notes are the issue's document, which is another notes for the same file, and stays
+  // another task's. Two known providers are two as well.
+  const prefix = `${team}:notes:`;
+  if (lookup.startsWith(prefix)) return sameTicket(lookup.slice(prefix.length), notes);
   if (n.doc.issue) return lookup === `${team}:document:issue:${n.doc.issue}`;
   const drifts = notes.startsWith("jira:") || notes.startsWith("key:");
   if (!drifts) return lookup === `${team}:document:${n.doc.parent}/${n.doc.title}`;
