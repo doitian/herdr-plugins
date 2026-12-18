@@ -467,7 +467,9 @@ computer's own settings and state. The files never shrink: a choice for a task t
   machine the dialog still offers), so neither a scan that lists other repos in between nor another machine becoming
   ready moves it: if that repo or its machine is gone, the second step says so, Start is disabled and a Start press
   says to go Back, and Back keeps your pick and the filter;
-- the agent: any agent Herdr knows is installed on that host, or a shell;
+- the agent: any agent Herdr knows is installed on that host, or a shell — not the new-tab menu's apps, which the
+  installer gives `programs.json` entries too, and not a program retired from the menus, so an installed tuicr is absent
+  however `programs.json` still lists it (`mods/cc-start/agents.js`);
 - the model: typed, or one of the models listed for that agent in settings' `models` (Claude Code's `fable`,
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it

@@ -9,6 +9,7 @@ import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, 
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, writeTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
+import { agentRows, startAgent } from "./agents.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 import { guarded } from "./errors.js";
@@ -35,7 +36,7 @@ const label = (item) => (item.repo ? `${item.repo.split("/").pop()}#${item.numbe
 const saved = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 
 // install.mjs gives the new-tab menu's apps (Lazygit, Neovim, ...) programs.json entries too, so they count as
-// "installed agents"; what starts work on a task leaves them out.
+// "installed agents"; what starts work on a task leaves them out, as it does a program retired from the menus.
 async function menuApps() {
   try { return new Set(JSON.parse((await readTextFile(`${appHome()}/command-center-programs.json`)) ?? "{}").apps ?? []); }
   catch { return new Set(); }
@@ -81,7 +82,10 @@ export default class Start extends View {
     const last = saved("last", {});
     this.where = "worktree";
     this.step = 1;
-    this.agent = last.agent ?? "claude";
+    // The agents this computer starts from, and the one the dialog starts on: the one it started on last, unless that
+    // program retired from the menus, which starts it on the first agent here (agents.js).
+    this.agents = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
+    this.agent = startAgent(last.agent, this.agents[0].key);
     // Never remembered, and never taken from the `last` record: the effort starts at Default, and only a level picked
     // here reaches the job.
     this.effort = "";
@@ -91,7 +95,6 @@ export default class Start extends View {
     this.models = saved("models", {});
     // A Linear or Jira issue that isn't started yet moves to In Progress when the work starts; GitHub has no such move.
     this.move = (item.provider === "linear" || item.provider === "jira") && item.stateType !== "started";
-    this.agents = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
     this.repo = null;
     // Where Next sent the work: the repo that was highlighted then, as { machine, root }. Step 2 starts there, even if
     // the scan lists other repos in between; a list that no longer has it sends you back.
@@ -173,10 +176,10 @@ export default class Start extends View {
   async loadAgents(host) {
     const mine = ++this.asked;
     const menu = await menuApps();
-    const found = (await knownAgents(host ? { on: host } : undefined).catch(() => [])).filter((a) => a.installed && !menu.has(a.key));
+    const found = agentRows(await knownAgents(host ? { on: host } : undefined).catch(() => []), menu);
     if (mine !== this.asked) return;
     if (found.length) {
-      this.agents = [...found.map((a) => ({ key: a.key, name: a.name, run: a.run })), SHELL];
+      this.agents = [...found, SHELL];
       if (!this.agents.some((a) => a.key === this.agent)) this.pick(this.agents[0].key);
       return;
     }
