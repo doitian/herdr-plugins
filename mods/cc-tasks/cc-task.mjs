@@ -897,16 +897,18 @@ async function notes(t) {
 // put there (`notesFrom`). The document is read first and the file after it, so a save made while Linear is answering is
 // what the file is compared as, and `docwrite` publishes only over the file and mark this read saw. The answer's `text`
 // is what the section shows — the file's notes while they are the user's, the document's when the file was refreshed —
-// and a file and document that both changed since they last matched is a `conflict`, the file left as the user wrote it
-// for Upload to send. Nothing is made here but the cache; a cache that cannot be written is `cacheError`, with the notes
-// still returned, since an unwritable checkout is no reason to hide Linear's own notes.
+// and a file and document that both changed since they last matched is a `conflict`, the file left as the user wrote it.
+// `unsent` is whether the file holds notes the document does not, which Upload is not offered for once the document
+// exists: what the section says of such a file, and nothing of a file that is the document's own cache. Nothing is made
+// here but the cache; a cache that cannot be written is `cacheError`, with the notes still returned, since an unwritable
+// checkout is no reason to hide Linear's own notes.
 async function docRead(t) {
   const linear = await documentsHere();
   const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
   const read = found ? { id: found.id, content: found.content ?? "", updatedAt: found.updatedAt } : null;
   const doc = found ? { id: found.id, title: found.title, url: found.url } : null;
   if (!t.root || !t.file) {
-    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError: null }));
+    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError: null, unsent: false }));
     return;
   }
   const where = { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy };
@@ -915,7 +917,7 @@ async function docRead(t) {
   // the notes it is, never as a copy of the document.
   const claimed = (cache) => Boolean(cache?.claim && (!cache.lookup || !t.id || cache.lookup === t.id));
   const noFile = () => ({ text: found ? linear.cachedNotes(t.heading ?? "", found.content ?? "") : null, write: null, adopt: null,
-    conflict: false, gone: false, missing: !found });
+    conflict: false, gone: false, missing: !found, unsent: false });
   const planOver = (place) => {
     // A mark generated for other notes — a file carried over by the accepted name collision, or a notes identity
     // changed under it — stays where it is: this read shows the document's own notes without a file.
@@ -933,7 +935,7 @@ async function docRead(t) {
   let local, plan = null, cacheError = null, wrote = false;
   try { local = at(t.on ?? null, "docfile", where); } catch (e) { cacheError = String(e?.message ?? e); }
   if (!local) {
-    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError }));
+    console.log(JSON.stringify({ doc, text: found ? found.content ?? "" : null, conflict: false, gone: false, missing: !found, wrote: false, cacheError, unsent: false }));
     return;
   }
   for (let attempt = 0; ; attempt++) {
@@ -949,7 +951,18 @@ async function docRead(t) {
   }
   console.log(JSON.stringify({ doc, text: plan ? plan.text : found ? found.content ?? "" : null, conflict: Boolean(plan?.conflict),
     gone: Boolean(plan?.gone), missing: plan ? plan.missing : !found, wrote, cacheError,
-    legacy: Boolean(plan?.legacy), unknown: Boolean(plan?.unknown), cacheText: local?.text ?? null }));
+    legacy: Boolean(plan?.legacy), unknown: Boolean(plan?.unknown), cacheText: local?.text ?? null, unsent: unsentNotes(local, plan, wrote, found, linear) }));
+}
+
+// Whether the file holds notes the document does not: the text an upload would send, not already at the end of the
+// document. The file as this read left it is what counts — a refresh wrote the document's own notes over it — and a file
+// the read would not use at all (another naming rule's, or one that cannot be told) is no notes of this task's to send.
+function unsentNotes(local, plan, wrote, found, linear) {
+  if (plan?.legacy || plan?.unknown) return false;
+  const held = wrote ? plan?.text ?? "" : local?.text ?? local?.kept ?? "";
+  const whole = wrote ? true : local?.text !== null && local?.text !== undefined;
+  const body = linear.uploadBody(held, { title: whole });
+  return Boolean(body) && !(found && linear.alreadyUploaded(found.content, body));
 }
 
 // The Notes section's Upload: the local notes file's text written into the task's document, appended to what the document

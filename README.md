@@ -484,7 +484,8 @@ With `notes.documents` on, the notes are Linear documents, cached in the local f
 from disk, and the document refreshes it in the background — once a minute while the task is shown and after anything
 that acts on it. A refresh writes over the file only while it is still what the last one left there — the mark beside it
 in `.agents/tasks/.doc/<name>.json` says which document and which notes that was — so notes written in the file since
-are kept, and a file and document that both changed is a conflict the section says, which **Upload** settles. A cache
+are kept, and a file and document that both changed is a conflict the section says: the file is kept as you wrote it,
+and what is missing is put into the document in Linear, which is where the notes are written from then on. A cache
 that cannot be written still shows the document's notes, with the trouble said apart from Linear's. The file belongs to
 one task — a GitHub issue's or review's name carries its owner, so two owners' same-named repositories no longer share
 one — and the mark beside it names the notes it was made for. A file whose mark names other notes, carried over by the
@@ -505,7 +506,7 @@ is the title's, and is not looked up again. Each computer's `notes.machine` has 
 one name is for when their terminals' notes really are one set, since it puts them back in one place. **Open in Linear** opens the document in Linear, where it is written;
 the Notes section shows the cached file at once, and the read refreshes it, writing the document's notes over it only
 while the file is still what the last refresh put there. Notes you wrote in the file since then are kept, and a document
-that changed under them is a conflict said in the section, which **Upload** settles. Resources reads the list the notes
+that changed under them is a conflict said in the section, the file left as you wrote it. Resources reads the list the notes
 mark as a file's would be. A terminal with no document of its own yet is offered the ones
 under its space's document instead, the one written last first, and the one picked is renamed for this terminal. Only a
 terminal's own documents are offered — a child named `SOL-12` is a ticket's notes, another machine's terminal document
@@ -518,9 +519,11 @@ another machine's, is refused with the reason instead of being renamed or replac
 has changed since the picker opened, which is a picker to open again. A document made before this stays in
 Linear under its old bare title: it is not renamed, so the terminal it named no longer finds it as its own — it is
 offered as one to carry on with, and picking it gives it the machine's title with the notes it holds. A document deleted
-in Linear says so, and its notes stay in the cached file — nothing of yours is thrown away — and **Open in Linear** makes
-one afresh, which **Upload** then fills from that file; a document cleared there is simply empty. **Notes** in Properties copies the
-document's address, which is what a terminal can be given, or — while Linear has no document for the task at all —
+in Linear says so, and its notes stay in the cached file — nothing of yours is thrown away — and **Upload** makes one
+afresh from that file, since a task with no document is where Upload is still offered; a document cleared there is
+simply empty, and the file that was its cache has nothing to send to it. **Notes** in Properties copies the
+document's address, which is what a terminal can be given, or — while Linear has no document for the task at all and no
+file is waiting to be sent —
 offers **Create in Linear**, which makes it where the hierarchy above puts it (or, for an agent on no task whose space
 has documents to carry on with, offers those first, as Open in Linear does), finds one that appeared meanwhile rather
 than making a second, and says so under the row; a row that failed to make one says why, and keeps offering it. A create
@@ -536,22 +539,26 @@ does need one, since it is kept beside the repo's notes, and the Summary section
 in — its key, `"SOL"` — and Notes says so where it is missing rather than making notes nowhere; so does a team, an issue
 or a document the API key can't see, and Linear being unreachable. Turning the setting on leaves the files already in
 `.agents/tasks/` where they are — a task's file becomes the cache its document refreshes, and is not written over while
-it holds notes the document does not — and turns them off: the panel reads documents from then on. Turning it off reads
+it holds notes the document does not; a task whose document is not there yet offers **Upload**, which makes it from that
+file — and turns them off: the panel reads documents from then on. Turning it off reads
 the files again, and the documents stay in Linear. While its notes file is still there — or the section a space's old file
-kept for the terminal — the Notes section offers **Upload**, which sends those notes into the document: appended to the
-end of the one the task has, and into a new one where the hierarchy above puts it when it has none. A file still exactly
-the document's cache holds no notes of yours, so an Upload of it appends nothing: already there, or changed under the
-cache and left for the next read to refresh. An upload brings the file up to the whole document it went into, and a
+kept for the terminal — and Linear has no document for those notes yet, the Notes section offers **Upload** and nothing
+else that could make the document: those notes are the only copy, and Upload sends them into the document, appended to
+the end of one that appeared meanwhile, and into a new one where the hierarchy above puts it when Linear has none. Once a
+document exists, Upload is gone: the file is that document's cache, written in Linear and refreshed from it, so the
+section offers **Open in Linear** instead and says the file is the cache. A cache file holds nothing to send; notes
+written in it while a document exists are kept, said in the section, and put into the document in Linear, after which
+the next read keeps the file as its cache again. An upload brings the file up to the whole document it went into, and a
 draft in a space's old file is carried into a file of its own, which is the document's cache from then on; a read does
 not make that file over the draft before it is sent, and text saved into that draft while the upload runs leaves the
-newer text as the source, for the next Upload. The title line a whole notes file opens with is not sent, since the
+newer text as the source. The title line a whole notes file opens with is not sent, since the
 document is titled already, and neither are the blank lines at either end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes, and it
 is sent as it was written, an indented code block's own spaces and a last line's hard break included. A file holding
 nothing but its title, or only whitespace below it, has nothing to upload, and offers no Upload.
-A blank line separates the notes from what the document held, and the document's last line is left as it was written. A
-second click with a file nobody changed adds nothing — the document already ends with those notes, standing on their own
-after a blank line, so a paragraph that merely ends in the same words has not got them — and a repeat therefore does not
-append the same text twice; a file edited since is appended as it now reads. The notes are compared as they were written,
+A blank line separates the notes from what the document held, and the document's last line is left as it was written. An
+upload of notes the document already ends with adds nothing — they stand on their own in it, after a blank line, so a
+paragraph that merely ends in the same words has not got them — and a document that appeared meanwhile therefore does
+not get the same text twice; a file edited since is appended as it now reads. The notes are compared as they were written,
 a line's own trailing spaces included: only the blank lines and line endings Linear leaves off the end of a document are
 no difference. The file is left where it is, with the
 document holding its notes from then on. What it did is said under the notes, where the action is — the section opens
@@ -561,11 +568,12 @@ half-written notes — at most the organization's document, made empty for them 
 leave it. An edit made in Linear between the read the click makes and that write is lost, as it is to anyone who reads
 and then writes. A team changed under the click is refused before anything is written, as a create is.
 
-- **Upload** in the Notes section, while `notes.documents` is on and the task still has its notes file — or the section
-  a space's old file kept for the terminal: those notes, read where they are — another machine's too — and sent into the
-  document, appended to the end of it after a blank line, or into a new document where the hierarchy puts it when Linear
-  has none. Nothing is uploaded before the click: opening a task or its Notes sends nothing. See Notes and summary above
-  for the title line, the blank lines, the second click and where the result is said.
+- **Upload** in the Notes section, while `notes.documents` is on, the task still has its notes file — or the section a
+  space's old file kept for the terminal — and Linear has no document for those notes yet: those notes, read where they
+  are — another machine's too — and sent into the document, appended to the end of it after a blank line, or into a new
+  document where the hierarchy puts it when Linear has none. A document that exists is written in Linear, the file being
+  its cache, so a task with one offers no Upload. Nothing is uploaded before the click: opening a task or its Notes
+  sends nothing. See Notes and summary above for the title line, the blank lines and where the result is said.
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
   that computer once that space is gone, and close the same way there: that computer's shell is asked once, with

@@ -188,7 +188,7 @@ test("a create asked for in another team than the configured one is refused, and
 // in Linear — finds the document it made rather than making a second one.
 test("a task with no document yet is read as none, and the row's notes makes the one document", () => {
   withApp(LIN_DOCS, TEAM, ({ ask, doc, linear }) => {
-    assert.deepEqual(ask("docread", doc).out, { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null });
+    assert.deepEqual(ask("docread", doc).out, { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null, unsent: false });
     assert.deepEqual(linear().documents, []);
     const made = ask("notes", doc);
     assert.equal(made.code, 0);
@@ -216,7 +216,7 @@ test("docread shows the notes the task's document holds, and makes nothing", () 
     assert.deepEqual([read.out.text, read.out.doc.title], ["# the notes\n\nwhat I wrote\n", "SOL-12"]);
     // A task whose organization's document was never made has no notes, and nothing is made to read nothing.
     assert.deepEqual(ask("docread", { doc: { parent: "Tickets", title: "SOL-12" } }).out,
-      { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null });
+      { doc: null, text: null, conflict: false, gone: false, missing: true, wrote: false, cacheError: null, unsent: false });
     assert.equal(linear().documents.length, 2);
   });
 });
@@ -253,6 +253,46 @@ test("a document's notes are cached in the notes file, and refreshed from it whe
     const gone = ask("docread", args);
     assert.deepEqual([gone.out.doc, gone.out.gone, gone.out.missing, gone.out.wrote, gone.out.text], [null, true, true, false, refreshed.out.text]);
     assert.equal(readFileSync(file, "utf8"), refreshed.out.text);
+  });
+});
+
+// The section says of the file beside a document whether it holds notes the document does not (`unsent`): with a
+// document in Linear, Upload is not offered any more, so that is what the words under the notes are about, and what
+// tells a file that is the document's own cache from one holding notes of the user's. The four states the section
+// decides on are here, and a lookup that fails leaves the file exactly as it was for the next read.
+test("docread says whether the file holds notes its document does not", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Solopreneur", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SOL-12", content: "what I wrote\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear, setLinear }) => {
+    const doc = { parent: "Solopreneur", title: "SOL-12" };
+    const args = { doc, root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", on: null };
+    const file = join(root, ".agents", "tasks", "SOL-12.md"), mine = "# SOL-12: Revoke sessions\n\nmine\n";
+    // A document, with its notes written into the cache file: they are where they belong, and nothing is left outside it.
+    const cached = ask("docread", args);
+    assert.deepEqual([cached.out.missing, cached.out.unsent, cached.out.wrote], [false, false, true]);
+    // Notes written in the file since: the document does not have them. Linear has not changed, so this is no conflict —
+    // the file is kept as the user wrote it, and `unsent` is what the section says of it.
+    writeFileSync(file, mine);
+    const edited = ask("docread", args);
+    assert.deepEqual([edited.out.missing, edited.out.unsent, edited.out.conflict, edited.out.wrote], [false, true, false, false]);
+    assert.equal(readFileSync(file, "utf8"), mine);
+    // The document gone: no document at all, and the file's notes are all there is to send.
+    const docs = linear().documents;
+    setLinear({ ...linear(), documents: [docs[0], { ...docs[1], trashed: true }] });
+    const gone = ask("docread", args);
+    assert.deepEqual([gone.out.missing, gone.out.unsent, gone.out.gone], [true, true, true]);
+    // No document and no file: nothing to send, and nothing of a file to say.
+    const none = ask("docread", { ...args, file: "SOL-13.md" });
+    assert.deepEqual([none.out.missing, none.out.text, none.out.wrote, none.out.unsent], [true, null, false, false]);
+    // A lookup that fails is no answer at all: the panel keeps the mark beside the file as what it knows, and the file is
+    // left for the next read.
+    setLinear({ ...linear(), teams: [] });
+    const failed = ask("docread", args);
+    assert.equal(failed.code, 1);
+    assert.match(failed.said, /no team with the key "SOL"/);
+    assert.equal(readFileSync(file, "utf8"), mine);
   });
 });
 
