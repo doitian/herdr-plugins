@@ -12,7 +12,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, writeTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
+import { manualStages, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, shownAgents, shownClosed, keptAtDepth, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
 import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
@@ -147,12 +147,13 @@ const setView = (view) => { setShared(VIEW, view); localStorage.setItem("view", 
 // The list's filters: the sources, priorities and machines a task may show under, each a list, and empty for all of
 // them. Shared, so a choice in the menu re-renders the list under it, and the filters come back with the window.
 const FILTERS_KEY = "cc.filters";
-const NO_FILTERS = { source: [], priority: [], machine: [] };
+const NO_FILTERS = { source: [], priority: [], machine: [], depth: DEFAULT_DEPTH };
 // A filter's list; a bare string is one of the version before multiple choices.
 const asFilter = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : typeof v === "string" && v ? [v] : []);
 const loadFilters = () => {
   const saved = shared(FILTERS_KEY) ?? {};
-  return { source: asFilter(saved.source), priority: asFilter(saved.priority), machine: asFilter(saved.machine) };
+  const depth = DEPTHS.some(([id]) => id === saved.depth) ? saved.depth : DEFAULT_DEPTH;
+  return { source: asFilter(saved.source), priority: asFilter(saved.priority), machine: asFilter(saved.machine), depth };
 };
 const saveFilters = (filters) => setShared(FILTERS_KEY, filters);
 
@@ -294,7 +295,7 @@ const TYPES = ["Story", "Task", "Bug", "Chore"];
 
 // An agent as the store keeps it: what the sidebar shows and needs to start it again, and nothing of its work's state.
 const snapshot = (a) => ({ app: a.app, program: a.program, programKey: a.programKey, icon: a.icon, tint: a.tint, space: a.space,
-  spaceName: a.spaceName, tab: a.tab, tabName: a.tabName, machine: a.machine, label: a.label, cwd: a.cwd, branch: a.branch, repo: a.repo, link: a.link });
+  spaceName: a.spaceName, tab: a.tab, tabName: a.tabName, machine: a.machine, label: a.label, cwd: a.cwd, branch: a.branch, repo: a.repo, link: a.link, depth: a.depth });
 
 export default class Tasks extends View {
   // Every agent this sidebar has seen, as it was when last seen, by address (`seen` in localStorage).
@@ -399,7 +400,9 @@ export default class Tasks extends View {
 
   allTasks() {
     const settings = shared("cc.settings") ?? {};
-    const links = Object.fromEntries(terminals().filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
+    const terms = terminals();
+    const links = Object.fromEntries(terms.filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
+    const parents = Object.fromEntries(terms.filter((x) => x.parent).map((x) => [x.address, x.parent]));
     const live = agents(), offline = machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name);
     // The agents Herdr no longer runs, from the last time it did; none while the window is still filling in.
     const { closed, kept } = this.settled && spaces().length
@@ -409,7 +412,7 @@ export default class Tasks extends View {
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
       ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
       documents: Boolean(settings.notes?.documents?.enabled), notes: settings.notes },
-      { agents: live, panes: panes(), spaces: spaces(), links, offline, closed });
+      { agents: live, panes: panes(), spaces: spaces(), links, offline, closed, parents });
     this.remember(tasks, kept);
     return tasks;
   }
@@ -1559,6 +1562,7 @@ export default class Tasks extends View {
     const stages = manualStages(settings.stages);
     const stageName = (id) => stageList(stages).find(([s]) => s === id)?.[1] ?? id;
     const sources = ["linear", "jira", "github"].map((name) => ({ name, ...(settings[name] ?? {}), ...(shared(`cc.${name}`) ?? {}) }));
+    const filters = loadFilters();
     const tasks = this.allTasks();
     // The active task is the one of the pane you are in. Moving to another pane makes the list scroll to its task,
     // and the details page show it instead of the one you clicked.
@@ -1642,9 +1646,8 @@ export default class Tasks extends View {
     if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, markBox, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
       : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
-    // The filters narrow the list: the source, the priority and the machine its agents run on. Each group takes any
-    // number of its options, the three narrow together, and with none set everything shows.
-    const filters = loadFilters();
+    // The filters narrow the list: the source, the priority, the machine its agents run on and how deep their
+    // shown agents may be. The groups narrow together, and with none set everything shows.
     const sourceOptions = [["", "Any source", tasks.length], ...FILTERS.filter(([id]) => settings[id]?.enabled !== false)
       .map(([id, name]) => [id, name, tasks.filter((x) => sourceOf(x) === id).length])];
     const priorityOptions = [["", "Any priority", tasks.length], ["high", "High+", tasks.filter(highPriority).length],
@@ -1660,7 +1663,8 @@ export default class Tasks extends View {
       .sort((a, b) => (a === "this" ? -1 : b === "this" ? 1 : a.localeCompare(b)));
     const machineOptions = [["", "Any machine", tasks.length], ...hostNames
       .map((name) => [name, name === "this" ? "This computer" : name, tasks.filter((x) => onMachine(x, name)).length])];
-    const match = (x) => (!filters.source.length || filters.source.includes(sourceOf(x)))
+    const match = (x) => keptAtDepth(x, filters.depth)
+      && (!filters.source.length || filters.source.includes(sourceOf(x)))
       && (!filters.priority.length || filters.priority.some((p) => (p === "high" ? highPriority(x) : Boolean(x.starred))))
       && (!filters.machine.length || filters.machine.some((name) => onMachine(x, name)))
       && (!this.query || `${x.item ? label(x.item) : ""} ${x.item?.identifier ?? ""} ${x.title}`.toLowerCase().includes(this.query));
@@ -1674,20 +1678,31 @@ export default class Tasks extends View {
       { id: "source", name: "Source", options: sourceOptions },
       { id: "priority", name: "Priority", options: priorityOptions },
       { id: "machine", name: "Machine", options: machineOptions },
+      { id: "depth", name: "Agent depth", options: DEPTHS, single: true },
     ];
-    const choices = groups.map((g) => ({ ...g, picked: g.options.filter(([value]) => value && filters[g.id].includes(value)) }));
+    const picked = (g) => g.single
+      ? (filters[g.id] === DEFAULT_DEPTH ? [] : g.options.filter(([value]) => value === filters[g.id]))
+      : g.options.filter(([value]) => value && filters[g.id].includes(value));
+    const choices = groups.map((g) => ({ ...g, picked: picked(g) }));
     const taken = choices.reduce((n, g) => n + g.picked.length, 0);
-    const box = (id) => ([value, one, count]) => {
-      const ticked = value ? filters[id].includes(value) : !filters[id].length;
+    const box = (g) => ([value, one, count]) => {
+      const id = g.id;
+      const ticked = g.single
+        ? (value === DEFAULT_DEPTH ? filters[id] === DEFAULT_DEPTH : filters[id] === value)
+        : value ? filters[id].includes(value) : !filters[id].length;
       return h_flex().id(`filter-${id}-${value || "all"}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
         .hover((s) => s.bg(t.selected))
         .on_click(click((_e, cx) => {
-          const next = !value ? [] : ticked ? filters[id].filter((v) => v !== value) : [...filters[id], value];
-          saveFilters({ ...filters, [id]: next });
+          if (g.single) saveFilters({ ...filters, [id]: value });
+          else {
+            const next = !value ? [] : ticked ? filters[id].filter((v) => v !== value) : [...filters[id], value];
+            saveFilters({ ...filters, [id]: next });
+          }
           cx.notify();
         }))
         .child(div().w(14).flex_none().flex().justify_center().when(ticked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted))))
-        .child(div().flex_1().min_w(0).truncate().child(one)).child(div().text_color(t.dim).child(String(count)));
+        .child(div().flex_1().min_w(0).truncate().child(one))
+        .when(count != null, (el) => el.child(div().text_color(t.dim).child(String(count))));
     };
     const head = h_flex().id("filter-menu").flex_none().h(24).pl(8).pr(6).gap(4).items_center().rounded(12).border_1().text_size(12).cursor_pointer()
       .border_color(filtered ? t.selected : t.border).when(filtered, (el) => el.bg(t.selected))
@@ -1702,7 +1717,7 @@ export default class Tasks extends View {
         .border_color(t.border).text_color(t.foreground).text_size(12.5).children(choices.flatMap((g, i) => [
           i > 0 && div().h(1).mx(4).my(4).flex_none().bg(t.border),
           div().px(9).pt(6).pb(2).text_size(10.5).text_color(t.dim).child(g.name),
-          ...g.options.map(box(g.id)),
+          ...g.options.map(box(g)),
         ]).filter(Boolean)));
     // Clear takes off both what narrows the list: the filters shared state holds and the search box's text.
     const clearable = anythingToClear(filters, this.search.value());
@@ -1730,13 +1745,14 @@ export default class Tasks extends View {
       };
       const guide = () => div().absolute().left(30).w(1).bg(t.border);
       const { item, prs } = task, on = active === task || (folded && task.children.includes(active)), status = state(task), pri = PRIORITY[item?.priority], when = due(item);
-      const first = task.agents[0], gone = task.closed ?? [];
+      const agents = shownAgents(task, filters.depth), gone = shownClosed(task, filters.depth);
+      const first = agents[0];
       // The app icon leads the row: the one of an agent that runs, else of one that worked here and is closed.
       const spot = first ?? gone[0];
       const tags = labelsOf(item);
       // A parent with no agent shows the stage its children put it in, not its own tracker state.
       const family = task.children.length ? stageName(task.stage) : "";
-      const who = task.agents.length > 1 ? `${task.agents.length} agents · ${first.spaceName}`
+      const who = agents.length > 1 ? `${agents.length} agents · ${first.spaceName}`
         : first ? [first.label !== task.title && first.label, first.spaceName].filter(Boolean).join(" · ")
         : gone.length ? `${gone.length} closed · ${gone[0].spaceName ?? gone[0].label}`
         : item.provider === "review" ? `Review asked by ${item.author}` : [family || item.state, item.project || item.repo].filter(Boolean).join(" · ");
@@ -1770,7 +1786,7 @@ export default class Tasks extends View {
           this.picked = task.key;
           this.show("details");
           // Its first agent's pane comes forward, unless you are already in a pane of one of its agents.
-          if (task.agents.length && !task.agents.some((a) => a.address === at?.terminal)) focus(task.agents[0]);
+          if (agents.length && !agents.some((a) => a.address === at?.terminal)) focus(agents[0]);
           cx.notify();
         }))
         .child(h_flex().h(22).gap(4).items_center()
@@ -1790,8 +1806,8 @@ export default class Tasks extends View {
           // the count's chevron is what folds a parent's children.
           .child(markBox(task)))
         .child(h_flex().pl(22).gap(8).items_center().text_size(11.5).text_color(t.dim)
-          .children(hostsOf(task.agents).map((name) => host(name, task.key)))
-          .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(task.agents.map((a) => a.machine ? `${a.label} (on ${a.machine})` : a.label).join(", ") || who).child(who))
+          .children(hostsOf(agents).map((name) => host(name, task.key)))
+          .child(div().id(`who-${task.key}`).flex_1().min_w(0).truncate().tooltip(agents.map((a) => a.machine ? `${a.label} (on ${a.machine})` : a.label).join(", ") || who).child(who))
           .when(status === "blocked" || status === "done", (el) => el.child(div().flex_none().text_color(t[status]).child(AGENT[status])))
           .when(task.stage === "offline", (el) => el.child(div().flex_none().child(`${task.agents[0].machine} is offline`)))
           .when(Boolean(pri), (el) => el.child(div().flex_none().text_color(t[pri[1]]).child(pri[0])))
@@ -1891,7 +1907,8 @@ export default class Tasks extends View {
     const sumSaid = said && !noteSaid && !upSaid && !moveSaid && !rowSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
     const out = this.leftOut[task.key] ?? [];
-    const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
+    const depth = loadFilters().depth, agents = shownAgents(task, depth), gone = shownClosed(task, depth);
+    const reads = agents.filter((a) => readable(a) && !out.includes(a.address));
     const toggleRead = (a) => {
       const next = out.includes(a.address) ? out.filter((x) => x !== a.address) : [...out, a.address];
       const keys = new Set(tasks.map((x) => x.key));
@@ -1942,16 +1959,16 @@ export default class Tasks extends View {
 
     // With one agent, linking it to a task is offered in the heading; with several, by a right click on one.
     const start = [
-      ...(task.agents.length === 1 ? [action("link", "Link to task…", () => linkTo(task.agents[0]))] : []),
-      ...(!item && task.agents.length ? [action("create", "Create ticket…", () => createTicket(createFor(task)))] : []),
+      ...(agents.length === 1 ? [action("link", "Link to task…", () => linkTo(agents[0]))] : []),
+      ...(!item && agents.length ? [action("create", "Create ticket…", () => createTicket(createFor(task)))] : []),
       ...(!item ? [] : [ui.starting.has(task.key) ? action("starting", "starting…", null)
         : action("start", task.agents.length ? "Start another" : "Start work", () => openOverlay({ mod: "cc-start", kind: "dialog", width: 600, props: { item } }))]),
     ];
     // With several agents, the one of the pane you are in (else of the tab you are in) is marked as the list marks
     // the active task.
-    const mine = task.agents.length > 1 && (task.agents.find((a) => a.address === ui.at?.terminal) ?? task.agents.find((a) => a.tab === ui.at?.tab));
+    const mine = agents.length > 1 && (agents.find((a) => a.address === ui.at?.terminal) ?? agents.find((a) => a.tab === ui.at?.tab));
     // Two lines: the agent and how it is doing, then its space, its branch and what its checkout says.
-    const agentRows = task.agents.map((a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer()
+    const agentRows = agents.map((a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer()
       .when(a === mine, (el) => el.bg(t.selected)).when(a !== mine, (el) => el.hover((st) => st.bg(t.hover)))
       .on_click(click((_e, cx) => ui.go(a, cx))).on_mouse_down("right", click((_e, cx) => { cx.stop_propagation(); linkTo(a); }))
       .tooltip([a.label, placeOf(a), a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
@@ -1982,7 +1999,6 @@ export default class Tasks extends View {
           }))
           .child(this.copied === a.address ? "copied" : a.address))));
     // A closed agent stays where it worked: greyed, with what it was, a click starting it again in its folder.
-    const gone = task.closed ?? [];
     const closedRow = (a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer().opacity(0.55)
       .hover((st) => st.opacity(1).bg(t.hover))
       .on_click(click((_e, cx) => { cx.stop_propagation(); this.resume(cx, a); }))
@@ -2107,7 +2123,8 @@ export default class Tasks extends View {
           .child(div().flex_1().min_w(0).truncate().child(child.title))
           .when(child.agents.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${child.agents.length} agent${child.agents.length === 1 ? "" : "s"}`)))
           .when(Boolean(child.item), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(label(child.item))))), true)))
-      .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
+      .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint(task.agents.length || (task.closed ?? []).length
+        ? "All its agents are hidden by the agent depth filter." : "No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
         n ? [...(sec.open ? [action("notes", docs ? "Open in Linear" : "Open notes", (cx) => this.openNotes(cx, n))] : []),
           // The ticket's document, moved from the project document the rule this change replaces named to the one its
@@ -2149,14 +2166,14 @@ export default class Tasks extends View {
             github: n.github, on: n.machine,
             // Notes kept in a Linear document are read when the summary is written, not taken from what the panel shows.
             ...(docs ? { doc: n.doc } : {}) },
-            title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: task.agents.map((a) => a.address),
+            title: task.title, branch: n.agent.branch, ai: shared("cc.settings")?.ai?.summary, present: agents.map((a) => a.address),
             agents: reads.map((a) => ({ key: a.address, label: a.label, agent: a.app, cwd: a.cwd, terminal: terminalId(a), on: a.machine, branch: a.branch })) }, 480_000)),
           ...(s ? [action("clear", "Clear", busy ? null : (cx) => this.script(cx, n, "clear", clearArgs(n)))] : [])] : [],
         [
           // With several agents, which transcripts Summarize reads: all it can, until you leave some out.
-          ...(n && task.agents.length > 1 ? [h_flex().pb(4).gap(5).flex_wrap().items_center().text_size(11.5)
+          ...(n && agents.length > 1 ? [h_flex().pb(4).gap(5).flex_wrap().items_center().text_size(11.5)
             .child(div().flex_none().text_color(t.dim).child("Reads"))
-            .children(task.agents.map((a) => {
+            .children(agents.map((a) => {
               const can = readable(a), on = reads.includes(a);
               return div().id(`reads-${task.key}-${a.address}`).flex_none().max_w(170).truncate().px(7).py(1).rounded(5).border_1()
                 .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
@@ -2169,8 +2186,8 @@ export default class Tasks extends View {
           ...(sumSaid ? [div().text_size(11.5).text_color(sumSaid.error ? t.blocked : t.dim).child(sumSaid.text)] : []),
           ...(!s ? (sumSaid ? [] : [hint(!n ? "No agent to summarize."
             : !canSum ? "A summary is kept beside the repo's notes: this agent is in no git repo."
-            : reads.length ? `Summarize reads ${task.agents.length > 1 ? "the chosen agents' transcripts" : "the agent's transcript"}: goal, plan, decisions, what's not done.`
-            : task.agents.some(readable) ? "Choose an agent to read." : "Summarize reads Claude Code and pi transcripts only.")]) : [
+            : reads.length ? `Summarize reads ${agents.length > 1 ? "the chosen agents' transcripts" : "the agent's transcript"}: goal, plan, decisions, what's not done.`
+            : agents.some(readable) ? "Choose an agent to read." : "Summarize reads Claude Code and pi transcripts only.")]) : [
             ...(s.agents?.length > 1 ? [div().text_size(11).text_color(t.dim).child(`From ${s.agents.map((x) => x.label).join(", ")}`)] : []),
             sub("GOAL"), div().text_size(12).child(s.goal),
             ...(s.steps?.length ? [sub("PLAN"), ...s.steps.map((st) => h_flex().gap(7).items_start().text_size(12)

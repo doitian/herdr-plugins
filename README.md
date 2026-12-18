@@ -325,9 +325,11 @@ its own. An agent whose task was its own tab goes with that tab.
 
 The **Filter** menu beside the search box narrows the list, one group of checkboxes per filter: **Source** (Linear,
 Jira, GitHub — issues, reviews, and agents whose branch has a PR — or No task, for agents with neither an issue nor
-a PR), **Priority** (High+, the Urgent and High tickets, or Starred) and **Machine** (this computer, or any other
-computer its agents run on). A group takes any number of its options, and its first row ("Any source" and the like)
-clears it; ticking one leaves the menu open, so the options that go together are taken in one go. The button is
+a PR), **Priority** (High+, the Urgent and High tickets, or Starred), **Machine** (this computer, or any other
+computer its agents run on) and **Agent depth** (All, Roots, or 2 Levels: one choice, hiding child or grandchild
+agents from every task while the tasks stay listed; an agent's own task goes only once no agent is left to show). A group takes any number of
+its options, and its first row ("Any source" and the like) clears it; ticking one leaves the menu open, so the
+options that go together are taken in one go. The button is
 filled while it narrows the list and says how many options it takes; **Clear** takes them all off, and empties the
 search box with them, so the list comes back to everything they leave. With none set, everything shows, and a source
 turned off in settings isn't offered. The groups narrow together, and a family shows together: a parent with the

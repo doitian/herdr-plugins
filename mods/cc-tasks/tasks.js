@@ -69,14 +69,27 @@ export function onBranch(item, branch, slugs) {
 // What the filters go by. An agent that is its own task counts as GitHub's once its branch has a PR; "none" is an
 // agent with neither an issue nor a PR.
 export const FILTERS = [["linear", "Linear"], ["jira", "Jira"], ["github", "GitHub"], ["none", "No task"]];
+export const DEPTHS = [["all", "All"], ["roots", "Roots"], ["2", "2 Levels"]];
+export const DEFAULT_DEPTH = "all";
+export const depthLimit = (depth) => (depth === "roots" ? 0 : depth === "2" ? 1 : Infinity);
+export const agentDepth = (a) => (Number.isInteger(a?.depth) ? a.depth : 0);
+// The agents and closed agents a depth filter leaves shown; a task with a tracker item is kept even when all its agents
+// are hidden, while an agent's own task goes once it has no agent left to show.
+export const shownAgents = (task, depth = DEFAULT_DEPTH) => depth && depth !== DEFAULT_DEPTH
+  ? (task.agents ?? []).filter((a) => agentDepth(a) <= depthLimit(depth)) : (task.agents ?? []);
+export const shownClosed = (task, depth = DEFAULT_DEPTH) => depth && depth !== DEFAULT_DEPTH
+  ? (task.closed ?? []).filter((a) => agentDepth(a) <= depthLimit(depth)) : (task.closed ?? []);
+export const keptAtDepth = (task, depth = DEFAULT_DEPTH) => sourceOf(task) !== "none"
+  || shownAgents(task, depth).length > 0 || shownClosed(task, depth).length > 0;
 export const sourceOf = (task) => task.item ? (task.item.provider === "review" ? "github" : task.item.provider) : task.pr ? "github" : "none";
 // The High+ priority: Urgent and High as the trackers number them, on an issue (not an agent's own task).
 export const highPriority = (task) => Boolean(task.item && task.item.priority > 0 && task.item.priority <= 2);
 // Whether a task runs on a machine: its name as Herdr gives it, or "this" for this computer. A closed agent says
 // nothing of it now.
 export const onMachine = (task, machine) => task.agents.some((a) => (a.machine ?? "this") === machine);
-// Whether the list's filters narrow it: any of the three groups set.
-export const hasFilters = (filters) => Boolean(filters.source.length || filters.priority.length || filters.machine.length);
+// Whether the list's filters narrow it: any of the groups set.
+export const hasFilters = (filters) => Boolean(filters?.source?.length || filters?.priority?.length || filters?.machine?.length
+  || (filters?.depth && filters.depth !== DEFAULT_DEPTH));
 // Whether the filter line has anything for its Clear to take off: a filter set, or text in the search box beside it.
 export const anythingToClear = (filters, search) => hasFilters(filters) || Boolean(search);
 
@@ -222,6 +235,14 @@ const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0
 // manual stages, as manualStages returns them. holdHours: how long a stage chosen by hand holds a task with no agent.
 export function buildTasks(data, live) {
   const gh = data.github ?? {};
+  const parentOf = new Map(Object.entries(live.parents ?? {}));
+  for (const a of live.agents ?? []) if (a.parent && !parentOf.has(a.address)) parentOf.set(a.address, a.parent);
+  const terminalDepth = (address) => {
+    let n = 0, seen = new Set([address]), parent = parentOf.get(address);
+    while (parent && !seen.has(parent)) { seen.add(parent); n++; parent = parentOf.get(parent); }
+    return n;
+  };
+  const depthOf = (a) => (Number.isInteger(a?.depth) ? a.depth : terminalDepth(a.address));
   // A task put in a stage the settings no longer have is in the first one.
   const manual = manualStages(data.stages).map((s) => s.id);
   // The tasks you starred, which lead their stage.
@@ -265,7 +286,8 @@ export function buildTasks(data, live) {
     const repo = pane?.cwd ? data.repos?.[repoKey(pane.cwd, space.machine)] ?? null : null;
     // What cc-sync last read of its checkout: uncommitted files, and how far its branch is from its upstream.
     const git = pane?.cwd ? data.git?.[repoKey(pane.cwd, space.machine)] ?? null : null;
-    const agent = { address: a.address, status: a.status, since: a.since ?? null, app: a.app ?? a.program?.key, program: a.program?.name,
+    const depthNow = depthOf(a);
+    const agent = { address: a.address, depth: depthNow, status: a.status, since: a.since ?? null, app: a.app ?? a.program?.key, program: a.program?.name,
       programKey: a.program?.key ?? a.app ?? null, icon: a.program?.icon ?? null, tint: a.program?.tint ?? true,
       space: space.id, spaceName: space.name, tab: tab.id, tabName: tab.name, machine: space.machine ?? null,
       offline: Boolean(space.machine) && (live.offline ?? []).includes(space.machine),
@@ -291,7 +313,7 @@ export function buildTasks(data, live) {
     const task = (closed.link && tasks.find((t) => named(t.item, closed.link)))
       || (closed.link === "none" ? null : tasks.find((t) => onBranch(t.item, closed.branch, closed.repo?.slugs)))
       || (closed.tab ? own.get(closed.tab) : null);
-    if (task) (task.closed ??= []).push({ ...closed, closed: true });
+    if (task) (task.closed ??= []).push({ ...closed, closed: true, depth: depthOf(closed) });
   }
 
   const all = [...tasks, ...own.values()].map((task) => {

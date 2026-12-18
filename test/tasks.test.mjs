@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
+import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, shownAgents, shownClosed, keptAtDepth, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 import { notesCacheId, notesLookupOwns } from "../mods/cc-tasks/files.js";
 
@@ -491,6 +491,33 @@ test("filters count as set while any group has an option in it, so Clear has som
   assert.equal(hasFilters({ ...none, source: ["linear"] }), true);
   assert.equal(hasFilters({ ...none, priority: ["high"] }), true);
   assert.equal(hasFilters({ ...none, machine: ["this"] }), true);
+  assert.equal(hasFilters({ ...none, depth: "all" }), false);
+  assert.equal(hasFilters({ ...none, depth: "roots" }), true);
+});
+
+test("agent depth hides child and grandchild agents from display, keeping the tasks and their stages", () => {
+  const l = live(["idle", "a-1-x"], ["idle", "main"], ["idle", "main"], ["idle", "main"], ["idle", "a-1-x"]);
+  // t2 is t1's child in the same tab, t3 is t2's child in its own tab, t4 is t1's child on issue A-1's branch.
+  l.panes[2].tab = "tab1";
+  l.agents[2].tab = "tab1";
+  l.parents = { t2: "t1", t3: "t2", t4: "t1" };
+  const data = { linear: { issues: [linear("A-1")] }, repos: repos(5) };
+  const tasks = buildTasks(data, l);
+  const byKey = Object.fromEntries(tasks.map((t) => [t.key, t]));
+  assert.deepEqual(tasks.map((t) => t.key), ["linear:A-1", "tab:tab1", "tab:tab3"]);
+  assert.deepEqual(tasks.map((t) => t.agents.map((a) => a.depth)), [[0, 1], [0, 1], [2]]);
+  const shows = (depth) => Object.fromEntries(tasks.map((t) => [t.key, shownAgents(t, depth).map((a) => a.address)]));
+  assert.deepEqual(shows("roots"), { "linear:A-1": ["t0"], "tab:tab1": ["t1"], "tab:tab3": [] });
+  assert.deepEqual(shows("2"), { "linear:A-1": ["t0", "t4"], "tab:tab1": ["t1", "t2"], "tab:tab3": [] });
+  assert.deepEqual(shows("all"), { "linear:A-1": ["t0", "t4"], "tab:tab1": ["t1", "t2"], "tab:tab3": ["t3"] });
+  assert.deepEqual(tasks.map((t) => [t.key, keptAtDepth(t, "roots"), keptAtDepth(t, "2")]),
+    [["linear:A-1", true, true], ["tab:tab1", true, true], ["tab:tab3", false, false]]);
+  // A tracker task whose only agent is hidden keeps its stage and its task.
+  const lk = live(["working", "a-2-x"]);
+  lk.parents = { t0: "parent" };
+  const [child] = buildTasks({ linear: { issues: [linear("A-2")] }, repos: repos(1) }, lk);
+  assert.deepEqual([child.stage, child.agents.map((a) => a.depth), shownAgents(child, "roots"), keptAtDepth(child, "roots")],
+    ["progress", [1], [], true]);
 });
 
 test("Clear has something to take off with a filter or a search, and nothing with neither", () => {
