@@ -154,7 +154,10 @@ a summary of its agent's work.
   still offers — so neither a scan that lists other repos in between nor another machine becoming ready moves it; if
   that repo or its machine is there no longer, the second step says so (and a Start press says to go Back), Start is
   disabled until you go Back and pick again, and Back keeps the pick and the filter as they were. The second is who does
-  it: AGENT (the agents installed on that host, then Shell; Claude Code has no mode control, it always starts in Auto
+  it: AGENT (the agents installed on that host, less the new-tab menu's apps and a program retired from the menus, so an
+  installed tuicr is not offered; a shell alone when retirement took the host's last one, never a command that host says
+  it hasn't got, and this computer's list when the host had none of its own to begin with), then Shell as the last row;
+  Claude Code has no mode control, it always starts in Auto
   mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh | Max
   (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
   remembered); a Model field and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`,
