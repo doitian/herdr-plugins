@@ -305,3 +305,27 @@ test("--check doesn't report a missing mod as off screen, nor suggest a layout t
     assert.match(said, /cc-sync: installed but not on screen — the window is on the main layout, which has no work-bottom block for it; the command-center layout can't be shown until cc-tasks is installed/);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });
+
+// A custom layout may rename the Tasks column into more than one block. With no block carrying the installed layout's
+// id, a visible same-role block counts even when a hidden copy is listed before it.
+test("a renamed visible Tasks column is not reported because a hidden same-role copy comes first", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    for (const hiddenFirst of [true, false]) {
+      const layout = JSON.parse(readFileSync(join(root, "layouts", "command-center.json"), "utf8"));
+      letEdit(layout, (n) => {
+        if (n.id !== "tasks") return;
+        const body = n.children.find((c) => c.id === "tasks-body");
+        const left = { ...body, id: "left-tasks", hidden: true };
+        const right = { ...body, id: "right-tasks" };
+        n.children = hiddenFirst ? [left, right] : [right, left];
+      });
+      writeFileSync(join(app, "layouts", "custom.json"), JSON.stringify(layout, null, 2) + "\n");
+      windowShows(app, { layout: "custom", errors: [] });
+      const { said, status } = check(app);
+      assert.equal(status, 0, said);
+      assert.deepEqual(windowLines(said), [], hiddenFirst ? "hidden copy first" : "visible copy first");
+    }
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});

@@ -720,7 +720,8 @@ function windowNote() {
       let missing = null, hiddenBy = null;
       for (const want of expected) {
         const sameRole = own.filter((b) => Boolean(b.button) === Boolean(want.button));
-        const found = sameRole.find((b) => b.id === want.id) ?? sameRole[0];
+        // The expected id wins; with no block of that id, a visible same-role block beats a hidden copy listed first.
+        const found = sameRole.find((b) => b.id === want.id) ?? sameRole.find((b) => !b.hiddenBy) ?? sameRole[0];
         if (!found) { missing = want; break; }
         if (found.hiddenBy) { hiddenBy = found.hiddenBy; break; }
       }
