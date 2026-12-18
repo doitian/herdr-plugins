@@ -542,15 +542,19 @@ or a document the API key can't see, and Linear being unreachable. Turning the s
 it holds notes the document does not; a task whose document is not there yet offers **Upload**, which makes it from that
 file — and turns them off: the panel reads documents from then on. Turning it off reads
 the files again, and the documents stay in Linear. While its notes file is still there — or the section a space's old file
-kept for the terminal — and Linear has no document for those notes yet, the Notes section offers **Upload** and nothing
-else that could make the document: those notes are the only copy, and Upload sends them into the document, appended to
-the end of one that appeared meanwhile, and into a new one where the hierarchy above puts it when Linear has none. Once a
-document exists, Upload is gone: the file is that document's cache, written in Linear and refreshed from it, so the
-section offers **Open in Linear** instead and says the file is the cache. A cache file holds nothing to send; notes
-written in it while a document exists are kept, said in the section, and put into the document in Linear, after which
-the next read keeps the file as its cache again. An upload brings the file up to the whole document it went into, and a
-draft in a space's old file is carried into a file of its own, which is the document's cache from then on; a read does
-not make that file over the draft before it is sent, and text saved into that draft while the upload runs leaves the
+kept for the terminal — and a read has found that Linear has no document for those notes yet, the Notes section offers
+**Upload** and nothing else that could make the document: those notes are the only copy, and Upload sends them into the
+document, appended to the end of one that appeared meanwhile, and into a new one where the hierarchy above puts it when
+Linear has none. Nothing says Linear has none until a read says so: before the first answer, and after one that failed
+without an answer, the section offers **Open in Linear** and no Upload, so a file beside a document that is already
+there is never offered one a slower answer would take away. Once a document exists, Upload is gone: the file is that
+document's cache, written in Linear and refreshed from it, so the section offers **Open in Linear** instead and says the
+file is the cache. A cache file holds nothing to send; notes written in it while a document exists are kept, shown as
+they are, and put into the document in Linear, after which the next read keeps the file as its cache again. An upload
+brings the file up to the whole document it went into, and a draft in a space's old file is carried into a file of its
+own, which is the document's cache from then on; until the draft is sent a read shows it as the notes it is, rather than
+making the file over it, and once the document ends with the draft the file is made from the document — a draft put into
+Linear by hand is taken up the same way. Text saved into that draft while the upload runs leaves the
 newer text as the source. The title line a whole notes file opens with is not sent, since the
 document is titled already, and neither are the blank lines at either end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes, and it
 is sent as it was written, an indented code block's own spaces and a last line's hard break included. A file holding

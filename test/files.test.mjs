@@ -23,7 +23,7 @@ test("an unmarked GitHub file is told apart by its title line before Linear answ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesActions, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, markOfCache } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -284,11 +284,12 @@ test("the Notes row offers to make the document while Linear has none, and names
   assert.deepEqual(notesRow(NOTE, null, { documents: false }), { value: "/Users/me/repo/.agents/tasks/SC-15153.md", makes: false });
 });
 
-// The Notes section's two ways into Linear: Upload sends the file's notes into the task's document, and is offered
-// while Linear has no document for them and only then — once one exists the file is its cache, and the notes are written
-// in Linear. Before the read answers, the mark beside the file is what is known: a file that is a cache does not flash
-// Upload while a slow read runs, and a file that is not one is offered it without waiting for Linear.
-test("the Notes section offers Upload only while Linear has no document for the notes", () => {
+// The Notes section's two ways into Linear: Upload sends the file's notes into the task's document, and is offered once
+// a read has found that Linear has no document for them, and only then — once one exists the file is its cache, and the
+// notes are written in Linear. Absence is never assumed: before the read answers, and after one that failed without an
+// answer, the section offers Open in Linear and no Upload, so a file beside a document that is already there is never
+// offered one a slower answer would take away.
+test("the Notes section offers Upload only once a read finds no document for the notes", () => {
   const body = "# SOL-12: Revoke sessions\n\nmine\n";
   // No document in Linear, and a file to send: Upload alone, with no Open in Linear to make an empty document the file
   // would then have to fill.
@@ -297,33 +298,12 @@ test("the Notes section offers Upload only while Linear has no document for the 
   assert.deepEqual(notesActions({ documents: true, body: "", missing: true }), { open: true, upload: false });
   // The document exists: the file is its cache, and neither the file nor Open in Linear is an Upload.
   assert.deepEqual(notesActions({ documents: true, body, missing: false }), { open: true, upload: false });
-  // Not read yet: the mark says whether the file is already the document's cache, which is what decides it, so a cache
-  // never flashes an Upload and a file that is no cache does not wait for Linear to be offered one.
-  assert.deepEqual(notesActions({ documents: true, body }), { open: true, upload: true });
-  assert.deepEqual(notesActions({ documents: true, body, cached: true }), { open: true, upload: false });
-  // A read that failed after a document was found keeps saying so; one that failed having never answered falls back to
-  // the mark, which is all there is to know.
-  assert.deepEqual(notesActions({ documents: true, body, missing: false, cached: false }), { open: true, upload: false });
+  // Not read yet — the panel's first paint, and a lookup that failed before it ever answered: nothing says Linear has no
+  // document, so no Upload is offered on a guess.
+  assert.deepEqual(notesActions({ documents: true, body }), { open: true, upload: false });
+  assert.deepEqual(notesActions({ documents: true, body, missing: null }), { open: true, upload: false });
   // Notes kept in files are no documents' notes: no Upload, and Open notes as it always was.
   assert.deepEqual(notesActions({ body, missing: true }), { open: true, upload: false });
-});
-
-// The mark beside a notes file says whether the file is its document's cache: a mark that names a document, this notes'
-// own, no claim, and the file still exactly what that read or upload put there. Anything else may hold notes the
-// document does not have.
-test("the mark beside the file says whether it is its document's cache", () => {
-  const text = "# SOL-12: Revoke sessions\n\nwhat I wrote\n", id = "SOL:document:Solopreneur/SOL-12";
-  const mark = { id: "d2", updatedAt: "2026-01-01T00:00:02.000Z", content: "what I wrote", text, lookup: id };
-  assert.ok(markOfCache(mark, text, id));
-  assert.ok(markOfCache({ ...mark, lookup: undefined }, text, id));
-  // Written in since: the file the mark was made for is not the file there now.
-  assert.ok(!markOfCache(mark, `${text}\nmine too\n`, id));
-  // No mark, another notes' mark, a claim's, a mark with no document, and no file at all are no cache either.
-  assert.ok(!markOfCache(null, text, id));
-  assert.ok(!markOfCache(mark, text, "SOL:document:Solopreneur/SOL-13"));
-  assert.ok(!markOfCache({ lookup: id, claim: true, text }, text, id));
-  assert.ok(!markOfCache({ text }, text, id));
-  assert.ok(!markOfCache(mark, null, id));
 });
 
 // What a `notes` answer means, decided once for the two views that complete one: the panel at the Properties row, and
@@ -350,13 +330,17 @@ test("an upload's answer is the document and what became of the notes, or the fa
   const DOC = { id: "d2", title: "SOL-12", url: "https://linear.app/x/document/sol-12-d2" };
   // The document the notes were sent into, and that the file is its cache from then on — which is why the section stops
   // offering Upload — or nothing to send, or the failure.
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true } }),
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true, cached: true } }),
     { doc: DOC, sent: true, text: "Uploaded into Linear: the file is the document's cache now.", error: null });
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already" } }),
+  // Written into Linear, but the cache was not published: a file or draft saved while the upload ran is kept as the
+  // user wrote it, and the words say what Linear got and what the file is, apart.
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: true, cached: false } }),
+    { doc: DOC, sent: false, text: "Uploaded into Linear. The file was written in since the upload read it: it is kept as yours, and is not marked as the document's cache.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "already", cached: true } }),
     { doc: DOC, sent: true, text: "The document already ends with these notes: nothing to upload.", error: null });
   // A file that was already the document's cache is no upload, and nothing says it holds notes the document lacks.
-  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "cached" } }),
-    { doc: DOC, sent: false, text: "This file is the document's own cache, with no notes of yours in it since: nothing to upload.", error: null });
+  assert.deepEqual(uploadAnswer({ answer: { doc: DOC, added: false, why: "cached", cached: true } }),
+    { doc: DOC, sent: true, text: "This file is the document's own cache, with no notes of yours in it since: nothing to upload.", error: null });
   assert.deepEqual(uploadAnswer({ answer: { doc: null, added: false, why: "empty" } }),
     { doc: null, sent: false, text: "Nothing to upload: the notes file is empty.", error: null });
   assert.deepEqual(uploadAnswer({ answer: null, error: "Linear answered 502" }), { doc: null, text: "Linear answered 502", error: "Linear answered 502" });
