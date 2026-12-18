@@ -24,15 +24,15 @@ test("tuicr installed beside another agent is not one Start offers", () => {
   assert.deepEqual(keys(agentRows(reported, new Set(["lazygit"]))), ["claude"]);
 });
 
-// The host says it hasn't got Claude Code, so Start must not queue it: with nothing left to start but a shell, the shell
-// is the agent picked, whether or not the panel remembers a choice.
-test("a host whose only agent was retired starts on Shell, not on a command it hasn't got", () => {
+// The host says it hasn't got Claude Code, and retirement sent its only remaining agent away: the shell is what is left
+// to start, so it is the agent picked, whether or not the panel remembers a choice.
+test("a host whose last agent was retired starts on Shell, not on a command it hasn't got", () => {
   const only = [program("tuicr")];
   assert.deepEqual(plan(only).agents, [SHELL]);
   assert.equal(plan(only).key, "shell");
   assert.equal(plan(only, "tuicr").key, "shell");
   assert.equal(plan(only, "claude").key, "shell");
-  // The same when what it has installed is the new-tab menu's apps.
+  // The same when the other programs it has installed are the new-tab menu's apps.
   assert.deepEqual(plan([program("tuicr"), program("nvim")], "claude", new Set(["nvim"])).agents, [SHELL]);
 });
 
@@ -51,6 +51,20 @@ test("a failed ask, or a host with nothing installed, has no plan of its own", (
   assert.equal(plan(null), null);
   assert.equal(plan([]), null);
   assert.equal(plan([program("claude", false), program("tuicr", false)]), null);
+});
+
+// A report whose only installed programs are the new-tab menu's apps had nothing Start could start before retirement
+// either, so retiring leaves it as it was: the host's own list is no use and Start falls back to this computer's — the
+// remote host with Lazygit alone, and this computer with Claude Code and Codex, still shows those with Claude Code
+// picked.
+test("an app-only report is no reason to change what Start falls back to", () => {
+  const apps = new Set(["lazygit"]);
+  assert.equal(plan([program("lazygit")], "claude", apps), null);
+  assert.equal(plan([program("lazygit"), program("tuicr", false)], "claude", apps), null);
+  const local = plan([program("claude"), program("codex")]);
+  assert.deepEqual(keys(local.agents), ["claude", "codex", "shell"]);
+  assert.equal(local.key, "claude");
+  assert.equal(plan([program("claude"), program("codex")], "codex").key, "codex");
 });
 
 test("the new-tab menu's apps are not agents", () => {

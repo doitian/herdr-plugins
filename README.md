@@ -469,8 +469,10 @@ computer's own settings and state. The files never shrink: a choice for a task t
   says to go Back, and Back keeps your pick and the filter;
 - the agent: any agent Herdr knows is installed on that host, or a shell — not the new-tab menu's apps, which the
   installer gives `programs.json` entries too, and not a program retired from the menus, so an installed tuicr is absent
-  however `programs.json` still lists it; a host left with no agent of its own offers the shell alone, rather than
-  starting Claude Code on a machine that says it hasn't got it (`mods/cc-start/agents.js`);
+  however `programs.json` still lists it. A host that answered with agents, the last of which that retirement took away,
+  offers the shell alone rather than starting Claude Code on a machine that says it hasn't got it; one that had none of
+  its own before — no answer, nothing installed, only the new-tab menu's apps — keeps this computer's list as before
+  (`mods/cc-start/agents.js`);
 - the model: typed, or one of the models listed for that agent in settings' `models` (Claude Code's `fable`,
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.
   The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
