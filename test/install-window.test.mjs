@@ -5,6 +5,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 import { POSIX, appHome, install, installFailing, windowShows } from "./install-home.mjs";
 
@@ -14,17 +16,45 @@ const SWITCH = process.platform === "darwin" ? "cmd-shift-l" : "ctrl-shift-l";
 const windowLines = (said) => said.split("\n").filter((line) => line.startsWith("  window:"));
 const only = { skip: !POSIX };
 
-const NAMED = `  window: on the main layout, so the Tasks pane isn't on screen; ${SWITCH} switches to command-center, or install with --switch`;
+const NAMED = (mod) => `  window: ${mod}: installed but not on screen — the window is on the main layout; ${SWITCH} switches to command-center, or install with --switch`;
+// The mods the installed layout puts on screen: the Tasks column and its tab-row button are one mod, so both are named once.
+const PLACED = ["cc-tasks", "cc-sync"];
 
-test("a window on another layout is named, with the key that switches it", only, () => {
+// A click that hid a block is saved in the shown layout's state and survives restarts: the pane is gone with no error.
+const HIDDEN = (app, nodes) => {
+  mkdirSync(join(app, "layouts", ".state"), { recursive: true });
+  writeFileSync(join(app, "layouts", ".state", "command-center.json"), JSON.stringify({ nodes }) + "\n");
+};
+
+test("a window on another layout names every mod it keeps off screen", only, () => {
   // Errors not supplied at all is the shape too: nothing failed to load is nothing to say.
   for (const status of [{ layout: "main", errors: [] }, { layout: "main" }]) {
     const app = appHome(SETTINGS);
     windowShows(app, status);
     const installed = install(app);
     assert.equal(installed.status, 0);
-    assert.deepEqual(windowLines(installed.said), [NAMED]);
+    assert.deepEqual(windowLines(installed.said), PLACED.map(NAMED));
   }
+});
+
+// With the layout shown, the window is right and the pane can still be gone: its block was hidden by a click.
+test("a block a click hid is named, with the command that shows it again", only, () => {
+  const app = appHome(SETTINGS);
+  windowShows(app, { layout: "command-center", errors: [] });
+  HIDDEN(app, { tasks: { hidden: true } });
+  const { said, status } = install(app);
+  assert.equal(status, 0);
+  assert.deepEqual(windowLines(said), ["  window: cc-tasks: installed but not on screen — the tasks block is hidden in the command-center layout; herdr-app do layout.show '{\"id\":\"tasks\"}' shows it"]);
+});
+
+// The button in the tab row is the same mod: hiding it alone leaves the pane, so it is nothing to say.
+test("hiding the Tasks button alone says nothing: the pane is still on screen", only, () => {
+  const app = appHome(SETTINGS);
+  windowShows(app, { layout: "command-center", errors: [] });
+  HIDDEN(app, { "tasks-button": { hidden: true } });
+  const { said, status } = install(app);
+  assert.equal(status, 0);
+  assert.deepEqual(windowLines(said), []);
 });
 
 // The layout the installer put there is the one to say nothing about, whatever else the app reports.

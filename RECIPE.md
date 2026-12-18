@@ -477,8 +477,12 @@ a summary of its agent's work.
 
 - The Tasks pane exists only while this layout is the one Herdr shows, and Herdr remembers the shown layout in
   `shared("layout")`: a window on another layout has no Tasks column and no Tasks button, which reads as a mod that
-  didn't load when it is nothing of the kind. `herdr-app status` says which layout is shown and lists a mod the app
-  couldn't load; `layout.switch` (⌘⇧L) brings this one back, and an install leaves the window's own choice alone.
+  didn't load when it is nothing of the kind. Herdr also drops the window to `main` with an empty `errors` list when a
+  layout it starts on has a block whose mod is gone — an update that replaces Herdr's mods can leave that gap — so
+  `layout: main, errors: []` is a fallback too, not proof nothing failed. The column can also be hidden by a click,
+  which is saved for the layout and survives restarts. `herdr-app status` says which layout is shown and lists a mod the
+  app couldn't load; the install names every mod it places that isn't on screen and why; `layout.switch` (⌘⇧L) brings
+  this one back, `layout.show {id}` a hidden block, and an install leaves the window's own choice alone.
 - A mod copy starts the first time its block shows. The fetcher and the job runner are in the strip, not the Tasks
   column, so hiding the column stops nothing.
 - A dialog's tasks die with it: work that must outlive Start runs in `cc-sync`, asked through shared state, and is
@@ -550,7 +554,8 @@ a summary of its agent's work.
 ## Done when
 
 - `node install.mjs` prints `ok` for `cc-start`, `cc-sync` and `cc-tasks`, and `herdr-app status` shows no errors and
-  names this layout as the one shown — the install says so itself when the window is showing another.
+  names this layout as the one shown — the install says so itself, with the reason, for every mod it places that isn't
+  on screen: the window on another layout, or its block hidden.
 - `node --test` passes.
 - `node scripts/preview.mjs` saves `.preview/preview.png` (the list: the active task highlighted In progress, two In
   review, one Ready, one Shipped, six To do) and `.preview/details.png` (ENG-412: its PR, two agents with the focused

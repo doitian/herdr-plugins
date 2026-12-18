@@ -404,14 +404,48 @@ else if (mods.includes(PICKER_MOD)) {
 // another layout looks exactly like a mod that didn't load. The app's own answer says which layout is shown, and which
 // mods failed to load; without a running window, or an answer that isn't `status`'s shape, there is nothing to say and
 // nothing changes. A failed install says nothing about the window either: it is not the one --switch would have used.
+//
+// A pane can also be gone with the right layout shown and nothing in `errors`: its block is hidden by a saved click
+// (`layouts/.state/<layout>.json`), which survives restarts. So every mod this installer places in the layout that isn't
+// on screen gets one line saying why — the window is on another layout, or its block is hidden — and what puts it back.
 const SWITCH_KEY = process.platform === "darwin" ? "cmd-shift-l" : "ctrl-shift-l";
+
+// The blocks of a layout that show one of `mine`, and whether each is drawn: a block is hidden when a click hid it or one
+// of the nodes it sits in (`nodes` is the shown layout's saved clicks, and `hiddenBy` the id that did it). cc-tasks'
+// tab-row button and its Tasks column are one mod, so a hidden column with the button still there is a pane that is gone.
+function blocksOf(layout, mine, nodes = {}) {
+  const seen = [];
+  const walk = (node, hiddenBy) => {
+    const hidden = hiddenBy ?? (nodes[node?.id]?.hidden === true ? String(node?.id ?? "") : null);
+    const mod = node?.content?.mod;
+    if (typeof mod === "string" && mine.has(mod)) seen.push({ id: String(node?.id ?? ""), mod, button: Boolean(node?.content?.props?.button), hiddenBy: hidden });
+    for (const child of node?.children ?? []) walk(child, hidden);
+  };
+  walk(layout, null);
+  return seen;
+}
+
 function windowNote() {
   let status;
   try { status = JSON.parse(herdr("status")); } catch { return; }
   const shown = status?.layout, errors = status?.errors;
   if (typeof shown !== "string" || !(errors === undefined || Array.isArray(errors))) return;
-  if (shown && shown !== LAYOUT) {
-    console.log(`  window: on the ${shown} layout, so the Tasks pane isn't on screen; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
+  let layout;
+  try { layout = JSON.parse(readFileSync(join(app, "layouts", `${LAYOUT}.json`), "utf8")); } catch { return; }
+  // The saved clicks the app keeps for the shown layout; what a click hid is not drawn and is not an error.
+  let nodes = {};
+  try { nodes = JSON.parse(readFileSync(join(app, "layouts", ".state", `${LAYOUT}.json`), "utf8"))?.nodes ?? {}; } catch { /* no clicks saved */ }
+  const placed = blocksOf(layout, new Set([...mods, ...(tabs ? [tabs] : [])]), nodes);
+  if (shown !== LAYOUT) {
+    for (const mod of new Set(placed.map((b) => b.mod)))
+      console.log(`  window: ${mod}: installed but not on screen — the window is on the ${shown} layout; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
+  } else {
+    for (const mod of new Set(placed.map((b) => b.mod))) {
+      const own = placed.filter((b) => b.mod === mod), panes = own.filter((b) => !b.button), shownOnes = panes.length ? panes : own;
+      if (shownOnes.some((b) => !b.hiddenBy)) continue;
+      const [block] = shownOnes;
+      console.log(`  window: ${mod}: installed but not on screen — the ${block.hiddenBy} block is hidden in the ${LAYOUT} layout; herdr-app do layout.show '{"id":"${block.hiddenBy}"}' shows it`);
+    }
   }
   for (const error of errors ?? []) {
     const [line] = String(error).split("\n");
