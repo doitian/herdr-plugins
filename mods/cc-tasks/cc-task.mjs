@@ -51,7 +51,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 const HOME = homedir();
@@ -293,31 +293,54 @@ function docWrite({ root, file, text = null, cache = null, owner = null, expecte
   ensureIgnored(root);
   // The check and the two writes are one publication: a lock beside the cache makes them indivisible on this host, so
   // no other process's cache can be checked and written between them. It is held for the two renames only.
-  const release = lockPublication(dir, file);
-  if (!release) return { ok: false, written: false, foreign: false };
+  const held = lockPublication(dir, file);
+  if (!held) return { ok: false, written: false, foreign: false };
+  // The token is checked again immediately before each rename: a holder whose lock was taken over — a mistaken
+  // takeover, a reused pid — publishes nothing rather than only its mark or only its body.
+  const lost = () => !held.holds();
   try {
     const now = { text: isFile(path) ? readFileSync(path, "utf8") : null, cache: readJson(mark) };
     if (owner) {
       const owns = (lookup) => ownsNotes(lookup, owner.id, owner.doc, owner.team);
       if (!mayPublish(now, expected ?? {}, owns)) return { ok: false, written: false, foreign: Boolean(now.cache?.lookup && !owns(now.cache.lookup)) };
     }
+    if (lost()) return { ok: false, written: false, foreign: false };
     if (text !== null) writeAside(path, text);
-    if (cache) writeAside(mark, `${JSON.stringify(cache)}\n`);
+    if (cache) {
+      if (lost()) return { ok: false, written: false, foreign: false };
+      writeAside(mark, `${JSON.stringify(cache)}\n`);
+    }
     return { ok: true, written: text !== null, foreign: false };
-  } finally { release(); }
+  } finally { held.release(); }
 }
 
-// One publisher at a time for a cache file, across processes on the host it is on: a lock made with `wx`, waited for a
-// little, and taken over from a process that died. `null` when it could not be had, which is no publication rather than
-// one over an unknown place. The lock carries no state and decides nothing about edits: it only keeps the ownership
-// check and the writes that follow it from being separated by another publisher.
+// One publisher at a time for a cache file, across processes on the host it is on: a lock made with `wx`, waited for,
+// and taken over only from a holder that is gone. The lock records the publisher's host, pid and a token for this
+// acquisition; a same-host pid that is alive is never dispossessed, however old the lock, and a lock that cannot say
+// whose it is (another host, an unreadable file) is taken over only when it is a minute old. `null` when it could not be
+// had, which is no publication rather than one over an unknown place. The lock carries no other state and decides
+// nothing about edits: it only keeps the ownership check and the writes that follow it from being separated by another
+// publisher.
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+};
+
 function lockPublication(dir, file) {
-  const lock = join(dir, ".doc", `${file}.lock`);
-  for (let attempt = 0; attempt < 500; attempt++) {
-    try { writeFileSync(lock, String(process.pid), { flag: "wx" }); return () => rmSync(lock, { force: true }); }
-    catch (e) {
+  const lock = join(dir, ".doc", `${file}.lock`), token = randomBytes(8).toString("hex"), host = hostname();
+  const mine = () => readJson(lock)?.token === token;
+  for (let attempt = 0; attempt < 3000; attempt++) {
+    try {
+      writeFileSync(lock, `${JSON.stringify({ host, pid: process.pid, token })}\n`, { flag: "wx" });
+      return { holds: mine, release: () => { if (mine()) rmSync(lock, { force: true }); } };
+    } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      try { if (Date.now() - statSync(lock).mtimeMs > 10_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      const held = readJson(lock);
+      // A holder that is here and alive keeps its lock whatever its age; one whose process is gone is taken over now.
+      if (held?.host === host && Number.isInteger(held.pid)) {
+        if (!alive(held.pid)) { rmSync(lock, { force: true }); continue; }
+      } else {
+        try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }

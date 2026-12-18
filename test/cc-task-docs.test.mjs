@@ -5,8 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { unmarkedKind } from "../mods/cc-tasks/files.js";
@@ -829,23 +829,6 @@ test("file mode does not open the old naming rule's file for another task", () =
 // The prompt's check has to read the notes where they are: a task whose file is on another machine must have that
 // machine's file classified, not an own file that happens to sit at the same path here, and not nothing because the
 // path is not here. A stub hc answers as `hc exec --on` does, reading the machine's checkout.
-const STUB_HC_WRITE = `#!/usr/bin/env node
-// Runs the real command from this mod's file (not the source on stdin), so the test can act on the file between the
-// read and the write the panel dispatches.
-const { spawnSync } = require("node:child_process");
-const { readFileSync, writeFileSync } = require("node:fs");
-readFileSync(0, "utf8"); // the source elsewhere sends is not run here
-const argv = process.argv.slice(2), at = argv.indexOf("--");
-const [node, flag, dash, cmd, json] = argv.slice(at + 1);
-if (cmd === "docwrite") {
-  writeFileSync(process.env.INJECT_PATH, process.env.INJECT_BODY);
-  writeFileSync(process.env.INJECT_MARK, process.env.INJECT_MARK_BODY);
-}
-const out = spawnSync(node, [process.env.CC_SCRIPT, cmd, json], { encoding: "utf8" });
-process.stdout.write(out.stdout || "");
-process.stderr.write(out.stderr || "");
-process.exit(out.status ?? 0);
-`;
 const STUB_HC = `#!/usr/bin/env node
 const { spawnSync } = require("node:child_process");
 const { readFileSync, writeFileSync } = require("node:fs");
@@ -1252,33 +1235,35 @@ test("a ticket whose provider is not known accepts the mark the listed view wrot
   });
 });
 
-// The publication itself refuses a place another task's cache has taken: the check runs in the same command as the
-// write, so a read that publishes into the gap cannot be overwritten. The fake hc runs the real docwrite here and
-// writes another task's pair first.
-test("a refresh whose publication finds another task's mark reports the file foreign", { skip: process.platform === "win32" ? "a shell hc stub" : false }, () => {
+// The publication itself refuses a place another task's cache has taken: a publication from elsewhere holds the cache
+// while the read is about to write, and the read finds that task's pair at the publication and reports the file foreign.
+test("a refresh whose publication finds another task's mark reports the file foreign", async () => {
   const state = { ...TEAM, documents: [
     { id: "d1", title: "SC", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
     { id: "d2", title: "SC-15490", content: "the notes\n\nfrom Linear\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
   ] };
-  const dir = mkdtempSync(join(tmpdir(), "cc-publish-"));
-  try {
-    const file = "SC-15490.md", path = join(dir, "repo", ".agents", "tasks", file), mark = join(dir, "repo", ".agents", "tasks", ".doc", `${file}.json`);
-    const stub = join(dir, "hc"), body = "# SC-15490\n\nB notes\n";
-    writeFileSync(stub, STUB_HC_WRITE, { mode: 0o755 });
-    withApp(LIN_DOCS, state, ({ ask }) => {
-      // A's cache is the document before it changed; B's pair takes the path at publication time.
-      wrote(join(dir, "repo"), file, "# SC-15490\n\nthe notes\n");
-      mkdirSync(join(dir, "repo", ".agents", "tasks", ".doc"), { recursive: true });
-      writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:jira:SC-15490" }));
-      const read = ask("docread", { doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" },
-        id: "SOL:notes:jira:SC-15490", root: join(dir, "repo"), file, heading: "SC-15490", on: "vps" });
-      assert.equal(read.code, 0, read.said);
-      assert.deepEqual([read.out.foreign, read.out.wrote, read.out.cacheError], [true, false, null]);
-      // B's body and mark are untouched.
-      assert.equal(readFileSync(path, "utf8"), body);
-      assert.deepEqual(JSON.parse(readFileSync(mark, "utf8")), { lookup: "SOL:notes:jira:SC-9999" });
-    }, { HC_BIN: stub, CC_SCRIPT: SCRIPT, INJECT_PATH: path, INJECT_BODY: body, INJECT_MARK: mark, INJECT_MARK_BODY: JSON.stringify({ lookup: "SOL:notes:jira:SC-9999" }) });
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  await withApp(LIN_DOCS, state, async ({ askAsync, root }) => {
+    const file = "SC-15490.md", path = join(root, ".agents", "tasks", file),
+      mark = join(root, ".agents", "tasks", ".doc", `${file}.json`), lock = join(root, ".agents", "tasks", ".doc", `${file}.lock`);
+    // A's cache is the document before it changed; another publication holds the cache while A publishes.
+    wrote(root, file, "# SC-15490\n\nthe notes\n");
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:jira:SC-15490" }));
+    writeFileSync(lock, `${JSON.stringify({ host: hostname(), pid: process.pid, token: "elsewhere" })}\n`);
+    const pending = askAsync("docread", { doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" },
+      id: "SOL:notes:jira:SC-15490", root, file, heading: "SC-15490", on: null });
+    await new Promise((r) => setTimeout(r, 500));
+    // While it waits for the publication, another task's read writes its pair; then the holder lets go.
+    writeFileSync(path, "# SC-15490\n\nB notes\n");
+    writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:jira:SC-9999" }));
+    rmSync(lock, { force: true });
+    const read = await pending;
+    assert.equal(read.code, 0, read.said);
+    assert.deepEqual([read.out.foreign, read.out.wrote, read.out.cacheError], [true, false, null]);
+    // The other task's body and mark are untouched.
+    assert.equal(readFileSync(path, "utf8"), "# SC-15490\n\nB notes\n");
+    assert.deepEqual(JSON.parse(readFileSync(mark, "utf8")), { lookup: "SOL:notes:jira:SC-9999" });
+  });
 });
 
 // A document is only a ticket's child when its parent is the top-level organization, not a nested document whose title
@@ -1304,28 +1289,37 @@ test("a nested document under an organization's name is not the ticket's notes",
 });
 
 // The ownership check and the writes it guards are one publication on the file's host: a process paused inside it
-// holds the cache's lock, so another process's publication waits and then finds the pair it left. Without the lock the
-// second would check the vacant place, write, and leave two publishers' files mixed.
-const GATE_READ = `const fs = require("node:fs");
-const read = fs.readFileSync;
-let gated = false;
-fs.readFileSync = function (path, ...rest) {
-  if (!gated && String(path).includes("/.doc/") && String(path).endsWith(".json")) {
-    gated = true;
-    fs.writeFileSync(process.env.GATE_STARTED, "");
-    while (!fs.existsSync(process.env.GATE_RELEASE)) { /* hold the publication lock */ }
-  }
-  return read.call(fs, path, ...rest);
+// holds the cache's lock, so another process's publication waits and then finds the pair it left. The lock's age is no
+// evidence of death: the paused holder is alive, and its old-looking lock is still its own.
+const GATE_LOCK = `const fs = require("node:fs");
+const started = () => {
+  fs.writeFileSync(process.env.GATE_STARTED, "");
+  while (!fs.existsSync(process.env.GATE_RELEASE)) { /* hold the publication lock */ }
 };
+if (process.env.GATE_ON === "body") {
+  const rename = fs.renameSync;
+  fs.renameSync = function (from, to) {
+    const said = rename.call(fs, from, to);
+    if (String(to).endsWith(".md")) started();
+    return said;
+  };
+} else {
+  const read = fs.readFileSync;
+  let gated = false;
+  fs.readFileSync = function (path, ...rest) {
+    if (!gated && String(path).includes("/.doc/") && String(path).endsWith(".json")) { gated = true; started(); }
+    return read.call(fs, path, ...rest);
+  };
+}
 `;
-test("a publication holds the cache while it checks and writes", async () => {
+test("a publication holds the cache while it checks and writes, and age does not take it from a live holder", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-lock-"));
   try {
     const root = join(dir, "repo"), file = "A-1.md", path = join(root, ".agents", "tasks", file),
-      mark = join(root, ".agents", "tasks", ".doc", `${file}.json`), gate = join(dir, "gate.cjs"),
-      started = join(dir, "started"), release = join(dir, "release");
+      mark = join(root, ".agents", "tasks", ".doc", `${file}.json`), lock = join(root, ".agents", "tasks", ".doc", `${file}.lock`),
+      gate = join(dir, "gate.cjs"), started = join(dir, "started"), release = join(dir, "release");
     mkdirSync(dirname(mark), { recursive: true });
-    writeFileSync(gate, GATE_READ);
+    writeFileSync(gate, GATE_LOCK);
     const run = (notesId, body, env = {}) => new Promise((resolve) => {
       const id = `SOL:notes:${notesId}`;
       const child = spawn(process.execPath, [SCRIPT, "docwrite", JSON.stringify({ root, file, text: `# A-1\n\n${body}\n`,
@@ -1336,9 +1330,12 @@ test("a publication holds the cache while it checks and writes", async () => {
       child.stderr.on("data", (d) => { err += d; });
       child.on("close", () => { try { resolve(JSON.parse(out.trim().split("\n").pop())); } catch { resolve({ error: `${out}${err}` }); } });
     });
-    // B takes the lock and pauses after checking the vacant place; A starts and must wait for it.
+    // B takes the lock and pauses after checking the vacant place. Its lock is made to look hours old while B is alive.
     const b = run("jira:A-1", "B body", { NODE_OPTIONS: `--require=${gate}`, GATE_STARTED: started, GATE_RELEASE: release });
     for (let i = 0; i < 500 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 10));
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(lock, old, old);
+    // A starts and must not take the lock from the live holder, whatever its age.
     const a = run("jira:A-2", "A body");
     await new Promise((r) => setTimeout(r, 300));
     writeFileSync(release, "");
@@ -1348,5 +1345,35 @@ test("a publication holds the cache while it checks and writes", async () => {
     assert.deepEqual([saidA.ok, saidA.foreign], [false, true], JSON.stringify(saidA));
     assert.equal(readFileSync(path, "utf8"), "# A-1\n\nB body\n");
     assert.deepEqual(JSON.parse(readFileSync(mark, "utf8")), { lookup: "SOL:notes:jira:A-1" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// A holder that loses its lock publishes nothing more: after its body is renamed, a takeover's token is in the lock, so
+// it refuses before its mark and does not report the publication as written.
+test("a holder whose lock is taken over publishes no mark", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-fence-"));
+  try {
+    const root = join(dir, "repo"), file = "A-1.md", path = join(root, ".agents", "tasks", file),
+      mark = join(root, ".agents", "tasks", ".doc", `${file}.json`), lock = join(root, ".agents", "tasks", ".doc", `${file}.lock`),
+      gate = join(dir, "gate.cjs"), started = join(dir, "started"), release = join(dir, "release");
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(gate, GATE_LOCK);
+    const run = (env = {}) => new Promise((resolve) => {
+      const child = spawn(process.execPath, [SCRIPT, "docwrite", JSON.stringify({ root, file, text: "# A-1\n\nA body\n",
+        cache: { lookup: "SOL:notes:jira:A-1" }, owner: { id: "SOL:notes:jira:A-1", doc: { parent: "SC", title: "A-1", notesId: "jira:A-1" }, team: "SOL" },
+        expected: { text: null, cache: null } })], { env: { ...process.env, ...env } });
+      let out = "", err = "";
+      child.stdout.on("data", (d) => { out += d; });
+      child.stderr.on("data", (d) => { err += d; });
+      child.on("close", () => { try { resolve(JSON.parse(out.trim().split("\n").pop())); } catch { resolve({ error: `${out}${err}` }); } });
+    });
+    const a = run({ NODE_OPTIONS: `--require=${gate}`, GATE_ON: "body", GATE_STARTED: started, GATE_RELEASE: release });
+    for (let i = 0; i < 500 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 10));
+    // It has renamed its body and is paused before its mark: a takeover puts another token in the lock.
+    writeFileSync(lock, `${JSON.stringify({ host: "elsewhere", pid: process.pid, token: "another" })}\n`);
+    writeFileSync(release, "");
+    const said = await a;
+    assert.deepEqual([said.ok, said.written], [false, false], JSON.stringify(said));
+    assert.equal(existsSync(mark), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
