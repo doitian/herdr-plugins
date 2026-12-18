@@ -153,7 +153,9 @@ name is already under who. The space is a cell of its own in front of the match 
 so two tabs called `1` that both matched the branch `main` in different spaces still read differently — ranked
 results have no headings above them — and a path that begins with its own space's name keeps only the part that adds
 something (`gradual-platform › sc-14758-…`; when that part is the tab's own name, the column says the space alone).
-The two cells have widths of their own, so a long space name cannot eat the match. The grouped list has no space/path column, since the space is on the heading above its rows;
+The two cells have widths of their own, and the `›` sits inside the match cell's width along with its text, so
+neither a long space name nor a long match can overrun the column. The grouped list has no space/path column, since
+the space is on the heading above its rows;
 a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
 
 At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 (88 for the space and 64 for the match, 4 px

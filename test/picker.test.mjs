@@ -385,10 +385,14 @@ test("every column of a row is at one x, and the name takes what the others leav
   assert.equal(cols.status, ROW.status);
   assert.equal(cols.who, ROW.who);
   // The space/path column is a space cell and a match cell, each with its own bound, so the space can never eat the
-  // match however long the space's name is.
+  // match however long the space's name is — and the match cell holds the "›" as well as its text, so what is drawn
+  // cannot be wider than the column the model budgets.
   assert.equal(cols.whereSpace, ROW.whereSpace);
   assert.equal(cols.whereMatch, ROW.whereMatch);
   assert.equal(cols.where, ROW.whereSpace + ROW.whereGap + ROW.whereMatch);
+  assert.equal(cols.whereSep, ROW.whereSep);
+  assert.equal(cols.whereSep + ROW.whereGap + cols.whereText, cols.whereMatch, "the match cell is its glyph and its text");
+  assert.ok(cols.whereText > 0);
   // The grouped list has no space/path column, and its name gets the room.
   const grouped = rowColumns(LIST, { searching: false });
   assert.equal(grouped.where, 0);
@@ -410,6 +414,10 @@ test("a narrow popup gives up whole cells rather than squeezing the name", () =>
   assert.equal(at(413).whereSpace, 0);
   // The space survives a width where who does not: a narrow popup still tells two spaces apart.
   assert.ok(at(500).whereSpace > 0 && at(500).who === 0);
+  // A dropped match cell takes its "›" and its text with it, and leaves the budget where it was.
+  assert.equal(at(603).whereSep, 0);
+  assert.equal(at(603).whereText, 0);
+  assert.equal(at(603).where, ROW.whereSpace);
   // Each step keeps the name at its minimum while there is a cell left to give, and the columns are the row's width.
   for (const popup of [640, 604, 603, 536, 535, 438, 414, 413, 316]) {
     const c = at(popup);

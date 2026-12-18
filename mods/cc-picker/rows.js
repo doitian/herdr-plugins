@@ -20,13 +20,14 @@ export const aboveOf = (row) => ABOVE[row.kind] ?? 0;
 // are fixed, so every row's columns start at one x, and the name takes what they leave. None of them is sized by its
 // own text, which is what used to let a long space name paint over the row beside it.
 export const MARKER = 12;
-export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSpace: 88, whereGap: 4, whereMatch: 64, who: 112 };
+export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSpace: 88, whereGap: 4, whereMatch: 64, whereSep: 9, who: 112 };
 
 // The width of each column in a list `width` wide, and 0 for the cells a narrow popup leaves out: the name is the row's
 // own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has two: the space, then
 // what the row matched. In that order they give way — the match first, then who is in the tab, last the space, which is
 // what tells a row in one space from a row in another; below that the name alone is left. `where` is the whole column,
-// both cells and the gap between them.
+// both cells and the gap between them; the match cell holds the "›" and its text, so `whereText` is what is left of it
+// for the text and the column's budget cannot be overrun by the glyph.
 export function rowColumns(width, { searching = false } = {}) {
   const inner = Math.max(0, width - 2 * (ROW.pad + ROW.margin));
   let whereSpace = searching ? ROW.whereSpace : 0;
@@ -37,7 +38,8 @@ export function rowColumns(width, { searching = false } = {}) {
   if (name() < ROW.name) whereMatch = 0;
   if (name() < ROW.name) who = 0;
   if (name() < ROW.name) whereSpace = 0;
-  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMatch, who };
+  const whereText = whereMatch ? Math.max(0, whereMatch - ROW.whereSep - ROW.whereGap) : 0;
+  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMatch, whereSep: whereMatch ? ROW.whereSep : 0, whereText, who };
 }
 
 // The list is one strip of fixed-height rows under a window: where each row starts and how long the strip is.
