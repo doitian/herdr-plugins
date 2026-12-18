@@ -362,7 +362,7 @@ test("the wheel moves the list and takes the selection with it, so the next rend
 // The popup mod.json describes, and the width of the list inside its 18 px padding.
 const POPUP = 640, LIST = POPUP - 36;
 
-test("a row is drawn at exactly the height the strip gives it", () => {
+test("a row's box and the room above it add up to the height the strip gives it", () => {
   for (const kind of Object.keys(HEIGHT)) {
     const row = { kind };
     assert.equal(heightOf(row), HEIGHT[kind]);
