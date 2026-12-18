@@ -12,7 +12,9 @@
 //                                 same space to carry on with when this terminal has none yet, and nothing is written
 //                                 until that is answered: {file, offers: [{file, mtime}]}; `from` is the one taken.
 //                                 With the notes in Linear ({doc, pick, omit, from}) it makes the documents it needs and
-//                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from.
+//                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from; `existing`
+//                                 asks only for a document that is there already, and prints {missing: true} rather than
+//                                 making one.
 //   cc-task.mjs docread <json>    the notes as Linear has them, and the notes' cache file refreshed from them: {doc, id,
 //                                 root, file, heading, terminal, legacy, github, on}, {doc, text, conflict, gone, missing,
 //                                 wrote, cacheError, legacy, unknown, cacheText}. `github` is a GitHub task's identifier,
@@ -203,6 +205,12 @@ function docFile({ root, file, terminal, legacy }) {
     kept: !mine && terminal && legacy ? keptSection(join(dir, legacy), terminal) : "" };
 }
 const docMark = (dir, file) => join(dir, ".doc", `${file}.json`);
+
+// Whether a mark is exactly the one a read or upload would write: a cache of that document, its notes as they were, and
+// this notes' own. A claim's mark is no cache, nor is one from another state of the document.
+const sameMark = (had, want) => Boolean(had) && !had.claim && had.id === want.id && had.text === want.text
+  && had.content === want.content && String(had.updatedAt ?? "") === String(want.updatedAt ?? "")
+  && String(had.lookup ?? "") === String(want.lookup ?? "");
 
 // What an unmarked notes file says it is, where a GitHub issue's file name changed and an older rule's file can land at
 // the same path: a generated title line names its identifier ("# alice/api#1: Fix it"), so a file naming another one
@@ -885,6 +893,15 @@ async function notes(t) {
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to make it there.`);
+  // `existing` asks only for a document that is there already: a panel whose own read has not answered, or failed, may
+  // not have an empty one made under notes it has not sent yet. What is found is opened; what is not is `missing`, and
+  // nothing is made.
+  if (t.existing) {
+    const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
+    if (!found) return console.log(JSON.stringify({ missing: true }));
+    const { id, title, url } = found;
+    return console.log(JSON.stringify({ doc: { id, title, url } }));
+  }
   const made = await linear.ensureNotes(linear.apiKey, { doc: t.doc, team: linear.team, pick: Boolean(t.pick), from: t.from ?? null,
     fromTitle: t.fromTitle ?? null, omit: t.omit ?? [] });
   if (made.offers) return console.log(JSON.stringify({ offers: made.offers }));
@@ -1019,10 +1036,13 @@ async function docUpload(t) {
   let cached = false;
   if (made.document && t.root && t.file) {
     const full = linear.cachedNotes(t.heading ?? "", made.document.content ?? "");
-    if (full === (local?.text ?? null) && local?.cache) cached = true;
+    const next = linear.cacheMark(made.document, full), wanted = t.id ? { ...next, lookup: t.id } : next;
+    // The file is the document's cache only when the mark beside it is the one this upload would write: a claim's mark,
+    // or one from before the document changed, is no cache, and is published — the mark, under the same publisher lock
+    // and compare-and-swap as any read, and the text only where the file does not already hold what the document does.
+    if (full === (local?.text ?? null) && sameMark(local?.cache, wanted)) cached = true;
     else {
-      const next = linear.cacheMark(made.document, full);
-      try { cached = Boolean(at(t.on ?? null, "docwrite", { ...where, text: full, cache: t.id ? { ...next, lookup: t.id } : next,
+      try { cached = Boolean(at(t.on ?? null, "docwrite", { ...where, text: full === (local?.text ?? null) ? null : full, cache: wanted,
         expect: { text: local?.text ?? null, cache: local?.cache ?? null, kept: local?.kept ?? "" } })?.ok); } catch { /* the upload itself is done */ }
     }
   }

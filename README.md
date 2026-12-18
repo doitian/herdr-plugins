@@ -550,7 +550,10 @@ without an answer, the section offers **Open in Linear** and no Upload, so a fil
 there is never offered one a slower answer would take away. Once a document exists, Upload is gone: the file is that
 document's cache, written in Linear and refreshed from it, so the section offers **Open in Linear** instead and says the
 file is the cache. A cache file holds nothing to send; notes written in it while a document exists are kept, shown as
-they are, and put into the document in Linear, after which the next read keeps the file as its cache again. An upload
+they are, and put into the document in Linear, after which the next read keeps the file as its cache again. What the
+section shows has the Resources list taken out of it, so **Copy notes** is there for a document that does not hold the
+notes yet: it copies the notes' own Markdown whole, that list included, which is what the read takes up once the document
+ends with it. An upload
 brings the file up to the whole document it went into, and a draft in a space's old file is carried into a file of its
 own, which is the document's cache from then on; until the draft is sent a read shows it as the notes it is, rather than
 making the file over it, and once the document ends with the draft the file is made from the document — a draft put into
@@ -579,6 +582,15 @@ and then writes. A team changed under the click is refused before anything is wr
   in Linear, the file being its cache, so a task with one offers no Upload; and nothing offers it before a read has
   answered, so a lookup that failed offers none either. Nothing is uploaded before the click: opening a task or its
   Notes sends nothing. See Notes and summary above for the title line, the blank lines and where the result is said.
+- **Copy notes** in the Notes section, while `notes.documents` is on and the task's document exists without the notes
+  the file — or a space's old section — holds: the notes' own Markdown, whole, on the clipboard, to be put into the
+  document in Linear. The section shows the notes with their Resources list taken out and given as rows, so this is the
+  copy that keeps the text as the document will read it; once the document ends with it, the next read keeps the file
+  as its cache.
+- **Open in Linear** opens the document there, where it is written. A document that is not there yet is made by it only
+  where the panel has read that Linear has none and the notes have nothing to send: a Notes section that has not read
+  yet, or whose read failed, asks only for a document that is already there, so no empty one is made under notes that
+  were not seen.
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
   that computer once that space is gone, and close the same way there: that computer's shell is asked once, with
