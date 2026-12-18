@@ -2,14 +2,16 @@
 // its name, its folder, its branch, its space or machine, its agents — instead of one exact substring, and picks the
 // best match first. It lists and does what Herdr's picker lists and does: a row per tab under the space it is in, busy
 // spaces first, quiet ones folded under "earlier", new tab and new space here or on a connected machine, ↑ ↓ and Enter,
-// ctrl+d closes the tab, Esc leaves. install.mjs binds cmd-p to it and keeps Herdr's own picker on cmd-alt-p.
+// ctrl+d closes the tab, ctrl+p and ctrl+n step through the last ten searches, Esc leaves. install.mjs binds cmd-p to
+// it and keeps Herdr's own picker on cmd-alt-p.
 //
-// The rows and the matching are rows.js and fuzzy.js; this file draws them.
+// The rows and the matching are rows.js and fuzzy.js, the searches it remembers history.js; this file draws them.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, props, closeOverlay, shared, setShared } from "herdr";
 import { buildRows, arrange, clampScroll, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "./rows.js";
+import { entries, record, step, KEY as HISTORY } from "./history.js";
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
 // agreeing on which space has which, since the value lives in shared "space.colors".
@@ -48,6 +50,11 @@ export default class Picker extends View {
     this.machines = [];
     this.at = null;
     this.scroll = 0;
+    // The last ten searches, and where ctrl+p and ctrl+n are in them: `histAt` null means nothing recalled, and
+    // `histDraft` is what the box held before the first step.
+    this.history = entries(localStorage.getItem(HISTORY));
+    this.histAt = null;
+    this.histDraft = null;
     this.input = InputState.new({ placeholder: "Go to a tab: any part of its name, folder, branch or agent" });
     this.input.on("change", (_e, cx) => {
       this.query = this.input.value();
@@ -84,6 +91,33 @@ export default class Picker extends View {
     return this.rows().rows.filter((r) => r.kind !== "head");
   }
 
+  // The query a row was chosen by has run: it goes to the front of the searches remembered. Unfolding `earlier` runs
+  // nothing, and neither does leaving with Esc, so neither is kept.
+  remember() {
+    const next = record(this.history, this.query);
+    if (next !== this.history) {
+      this.history = next;
+      localStorage.setItem(HISTORY, JSON.stringify(next));
+    }
+    this.histAt = null;
+    this.histDraft = null;
+  }
+
+  // ctrl+p and ctrl+n: the box shows a remembered query, and the list is redrawn now, not on Enter. Nothing changes
+  // when there is nowhere to go — no history, or the oldest entry going back.
+  recall(by, cx) {
+    const next = step({ history: this.history, at: this.histAt, draft: this.histDraft, query: this.query }, by);
+    if (!next) return false;
+    this.histAt = next.at;
+    this.histDraft = next.draft;
+    this.query = next.value;
+    this.input.set_value(next.value);
+    this.at = 0;
+    this.scroll = 0;
+    cx.notify();
+    return true;
+  }
+
   go(at, cx) {
     const pickable = this.pickable();
     const r = pickable[at];
@@ -95,6 +129,7 @@ export default class Picker extends View {
       cx.notify();
       return;
     }
+    this.remember();
     this.close();
     if (r.kind === "ctx") run("tab.select", { id: r.tab.id });
     else if (r.kind === "new") run("tab.new");
@@ -175,6 +210,13 @@ export default class Picker extends View {
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
+        // Herdr binds neither key, and the box's own keys don't either, so both are the history's while the picker is
+        // open — and the box keeps the keyboard, ↑ ↓ stay the only way the selection moves.
+        if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && (k === "p" || k === "n")) {
+          this.recall(k === "p" ? -1 : 1, cx);
+          cx.stop_propagation();
+          return;
+        }
         if (!pickable.length) return;
         if (k === "down") this.at = (this.at + 1) % pickable.length;
         else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
