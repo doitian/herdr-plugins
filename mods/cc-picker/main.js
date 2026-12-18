@@ -9,9 +9,13 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, terminals, panes, run, hc, theme, props, closeOverlay, shared, setShared } from "herdr";
-import { buildRows, arrange, clampScroll, keepSelection, moveSelection, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "./rows.js";
+import { agents, spaces, terminals, panes, run, hc, settings, theme, props, closeOverlay, shared, setShared } from "herdr";
+import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
+
+// The width the list has in the popup `mod.json` describes (640), less the picker's own padding (18 a side): what the
+// columns are worked out from until the first frame has been laid out.
+const LIST_WIDTH = 640 - 36;
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
 // agreeing on which space has which, since the value lives in shared "space.colors".
@@ -56,6 +60,9 @@ export default class Picker extends View {
     this.histAt = null;
     this.histDraft = null;
     this.input = InputState.new({ placeholder: "Go to a tab: any part of its name, folder, branch or agent" });
+    // The popup's own width is 640 (mod.json); its columns are worked out from this list's width once it has been laid
+    // out, and from that measured width afterwards, so a narrower overlay gets fewer columns rather than a squeezed name.
+    this.listWidth = LIST_WIDTH;
     this.input.on("change", (_e, cx) => {
       const value = this.input.value();
       // Typing starts the list over at its best match. A value this file wrote itself — a recalled query — is already
@@ -147,48 +154,62 @@ export default class Picker extends View {
     else if (r.kind === "space") run("space.new", { machine: r.machine ?? "" });
   }
 
+  // The tab's status in the leading column: the spinner while an agent works, a filled circle when the tab needs you or
+  // is finished, a hollow one while it is idle, and nothing at all when the tab has no status. A mark that says nothing
+  // (the dot this column used to draw) reads as a stray character; an empty column keeps every row's text at the same x.
   glyph(t, status) {
-    if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900);
-    return div().w(12).flex_none().text_color(t[status] ?? t.dim).child(status === "idle" ? "○" : status ? "●" : "·");
+    const box = h_flex().w(MARKER).flex_none().items_center().justify_center();
+    if (!status) return box;
+    if (status === "working") return box.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
+    const color = t[status] ?? t.dim;
+    return box.child(div().size(8).rounded_full()
+      .when(status === "idle", (d) => d.border_1().border_color(color))
+      .when(status !== "idle", (d) => d.bg(color)));
   }
 
-  row(r, on, t, pickable) {
+  // One row, in the columns `cols` gives: the marker, the name, the status, the space/path and who is in the tab. Every
+  // column but the marker has a width of its own and truncates, so no cell can paint over the one beside it, and the
+  // name is never squeezed by a neighbour's text. The lead of a group is drawn in the same columns as its rows, so a
+  // space's name sits over the names of the tabs under it.
+  row(r, on, t, pickable, cols) {
+    const gap = ROW.gap;
     if (r.kind === "head") {
-      return h_flex().px(10).pt(10).pb(3).gap(8).items_center().text_size(11).font_semibold().text_color(t.dim)
-        .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.space)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.space.name)))
-        .child(r.space.name);
+      return h_flex().mx(ROW.margin).px(ROW.pad).h(boxOf(r)).pt(10).pb(3).items_center().text_size(11).font_semibold().text_color(t.dim)
+        .child(div().w(MARKER + gap).flex_none()
+          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.space)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.space.name))))
+        .child(div().min_w(0).truncate().child(r.space.name));
     }
     if (r.kind === "earlier") {
-      return h_flex().id("cc-picker-earlier").mt(6).px(10).py(6).border_t(1).border_color(t.border).text_size(12).text_color(t.dim).cursor_pointer()
+      return h_flex().id("cc-picker-earlier").mx(ROW.margin).px(ROW.pad).mt(aboveOf(r)).h(boxOf(r)).gap(gap).items_center()
+        .border_t(1).border_color(t.border).text_size(12).text_color(t.dim).cursor_pointer()
         .when(on, (el) => el.bg(t.selected).text_color(t.foreground))
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => this.go(pickable.indexOf(r), cx))
-        .child(`earlier: ${r.count} quiet space${r.count > 1 ? "s" : ""} ${this.showEarlier ? "▴" : "▾"}`);
+        .child(div().w(MARKER).flex_none().child(this.showEarlier ? "▾" : "▸"))
+        .child(div().min_w(0).truncate().child(`earlier: ${r.count} quiet space${r.count > 1 ? "s" : ""}`));
     }
     if (r.kind === "new" || r.kind === "space") {
-      return h_flex().id(`cc-picker-${r.id}`).mx(4).when(r.kind === "new", (el) => el.mt(4)).px(10).h(32).items_center().rounded(7).gap(8)
+      return h_flex().id(`cc-picker-${r.id}`).mx(ROW.margin).when(aboveOf(r) > 0, (el) => el.mt(aboveOf(r))).px(ROW.pad).h(boxOf(r)).items_center().rounded(7).gap(gap)
         .text_color(t.muted).cursor_pointer()
         .when(on, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => this.go(pickable.indexOf(r), cx))
-        .child(div().w(12).child("+"))
-        .child(r.label);
+        .child(div().w(MARKER).flex_none().child("+"))
+        .child(div().min_w(0).truncate().child(r.label));
     }
-    // A row found by a query says which space it is in, since the space's own row is not above it; one found by
-    // something the title doesn't show says what that was.
-    const searching = r.why !== undefined;
-    return h_flex().id(`cc-picker-${r.tab.id}`).mx(4).px(10).h(32).rounded(7).gap(10).items_center().cursor_pointer()
+    const color = r.tab.status === "blocked" ? t.blocked : r.tab.status === "done" ? t.done : null;
+    const badge = r.tab.status === "blocked" ? "needs you" : r.tab.status === "done" ? "finished" : "";
+    return h_flex().id(`cc-picker-${r.tab.id}`).mx(ROW.margin).px(ROW.pad).h(boxOf(r)).rounded(7).gap(gap).items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => this.go(pickable.indexOf(r), cx))
       .child(this.glyph(t, r.tab.status))
-      .child(h_flex().flex_1().min_w(0).items_center().gap(8)
-        .when(searching, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(r.space.name)))
-        .child(div().truncate().text_color(t.foreground).when(r.here, (d) => d.font_semibold()).child(r.tab.name)))
-      .when(r.tab.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
-      .when(r.tab.status === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
-      .when(r.why, (el) => el.child(div().max_w(200).truncate().text_size(11).text_color(t.dim).child(r.why)))
-      .child(div().text_size(11).text_color(t.dim).child(r.who + (r.team ? `  +${r.team}` : "")));
+      .child(div().w(cols.name).flex_none().min_w(0).truncate().text_color(t.foreground).when(r.here, (d) => d.font_semibold()).child(r.tab.name))
+      .child(div().w(cols.status).flex_none().min_w(0).truncate().text_size(11).when(Boolean(color), (d) => d.text_color(color)).child(badge))
+      .when(cols.where > 0, (el) => el.child(div().w(cols.where).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where ?? "")))
+      .when(cols.who > 0, (el) => el.child(h_flex().w(cols.who).flex_none().gap(4).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.dim).child(r.who))
+        .when(r.team > 0, (d) => d.child(div().flex_none().text_size(11).text_color(t.dim).child(`+${r.team}`)))));
   }
 
   render() {
@@ -208,6 +229,10 @@ export default class Picker extends View {
     // Only the rows in view are drawn: the list is a window over the strip.
     const { first, last, lead } = visibleWindow({ rows, tops, total, scroll: this.scroll, height });
     const drawn = rows.slice(first, last);
+    // While a query is in, every tab row was ranked, so the space/path column has something to say on each of them; the
+    // grouped list says the space on its lead row instead. `rowColumns` turns the list's width into the widths.
+    const searching = rows.some((r) => r.kind === "ctx" && r.where !== undefined);
+    const cols = rowColumns(this.listWidth, { searching });
 
     return v_flex()
       .id("cc-picker")
@@ -267,8 +292,16 @@ export default class Picker extends View {
             this.at = selectionAlongWheel({ rows, tops, selectable: pickable, at: this.at, scroll: this.scroll, height });
             cx.notify();
           }))
+          // The row columns are worked out from this width: window px, so the zoom is taken out first.
+          .on_size_change((size, cx) => {
+            const width = size.width / (Number(settings()?.zoom) || 1);
+            if (width > 0 && width !== this.listWidth) {
+              this.listWidth = width;
+              cx.notify();
+            }
+          })
           .when(lead > 0, (el) => el.child(div().h(lead).flex_none()))
-          .children(drawn.map((r) => this.row(r, r === sel, t, pickable))),
+          .children(drawn.map((r) => this.row(r, r === sel, t, pickable, cols))),
       );
   }
 }

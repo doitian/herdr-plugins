@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, buildRows, arrange, clampScroll, keepSelection, moveSelection, newRows, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -296,7 +296,7 @@ function many() {
   const { rows } = arrange(buildRows({ spaces: [space("s1", "big", tabs, { status: "idle" })] }), {});
   return { rows, selectable: rows.filter((r) => r.kind !== "head") };
 }
-const TOP = 29; // the space's heading, above its first tab
+const TOP = HEIGHT.head; // the space's heading, above its first tab
 
 test("the strip knows where every row starts, and the rows a window holds", () => {
   const { rows } = many();
@@ -357,4 +357,84 @@ test("the wheel moves the list and takes the selection with it, so the next rend
   // The top of the list: the selection is wherever in the first window the wheel left it, and the list stops there.
   assert.equal(scroll, 0);
   assert.ok(inView(at, 0));
+});
+
+// The popup mod.json describes, and the width of the list inside its 18 px padding.
+const POPUP = 640, LIST = POPUP - 36;
+
+test("a row is drawn at exactly the height the strip gives it", () => {
+  for (const kind of Object.keys(HEIGHT)) {
+    const row = { kind };
+    assert.equal(heightOf(row), HEIGHT[kind]);
+    assert.equal(boxOf(row) + aboveOf(row), HEIGHT[kind], `${kind}: the box and the room above it are its height`);
+  }
+  // The row kinds whose room above is a gap, and the ones drawn edge to edge.
+  assert.equal(aboveOf({ kind: "earlier" }), 6);
+  assert.equal(aboveOf({ kind: "new" }), 4);
+  assert.equal(aboveOf({ kind: "ctx" }), 0);
+});
+
+test("every column of a row is at one x, and the name takes what the others leave", () => {
+  const cols = rowColumns(LIST, { searching: true });
+  const inner = LIST - 2 * (ROW.pad + ROW.margin);
+  const total = cols.marker + cols.name + cols.status + cols.where + cols.who + 4 * ROW.gap;
+  assert.equal(total, inner, "the columns and their gaps are the row's own width");
+  assert.equal(cols.marker, MARKER);
+  assert.ok(cols.name >= ROW.name, `the name has ${cols.name} px`);
+  // The name is the only flexible column: the others are the widths ROW gives, whichever row is drawn.
+  assert.equal(cols.status, ROW.status);
+  assert.equal(cols.where, ROW.where);
+  assert.equal(cols.who, ROW.who);
+  // The grouped list has no space/path column, and its name gets the room.
+  const grouped = rowColumns(LIST, { searching: false });
+  assert.equal(grouped.where, 0);
+  assert.equal(grouped.name, cols.name + ROW.where + ROW.gap);
+  assert.equal(grouped.marker + grouped.name + grouped.status + grouped.who + 3 * ROW.gap, inner);
+});
+
+test("a narrow popup gives up whole columns rather than squeezing the name", () => {
+  const cols = (list, searching = true) => rowColumns(list, { searching });
+  const inner = (list) => list - 2 * (ROW.pad + ROW.margin);
+  // Wide enough: every column.
+  assert.ok(cols(LIST).where > 0 && cols(LIST).who > 0);
+  // Narrower: the space/path column goes first, and the name keeps its minimum.
+  const noWhere = cols(LIST - 40);
+  assert.equal(noWhere.where, 0);
+  assert.equal(noWhere.who, ROW.who);
+  assert.ok(noWhere.name >= ROW.name, `the name has ${noWhere.name} px`);
+  assert.equal(noWhere.marker + noWhere.name + noWhere.status + noWhere.who + 3 * ROW.gap, inner(LIST - 40));
+  // Where that happens: the last width at which the name still keeps its minimum with the column in.
+  const lastWithWhere = () => { let w = LIST; while (cols(w - 1).where > 0) w--; return w; };
+  assert.ok(cols(lastWithWhere()).name >= ROW.name, `the name keeps ${ROW.name} px down to a list of ${lastWithWhere()} px`);
+  assert.equal(cols(lastWithWhere() - 1).where, 0);
+  // Narrower still: who is in the tab goes too, and the name is all that is left to flex.
+  const lastWithWho = () => { let w = LIST; while (cols(w - 1).who > 0) w--; return w; };
+  assert.ok(lastWithWho() < lastWithWhere());
+  const nameOnly = cols(lastWithWho() - 1);
+  assert.equal(nameOnly.where, 0);
+  assert.equal(nameOnly.who, 0);
+  assert.ok(nameOnly.name >= ROW.name);
+  assert.equal(nameOnly.marker + nameOnly.name + nameOnly.status + 2 * ROW.gap, inner(lastWithWho() - 1));
+  // Nothing ever has a negative width, however narrow the popup is.
+  for (const list of [0, 80, 200, 400]) {
+    const c = cols(list);
+    assert.ok(Object.values(c).every((w) => w >= 0), `no negative column at ${list}: ${JSON.stringify(c)}`);
+  }
+});
+
+test("the space/path column says where a row is, or what it was found by when that is not on the row", () => {
+  const base = buildRows(world(), { machines });
+  // Found by its own name: the space it is in.
+  assert.equal(arrange(base, { query: "fuzzy" }).rows[0].where, "herdr-plugins");
+  // Found by a folder or a branch: that, since no other column of the row shows it.
+  assert.equal(arrange(base, { query: "worktrees" }).rows[0].where, "platform/sc-15226-backoffice");
+  assert.equal(arrange(base, { query: "backoffice" }).rows[0].where, "sc-15226-backoffice");
+  // Found by an agent: the space, since the who column already names the agent.
+  const claude = arrange(base, { query: "claude" }).rows[0];
+  assert.equal(claude.who, "Claude Code");
+  assert.equal(claude.where, "herdr-plugins");
+  // Found by a machine: the machine, which is on no other column.
+  assert.equal(arrange(base, { query: "d7l" }).rows[0].where, "d7l");
+  // The grouped list has no such column: the space is on the heading above the row.
+  assert.ok(arrange(base, {}).rows.filter((r) => r.kind === "ctx").every((r) => r.where === undefined));
 });
