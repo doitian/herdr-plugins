@@ -368,5 +368,25 @@ else if (mods.includes(PICKER_MOD)) {
   console.log(`  keys: ${installed.has(PICKER_MOD) ? `${PICKER_MOD} didn't check` : `${PICKER_MOD} wasn't installed`}, so ${undone ? "its key goes back" : `${pickerKey(process.platform)} is left as it is`}`);
 }
 
+// Herdr shows one layout at a time and remembers it, so an install can be complete with no panel on screen: a window on
+// another layout looks exactly like a mod that didn't load. The app's own answer says which layout is shown, and which
+// mods failed to load; without a running window, or an answer that isn't `status`'s shape, there is nothing to say and
+// nothing changes. A failed install says nothing about the window either: it is not the one --switch would have used.
+const SWITCH_KEY = process.platform === "darwin" ? "cmd-shift-l" : "ctrl-shift-l";
+function windowNote() {
+  let status;
+  try { status = JSON.parse(herdr("status")); } catch { return; }
+  const shown = status?.layout, errors = status?.errors;
+  if (typeof shown !== "string" || !(errors === undefined || Array.isArray(errors))) return;
+  if (shown && shown !== LAYOUT) {
+    console.log(`  window: on the ${shown} layout, so the Tasks pane isn't on screen; ${SWITCH_KEY} switches to ${LAYOUT}, or install with --switch`);
+  }
+  for (const error of errors ?? []) {
+    const [line] = String(error).split("\n");
+    if (line.startsWith("mod cc-")) console.log(`  window: ${line.slice(4)}`);
+  }
+}
+
 if (args.has("--switch") && !failed) herdr("do", "layout.switch", JSON.stringify({ name: LAYOUT }));
+if (!failed) windowNote();
 process.exit(failed ? 1 : 0);

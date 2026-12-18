@@ -37,6 +37,11 @@ projection switcher, Ctrl+P is every shell's history, and Ctrl+Shift+T is Herdr'
 AltGr on Windows, so Ctrl+Alt+T takes AltGr+T from typing, and a Linux desktop that opens its terminal on Ctrl+Alt+T
 takes the key before Herdr sees it.
 
+The Tasks pane is part of the layout, and Herdr shows one layout at a time and remembers it: a window on another
+layout has no Tasks pane, and looks like a mod that failed to load. `node install.mjs` leaves the window where it is,
+so `herdr-app status` says which layout is shown and lists any mod the app couldn't load; ⌘⇧L (Ctrl+Shift+L) cycles
+the layouts, `--switch` puts this one on, and the installer says so itself when the window it finds isn't showing it.
+
 On Windows and Linux Herdr draws the window's buttons at the end of its tab bar, `sheet-tabs`. So that Tasks comes
 before them, the installer makes `mods/cc-sheet-tabs`, a copy of that Herdr's `sheet-tabs` without the buttons, puts
 it in the layout and has the Tasks button draw them after itself. Run `node install.mjs` again after updating Herdr,
