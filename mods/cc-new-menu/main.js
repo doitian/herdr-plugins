@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings } from "herdr";
-import { APPS, menuAction, launchArgv } from "./apps.js";
+import { APPS, menuRows, menuAction, launchArgv } from "./apps.js";
 import { ICON, PLANNOTATOR, UNSET, plannotatorLaunch, onHost, terminalAt, reviewAddress, tabHolding } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
 
@@ -71,9 +71,7 @@ export default class NewMenu extends View {
   render() {
     const t = theme();
     const space = spaces().find((s) => s.active);
-    const installed = this.known.filter((a) => a.installed);
-    const apps = installed.filter((a) => APPS[a.key]).sort((a, b) => APPS[a.key].letter.localeCompare(APPS[b.key].letter));
-    const agents = installed.filter((a) => !APPS[a.key]);
+    const { apps, agents } = menuRows(this.known);
     const glyph = (a) => !a.icon ? div().w(14) : a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14);
     const start = (argv, unset) => {
       closeOverlay(props().overlay);

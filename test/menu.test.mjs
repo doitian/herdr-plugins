@@ -5,17 +5,45 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { APPS, checkLetters, menuAction, launchArgv } from "../mods/cc-new-menu/apps.js";
+import { APPS, checkLetters, menuAction, menuRows, launchArgv } from "../mods/cc-new-menu/apps.js";
 
 const shown = (...keys) => keys.map((key) => ({ key }));
 
 test("an app's letter starts it, whatever the case", () => {
-  const apps = shown("fa", "tuicr", "nvim", "lazygit", "yazi");
-  for (const key of ["fa", "tuicr", "nvim", "lazygit", "yazi"]) {
+  const apps = shown("fa", "nvim", "lazygit", "yazi");
+  for (const key of ["fa", "nvim", "lazygit", "yazi"]) {
     const app = apps.findIndex((a) => a.key === key);
     assert.deepEqual(menuAction(APPS[key].letter, apps, 4), { app });
     assert.deepEqual(menuAction(APPS[key].letter.toUpperCase(), apps, 4), { app });
   }
+});
+
+// Git Changes left the menu, and its letter went with it: no row and no icon left to draw it, and `t` is free again.
+test("tuicr is not a row, and t starts nothing", () => {
+  assert.equal(APPS.tuicr, undefined);
+  const apps = shown("fa", "nvim", "lazygit", "yazi");
+  assert.equal(menuAction("t", apps, 0), null);
+  assert.equal(menuAction("T", apps, 0), null);
+  assert.equal(existsSync(new URL("../mods/cc-new-menu/icons/tuicr.svg", import.meta.url)), false);
+});
+
+// install.mjs keeps a programs.json entry the person wrote themselves, so a machine can still report tuicr installed
+// after its row left: knownAgents() answers with it, and every other program it isn't an app of becomes an agent row,
+// which a digit or a click starts. It is neither, whatever the machine has.
+test("an installed tuicr is offered neither as a row nor as an agent", () => {
+  const installed = [
+    { key: "tuicr", installed: true },
+    { key: "claude", installed: true },
+    { key: "fa", installed: true },
+    { key: "nvim", installed: true },
+    { key: "lazygit", installed: false },
+  ];
+  const { apps, agents } = menuRows(installed);
+  assert.deepEqual(apps.map((a) => a.key), ["fa", "nvim"]);
+  assert.deepEqual(agents.map((a) => a.key), ["claude"]);
+  assert.deepEqual(menuAction("t", apps, agents.length), null);
+  assert.deepEqual(menuAction("1", apps, agents.length), { agent: 0 });
+  assert.equal(menuAction("2", apps, agents.length), null);
 });
 
 test("an app that isn't shown has no key", () => {
