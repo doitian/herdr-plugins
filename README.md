@@ -450,7 +450,11 @@ in the repo, in `.agents/tasks/` (added to
 `.git/info/exclude`): `<ISSUE>.md` for a Linear or Jira issue (also once the issue is finished and no longer
 listed, as long as the branch carries its key), `<owner>-<repo>-<number>.md` for a GitHub issue or review
 (`alice/api#1` is `alice-api-1.md`, so two owners' same-named repositories keep their notes apart; a name the owner
-and a dash in the repository can still make the same, `alice/foo-bar#1` and `alice-foo/bar#1`, is a known limit), else
+and a dash in the repository can still make the same, `alice/foo-bar#1` and `alice-foo/bar#1`, is a known limit: those
+two tasks reach one filename, and there one task's notes can end up marked as the other's, and an Upload from one can
+append the other's text into its own Linear document — inside the risk taken when the owner-qualified names were chosen
+with that overlap; two agents of the same task always see the same notes, and their Uploads do not append the same text
+twice), else
 `<space>-<terminal>.md`, the agent's terminal id and no machine (`api-t42.md`): `hc` never hands
 an id to a second terminal, so a renamed tab, or one closed and opened again, can neither take its notes nor pick up
 another agent's, and the same file read from another computer names the terminal the same. The file keeps the machine
