@@ -6,10 +6,14 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings } from "herdr";
+import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings, notify, appHome, readTextFile, writeTextFile } from "herdr";
 import { APPS, menuAction, launchArgv } from "./apps.js";
 import { ICON, PLANNOTATOR, UNSET, plannotatorLaunch, onHost, terminalAt, reviewAddress, tabHolding } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
+import { guarded } from "./errors.js";
+
+// A click that throws or a spawned task that rejects is shown and written down (errors.js).
+const { click, spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "cc-new-menu.known";
@@ -47,7 +51,7 @@ export default class NewMenu extends View {
     this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
     this.handle.focus();
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       try {
         this.known = await knownAgents({ on: machine });
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.known });
@@ -64,7 +68,7 @@ export default class NewMenu extends View {
   row(id, glyph, name, hint, action) {
     const t = theme();
     return h_flex().id(id).h(31).px(9).gap(10).rounded(7).items_center().flex_none()
-      .hover((s) => s.bg(t.selected)).on_click((_e, cx) => action(cx))
+      .hover((s) => s.bg(t.selected)).on_click(click((_e, cx) => action(cx)))
       .child(glyph).child(div().flex_1().child(name)).child(div().text_size(11).text_color(t.dim).child(hint));
   }
 
@@ -92,7 +96,7 @@ export default class NewMenu extends View {
     const review = (argv, label, cx) => {
       const overlay = props().overlay, name = label.name;
       run("tab.new", { space: space.id, argv: launchArgv(argv, this.windows, UNSET, label) });
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         const shown = await until(cx, () => {
           const address = reviewAddress(terminals(), space.machine, name), tab = address && tabHolding(panes(), address);
           return tab ? { address, tab } : null;
@@ -128,7 +132,7 @@ export default class NewMenu extends View {
           props: { space: space?.id, folder, action, ...(argv ? { argv } : {}) } });
       };
       if (action !== "new" || space?.machine || !setup || !folder) return open();
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         const main = await mainOf(folder);
         open(main ? setupArgv(main, setup, this.windows) : undefined);
       });

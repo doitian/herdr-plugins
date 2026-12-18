@@ -11,7 +11,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
-import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
+import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, writeTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
 import { manualStages, stageList, FILTERS, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
 import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
@@ -26,6 +26,10 @@ import { docLabel, nameOfMachine, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
 import { resourcesIn, rowLead } from "./links.js";
+import { guarded } from "./errors.js";
+
+// A click that throws or a spawned task that rejects is shown and written down (errors.js).
+const { click, spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;
@@ -315,7 +319,7 @@ export default class Tasks extends View {
     this.claimed = new Set();
     // Herdr's agents arrive a moment after the window: until then, every recorded one would look gone.
     this.settled = false;
-    cx.spawn(async (cx) => { await cx.sleep(2000); this.settled = true; cx.notify(); });
+    spawn(cx, async (cx) => { await cx.sleep(2000); this.settled = true; cx.notify(); });
     if (this.role === "create") this.initCreate(cx);
     if (this.role === "standup") this.initStandup(cx);
     if (this.role === "pick") {
@@ -332,7 +336,7 @@ export default class Tasks extends View {
     // The tab row's button stays shown while the column is hidden, so it takes the palette's and the key's commands;
     // the panel keeps to the view commands and the header's own buttons.
     if (this.role === "button") {
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         for (;;) {
           const c = await nextCommand();
           if (c === "toggle") cycleTasks(cx);
@@ -381,7 +385,7 @@ export default class Tasks extends View {
       if (this.recalibrate(this.allTasks())) cx.notify();
     });
     // `cc-tasks.list` and `cc-tasks.details` (a key, or `herdr-app do`) switch the view, as the header's tabs do.
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (;;) { const c = await nextCommand(); if (c === "list" || c === "details") this.show(c); cx.notify(); }
     });
   }
@@ -445,7 +449,7 @@ export default class Tasks extends View {
     if (this.resuming.has(a.address)) return;
     this.resuming.add(a.address);
     cx.notify();
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       const on = a.machine ?? null, fail = (why) => notify({ title: `${a.label} didn't resume`, body: why, level: "error", timeout: 20_000 });
       try {
         if (on && machines().find((m) => m.name === on)?.layout === "unavailable") return fail(`${on} can't be reached now.`);
@@ -507,7 +511,7 @@ export default class Tasks extends View {
     while (this.titleRunning < 4 && this.titleQueue.length) {
       const url = this.titleQueue.shift();
       this.titleRunning += 1;
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         let title = "";
         try {
           const answer = await exec("node", [TITLE(), url], { timeout: 15_000 });
@@ -535,7 +539,7 @@ export default class Tasks extends View {
     // repo that never had one.
     if (!doc && dir && !n.machine && !this.watching.has(dir)) {
       this.watching.add(dir);
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         for (;;) {
           // A repo with no notes folder yet can't be watched: look again in a while rather than at once.
           if (!(await watchFolder(dir).then(() => true, () => false))) await cx.sleep(30_000);
@@ -558,7 +562,7 @@ export default class Tasks extends View {
     // wait for it, and the row that copies the prompt is not offered until then.
     this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src, reading: true, checked: false,
       ...(doc && had?.src !== src ? { local: null } : {}) };
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       let next;
       // A read that failed keeps the notes it last had, with what went wrong beside them; a document cleared in Linear
       // is no notes at all, and one that left Linear says so.
@@ -615,7 +619,7 @@ export default class Tasks extends View {
     if (had && !had.stale) return had.summary;
     if (!had?.reading) {
       this.summaries[id] = { ...had, dir, on, doc: Boolean(docOn() && n.doc), reading: true, stale: false };
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         const json = await readTextFile(`${dir}/.summary/${n.key}.json`, { on }).catch(() => null);
         let summary = null;
         try { summary = json ? JSON.parse(json) : null; } catch {}
@@ -683,7 +687,7 @@ export default class Tasks extends View {
 
   copiedPrompt(n, cx, check) {
     if (!check) return this.writePrompt(n, cx);
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       // Read where the notes are: the check runs on the machine the panel's own read came from, another one included.
       const where = { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null };
       const r = await taskScript("doccheck", where, { timeout: 15_000 })
@@ -714,7 +718,7 @@ export default class Tasks extends View {
     this.message[id] = { text, error, command, at };
     cx.notify();
     if (error) return;
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       await cx.sleep(CONFIRM_MS);
       if (this.message[id]?.at === at) { delete this.message[id]; cx.notify(); }
     });
@@ -800,7 +804,7 @@ export default class Tasks extends View {
     this.running[id] = create ? "create" : command;
     delete this.message[id];
     cx.notify();
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       const r = await taskScript(command, arg, { timeout })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       delete this.running[id];
@@ -933,7 +937,7 @@ export default class Tasks extends View {
     }
     this.busy = true;
     cx.notify();
-    cx.spawn(async () => {
+    spawn(cx, async () => {
       // The offer is answered with the space as it is now, not as it was when the popup opened: a document another agent
       // has taken since is no longer this terminal's to take, and one renamed since is not the one this row named. What
       // the notes are is the ask's own, though: a Create goes on asking for a document (`create` in notesArgs) for the
@@ -988,7 +992,7 @@ export default class Tasks extends View {
     this.body = TextareaState.new({ placeholder: "Description" });
     for (const input of [this.team, this.project, this.type, this.heading]) input.on("change", (_e, cx) => cx.notify());
     this.handle = cx.focus_handle();
-    cx.spawn(async () => setShared("cc.create.meta.request", { at: Date.now(), project: this.project.value().trim().toUpperCase() }));
+    spawn(cx, async () => setShared("cc.create.meta.request", { at: Date.now(), project: this.project.value().trim().toUpperCase() }));
     this.draft(cx);
   }
 
@@ -999,7 +1003,7 @@ export default class Tasks extends View {
     const c = props().create;
     this.drafting = true;
     this.error = "";
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       const r = await taskScript("draft", { agent: c.app, cwd: c.cwd, terminal: c.terminal ?? c.address, on: c.machine, title: c.title, notes: c.notes, ai: shared("cc.settings")?.ai?.ticket }, { timeout: 240_000 })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       this.drafting = false;
@@ -1049,7 +1053,7 @@ export default class Tasks extends View {
     // The worklog jobs sent from here, by id, to their ticket.
     this.sent = carry?.sent ?? {};
     this.meta = null;
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       await this.loadStandup(cx);
       if (!carry && (!this.report || Date.now() - (this.report.madeAt ?? 0) > STANDUP_FRESH)) this.generate(cx);
     });
@@ -1083,7 +1087,7 @@ export default class Tasks extends View {
     const id = extra ? `${this.meta.id}-jira` : `${Date.now()}`;
     this.metaId = id;
     setShared("cc.worklog.request", { id, keys, linear, since: this.report.since });
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (let i = 0; i < 240 && this.metaId === id; i++) {
         const meta = shared("cc.worklog.meta");
         if (meta?.id === id) {
@@ -1150,7 +1154,7 @@ export default class Tasks extends View {
     this.error = "";
     this.said = "";
     cx.notify();
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       // The agents Herdr closed are known a moment after the window opens.
       for (let i = 0; i < 20 && !this.settled; i++) await cx.sleep(250);
       const r = await taskScript("standup", this.standupArgs(), { timeout: 900_000 })
@@ -1185,7 +1189,7 @@ export default class Tasks extends View {
     if (!jobs.length) return;
     for (const job of jobs) this.sent[job.id] = job.key;
     setShared("cc.worklog.jobs", [...(shared("cc.worklog.jobs") ?? []), ...jobs]);
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (let i = 0; i < 480 && jobs.some((j) => !shared("cc.worklog.results")?.[j.id]); i++) await cx.sleep(250);
       this.askWorklogs(cx);
       cx.notify();
@@ -1209,11 +1213,11 @@ export default class Tasks extends View {
       .child(div().text_size(10.5).font_medium().text_color(t.dim).child(text)).child(div().flex_1()).when(Boolean(extra), (el) => el.child(extra));
     const chip = (id, text) => div().id(`span-${id}`).flex_none().px(8).py(3).rounded(6).border_1().text_size(11.5).cursor_pointer()
       .border_color(this.span === id ? t.accent : t.border).text_color(this.span === id ? t.accent : t.muted).hover((st) => st.bg(t.hover))
-      .on_click((_e, cx) => { this.span = id; cx.notify(); }).child(text);
+      .on_click(click((_e, cx) => { this.span = id; cx.notify(); })).child(text);
     const button = (id, text, primary, action, enabled = true) => h_flex().id(id).h(32).px(14).items_center().rounded(8).flex_none()
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((st) => st.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => { if (enabled) { action(cx); cx.notify(); } }).child(text);
+      .hover((st) => st.opacity(enabled ? 0.88 : 0.5)).on_click(click((_e, cx) => { if (enabled) { action(cx); cx.notify(); } })).child(text);
     const cell = (w, text, color = t.muted) => div().w(w).flex_none().text_right().text_size(12).text_color(color).child(text);
     const hours = Number(shared("cc.settings")?.standup?.hours) > 0 ? Number(shared("cc.settings").standup.hours) : 24;
 
@@ -1239,13 +1243,13 @@ export default class Tasks extends View {
         .child(h_flex().id(`row-${r.key || "other"}`).h(34).px(6).gap(8).items_center().rounded(6).hover((s) => s.bg(t.hover))
           .child(div().id(`tick-${r.key || "other"}`).w(16).h(16).flex_none().flex().items_center().justify_center().rounded(4)
             .when(Boolean(log), (el) => el.border_1().border_color(log.ticked ? t.accent : t.input).cursor_pointer()
-              .on_click((_e, cx) => { log.ticked = !log.ticked; cx.notify(); })
+              .on_click(click((_e, cx) => { log.ticked = !log.ticked; cx.notify(); }))
               .when(log.ticked, (el) => el.child(svg(ICON("check")).size(12).text_color(t.accent)))))
           .child(h_flex().id(`fold-${r.key || "other"}`).flex_1().min_w(0).gap(6).items_center().cursor_pointer()
-            .on_click((_e, cx) => { const k = r.key || "other"; if (this.unfolded.has(k)) this.unfolded.delete(k); else this.unfolded.add(k); cx.notify(); })
+            .on_click(click((_e, cx) => { const k = r.key || "other"; if (this.unfolded.has(k)) this.unfolded.delete(k); else this.unfolded.add(k); cx.notify(); }))
             .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.dim))
             .when(!other, (el) => el.child(div().id(`key-${r.key}`).flex_none().text_size(12).text_color(t.accent).cursor_pointer()
-              .when(Boolean(r.url), (el) => el.hover((s) => s.opacity(0.75)).on_click((_e, cx) => { browse(r.url); cx.stop_propagation(); }))
+              .when(Boolean(r.url), (el) => el.hover((s) => s.opacity(0.75)).on_click(click((_e, cx) => { browse(r.url); cx.stop_propagation(); })))
               .child(r.key)))
             .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(other ? t.muted : t.foreground)
               .child(other ? "Other: agents on no ticket" : r.title || "")))
@@ -1282,20 +1286,20 @@ export default class Tasks extends View {
         .child(div().id("cc-standup-zoom").flex_none().w(26).h(26).flex().items_center().justify_center().rounded(6)
           .opacity(this.generating ? 0.4 : 1).cursor_pointer().hover((s) => s.bg(t.hover))
           .tooltip(this.generating ? "Wait for the standup" : this.zoomed ? "Back to a dialog" : "Zoom the report over the window")
-          .on_click((_e, cx) => { if (!this.generating) this.zoomStandup(); cx.notify(); })
+          .on_click(click((_e, cx) => { if (!this.generating) this.zoomStandup(); cx.notify(); }))
           .child(svg(`mods/cc-tasks/${this.zoomed ? "unzoom" : "zoom"}.svg`).size(14).text_color(t.muted)))
         .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
       .child(v_flex().id("cc-standup-body").when(this.zoomed, (el) => el.h(cap)).when(!this.zoomed, (el) => el.max_h(cap)).pr(9).gap(8).overflow_y_scrollbar()
         .when(!report, (el) => el.child(div().py(20).text_color(t.muted).child(this.generating ? "Making your first standup…" : "No standup yet: press Make.")))
         .when(Boolean(report), (el) => el
           .child(heading("STANDUP", div().id("cc-standup-copy").flex_none().text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.opacity(0.75))
-            .on_click((_e, cx) => { cx.write_to_clipboard(markdown); this.said = "Copied the standup."; cx.notify(); }).child("Copy")))
+            .on_click(click((_e, cx) => { cx.write_to_clipboard(markdown); this.said = "Copied the standup."; cx.notify(); })).child("Copy")))
           // Its own height, scrolling, so the time table under it is in sight from the start.
           .child(div().flex_none().h(reportHeight).px(12).py(10).rounded(8).bg(t.raised)
             .child(TextView.markdown("cc-standup-text", markdown).size_full().text_size(12.5).text_color(t.foreground).selectable(true).scrollable(true)))
           // A click on the heading folds the table, which gives its room to the report; folded, it says what Log would do.
           .child(h_flex().id("cc-standup-table").pt(4).gap(6).items_center().cursor_pointer()
-            .on_click((_e, cx) => { this.tableOpen = !this.tableOpen; localStorage.setItem("standupTable", this.tableOpen ? "open" : "closed"); cx.notify(); })
+            .on_click(click((_e, cx) => { this.tableOpen = !this.tableOpen; localStorage.setItem("standupTable", this.tableOpen ? "open" : "closed"); cx.notify(); }))
             .child(svg(ICON(this.tableOpen ? "chevron-down" : "chevron-right")).size(12).flex_none().text_color(t.dim))
             .child(div().text_size(10.5).font_medium().text_color(t.dim).child("TIME SPENT"))
             .child(div().flex_1())
@@ -1329,11 +1333,11 @@ export default class Tasks extends View {
     const field = (state, width) => Input.new(state).h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5)
       .when(Boolean(width), (el) => el.w(width).flex_none()).when(!width, (el) => el.flex_1());
     const chip = (id, text, on, pick) => div().id(id).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
-      .border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted).hover((st) => st.bg(t.hover)).on_click((_e, cx) => { pick(); cx.notify(); }).child(text);
+      .border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted).hover((st) => st.bg(t.hover)).on_click(click((_e, cx) => { pick(); cx.notify(); })).child(text);
     const button = (id, text, primary, action, enabled = true) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised).opacity(enabled ? 1 : 0.5)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
-      .hover((st) => st.opacity(enabled ? 0.88 : 0.5)).on_click((_e, cx) => { if (enabled) { action(cx); cx.notify(); } }).child(text);
+      .hover((st) => st.opacity(enabled ? 0.88 : 0.5)).on_click(click((_e, cx) => { if (enabled) { action(cx); cx.notify(); } })).child(text);
     const types = jira && meta.jira?.project === ticket.project ? TYPES.filter((name) => meta.jira.types?.includes(name)) : [];
 
     return v_flex().id("cc-create").track_focus(this.handle)
@@ -1408,7 +1412,7 @@ export default class Tasks extends View {
     }
     this.busy = true;
     cx.notify();
-    cx.spawn(async () => {
+    spawn(cx, async () => {
       await hc(["label", props().link.address, `${LINK}=${choice.value}`]).catch(() => null);
       closeOverlay(props().overlay);
     });
@@ -1450,7 +1454,7 @@ export default class Tasks extends View {
     const linked = of ? current === c.value : (current ?? "") === c.value.toLowerCase() || (Boolean(c.key) && current === c.key.toLowerCase());
     return h_flex().id(`link-${n}`).h(30).px(8).gap(8).rounded(7).items_center().flex_none().cursor_pointer()
       .when(n === this.at, (el) => el.bg(t.selected)).when(n !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
-      .on_click((_e, cx) => this.choose(cx, c))
+      .on_click(click((_e, cx) => this.choose(cx, c)))
       .when(Boolean(c.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child(c.key)))
       .child(div().flex_1().min_w(0).truncate().when(!c.key, (el) => el.text_color(t.muted)).child(c.title))
       .when(Boolean(c.epic), (el) => el.child(epicTag(t)))
@@ -1463,7 +1467,7 @@ export default class Tasks extends View {
   noteRow(t, c, n) {
     return h_flex().id(`link-${n}`).h(30).px(8).gap(8).rounded(7).items_center().flex_none().cursor_pointer()
       .when(n === this.at, (el) => el.bg(t.selected)).when(n !== this.at, (el) => el.hover((st) => st.bg(t.hover)))
-      .on_click((_e, cx) => this.takeNotes(cx, c))
+      .on_click(click((_e, cx) => this.takeNotes(cx, c)))
       .child(div().flex_1().min_w(0).truncate().when(Boolean(c.fresh), (el) => el.text_color(t.muted)).child(c.fresh ? (c.doc ? "Start a new document" : "Start a new file") : c.label))
       .child(div().flex_none().text_size(10.5).text_color(t.dim).child(c.fresh ? c.label : c.at ? ago(c.at) : ""));
   }
@@ -1490,7 +1494,7 @@ export default class Tasks extends View {
     // this popup first instead: an overlay closed after the next one opened takes the keyboard with it, and the new
     // one's field would wait for a click.
     const row = (id, mark, name, action, { ticked = false, opens = false } = {}) => h_flex().id(`menu-${id}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
-      .hover((st) => st.bg(t.selected)).on_click(() => { if (opens) closeOverlay(overlay); action(); if (!opens) closeOverlay(overlay); })
+      .hover((st) => st.bg(t.selected)).on_click(click(() => { if (opens) closeOverlay(overlay); action(); if (!opens) closeOverlay(overlay); }))
       .child(div().w(14).flex_none().flex().justify_center().child(mark)).child(div().flex_1().child(name))
       .when(ticked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted)));
     const actions = [
@@ -1527,13 +1531,13 @@ export default class Tasks extends View {
     const stop = (_e, cx) => cx.stop_propagation();
     const caption = (id, icon, label, command) => div().id(id).size(windows ? 28 : 22).flex_none().flex().items_center().justify_center()
       .rounded(windows ? 6 : 11).when(!windows, (el) => el.bg(t.raised)).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .tooltip(label).on_mouse_down("left", stop).on_click(() => run(command))
+      .tooltip(label).on_mouse_down("left", stop).on_click(click(() => run(command)))
       .child(svg(`mods/tabs/win-${icon}.svg`).size(windows ? 16 : 14));
     return h_flex().size_full().items_end().justify_end().pr(12)
       .child(h_flex().h(35).items_center()
         .child(h_flex().id("cc-tasks-toggle").h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5)
           .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-          .on_mouse_down("left", stop).on_click((_e, cx) => cycleTasks(cx))
+          .on_mouse_down("left", stop).on_click(click((_e, cx) => cycleTasks(cx)))
           .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks"))
         .when(Boolean(props()?.captions && w?.buttons), (el) => el.child(h_flex().ml(16).gap(8).flex_none()
           .child(caption("cc-minimize", "min", "Minimize", "window.minimize"))
@@ -1570,7 +1574,7 @@ export default class Tasks extends View {
 
     const icon = (id, path, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted)
       .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); }).child(svg(path).size(14));
+      .on_click(click((_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); })).child(svg(path).size(14));
     // An issue's label as its tracker has it: a dot in its colour (Jira's have none) and its name.
     const tag = (l, n) => h_flex().id(`tag-${n}-${l.name}`).flex_none().max_w(110).h(16).px(5).gap(4).items_center().rounded(8).border_1().border_color(t.border).text_size(10.5).text_color(t.muted)
       .child(div().size(6).flex_none().rounded(3).bg(l.color ?? t.dim)).child(div().min_w(0).truncate().child(l.name));
@@ -1598,12 +1602,12 @@ export default class Tasks extends View {
     const markBox = (task, w = 12, h = 20) => div().id(`mark-${task.key}`).w(w).h(h).flex_none().flex().items_center().justify_center().rounded(3)
       .cursor_pointer().tooltip(task.starred ? "Unstar" : "Star").hover((s) => s.bg(t.hover))
       .on_hover((over, cx) => { if (over) this.markHover = task.key; else if (this.markHover === task.key) this.markHover = null; cx.notify(); })
-      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); setStar(task.key, !task.starred); cx.notify(); })
+      .on_mouse_down("left", stop).on_click(click((_e, cx) => { cx.stop_propagation(); setStar(task.key, !task.starred); cx.notify(); }))
       .child(mark(task));
     // A task's key (ENG-412, docs#57), which opens the issue or PR in the browser.
     const key = (item, tone) => div().id(`key-${item.provider}-${item.identifier}`).flex_none().text_size(11).text_color(t[tone]).cursor_pointer()
       .hover((s) => s.text_color(t.accent)).tooltip(`Open in ${SOURCE[item.provider]}`).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); browse(item.url); }).child(label(item));
+      .on_click(click((_e, cx) => { cx.stop_propagation(); browse(item.url); })).child(label(item));
     const prBits = (pr) => [PR_STATE[pr.state], pr.state === "open" || pr.state === "draft" ? PR_CI[pr.ci] : null, pr.state === "open" ? PR_REVIEW[pr.review] : null].filter(Boolean);
     // What the checkout's git says, where a branch is named: `!` for uncommitted files, ↑ ahead, ↓ behind.
     const gitState = (g, id) => h_flex().id(id).flex_none().gap(4).text_size(11).tooltip(g ? gitTip(g) : null)
@@ -1613,7 +1617,7 @@ export default class Tasks extends View {
       const on = this.view === view;
       return h_flex().id(`view-${view}`).h(26).px(11).gap(6).flex_none().items_center().rounded(13).border_1().cursor_pointer()
         .border_color(on ? t.selected : t.border).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
-        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.show(view); cx.notify(); })
+        .hover((s) => s.text_color(t.foreground)).on_click(click((_e, cx) => { this.show(view); cx.notify(); }))
         .child(div().font_medium().child(name)).when(count !== undefined, (el) => el.child(div().text_color(t.dim).child(String(count))));
     };
     const running = sources.some((s) => s.running), last = Math.max(0, ...sources.map((s) => s.at ?? 0));
@@ -1677,11 +1681,11 @@ export default class Tasks extends View {
       const ticked = value ? filters[id].includes(value) : !filters[id].length;
       return h_flex().id(`filter-${id}-${value || "all"}`).h(30).px(9).gap(9).rounded(7).items_center().flex_none().cursor_pointer()
         .hover((s) => s.bg(t.selected))
-        .on_click((_e, cx) => {
+        .on_click(click((_e, cx) => {
           const next = !value ? [] : ticked ? filters[id].filter((v) => v !== value) : [...filters[id], value];
           saveFilters({ ...filters, [id]: next });
           cx.notify();
-        })
+        }))
         .child(div().w(14).flex_none().flex().justify_center().when(ticked, (el) => el.child(svg(ICON("check")).size(13).flex_none().text_color(t.muted))))
         .child(div().flex_1().min_w(0).truncate().child(one)).child(div().text_color(t.dim).child(String(count)));
     };
@@ -1705,12 +1709,12 @@ export default class Tasks extends View {
     const clear = h_flex().id("filter-clear").flex_none().h(24).px(8).gap(4).items_center().rounded(12).text_size(12).text_color(t.dim)
       .tooltip("Clear the filters and the search")
       .when(clearable, (el) => el.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => {
+        .on_click(click((_e, cx) => {
           saveFilters({ ...NO_FILTERS });
           this.search.set_value("");
           this.query = "";
           cx.notify();
-        }))
+        })))
       .child(svg(ICON("x")).size(11).flex_none()).child("Clear");
 
     // Two lines: what it is, then who is on it and how its PR stands, with its key at the end.
@@ -1760,15 +1764,15 @@ export default class Tasks extends View {
         .when(Boolean(task.parent), (el) => el
           .child(last ? guide().top(0).h(10) : guide().top(0).bottom(0))
           .child(div().absolute().left(30).top(9).w(10).h(8).border_l(1).border_b(1).rounded_bl(6).border_color(t.border)))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); menu(); })
+        .on_mouse_down("right", click((_e, cx) => { cx.stop_propagation(); menu(); }))
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => {
+        .on_click(click((_e, cx) => {
           this.picked = task.key;
           this.show("details");
           // Its first agent's pane comes forward, unless you are already in a pane of one of its agents.
           if (task.agents.length && !task.agents.some((a) => a.address === at?.terminal)) focus(task.agents[0]);
           cx.notify();
-        })
+        }))
         .child(h_flex().h(22).gap(4).items_center()
           // The app its agent runs, leading the row in a slot of its own as the builtin Agents panel leads an agent's;
           // with no agent, the mark of the tracker the ticket is from. A task with neither, or an app with no icon,
@@ -1778,7 +1782,7 @@ export default class Tasks extends View {
           .when(isEpic(item), (el) => el.child(epicTag(t)))
           // How many children it has, with a chevron that says whether they are shown.
           .when(kids > 0, (el) => el.child(h_flex().id(`fold-${task.key}`).flex_none().h(20).px(5).gap(3).items_center().rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
-            .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(folded ? "Show its subtasks" : "Hide its subtasks").on_mouse_down("left", stop).on_click(fold)
+            .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(folded ? "Show its subtasks" : "Hide its subtasks").on_mouse_down("left", stop).on_click(click(fold))
             .child(String(kids)).child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(10))))
           .when(starting.has(task.key), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("starting…")))
           // Where it stands for you, at the end of the line as the builtin panel puts it: a dot, a spinner while it
@@ -1819,7 +1823,7 @@ export default class Tasks extends View {
       // Offline is there only while something is.
       if (id === "offline" && !list.length) return;
       rows.push({ el: h_flex().id(`stage-${id}`).flex_none().h(32).mx(8).mt(n > 0 ? 6 : 8).mb(2).px(8).gap(7).items_center().rounded(8).text_size(12.5).cursor_pointer().bg(t.raised)
-        .on_click((_e, cx) => { this.folded[id] = !folded; localStorage.setItem("folded", JSON.stringify(this.folded)); cx.notify(); })
+        .on_click(click((_e, cx) => { this.folded[id] = !folded; localStorage.setItem("folded", JSON.stringify(this.folded)); cx.notify(); }))
         .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
         .child(dot(stageColor(stages, id))).child(div().font_medium().child(name)).child(div().text_color(t.dim).child(String(list.length)))
         .when(waiting > 0, (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`${waiting} need${waiting === 1 ? "s" : ""} you`))) });
@@ -1899,14 +1903,14 @@ export default class Tasks extends View {
     // A small text button at the end of a section's heading.
     const action = (id, text, run) => div().id(`${id}-${task.key}`).flex_none().text_size(11.5)
       .when(Boolean(run), (el) => el.text_color(t.muted).cursor_pointer().hover((st) => st.text_color(t.foreground)).on_mouse_down("left", ui.stop)
-        .on_click((_e, cx) => { cx.stop_propagation(); run(cx); }))
+        .on_click(click((_e, cx) => { cx.stop_propagation(); run(cx); })))
       .when(!run, (el) => el.text_color(t.dim).opacity(0.6)).child(text);
     // flush: the body's rows reach the edges and bring their own padding.
     const section = (id, name, count, actions, body, flush = false) => {
       const closed = Boolean(this.closed[id]);
       return v_flex().flex_none().border_t(1).border_color(t.border)
         .child(h_flex().id(`section-${id}`).px(12).pt(9).pb(6).gap(7).items_center().cursor_pointer()
-          .on_click((_e, cx) => { this.closed[id] = !closed; localStorage.setItem("closed", JSON.stringify(this.closed)); cx.notify(); })
+          .on_click(click((_e, cx) => { this.closed[id] = !closed; localStorage.setItem("closed", JSON.stringify(this.closed)); cx.notify(); }))
           .child(svg(ICON(closed ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
           .child(div().text_size(12).font_medium().text_color(t.muted).child(name))
           .when(count !== null, (el) => el.child(ui.badge(count)))
@@ -1924,14 +1928,14 @@ export default class Tasks extends View {
     // name and the gap beside it are part of what you point at. What the click said of itself is a line of its own under
     // the value it copied, aligned with it, so the row's value stays where it was and the confirmation is under the row
     // it belongs to.
-    const property = (name, value, href, click, confirm = null, tip = "Copy the prompt") => v_flex().gap(2)
+    const property = (name, value, href, action, confirm = null, tip = "Copy the prompt") => v_flex().gap(2)
       .child(h_flex().gap(10).text_size(12)
-        .when(Boolean(click), (el) => el.cursor_pointer().tooltip(tip).hover((s) => s.opacity(0.75))
-          .on_click((_e, cx) => { cx.stop_propagation(); click(cx); }))
+        .when(Boolean(action), (el) => el.cursor_pointer().tooltip(tip).hover((s) => s.opacity(0.75))
+          .on_click(click((_e, cx) => { cx.stop_propagation(); action(cx); })))
         .child(div().flex_none().text_color(t.dim).child(name))
         .child(div().flex_1().min_w(0).truncate().text_right()
           .when(Boolean(href), (el) => el.text_color(t.accent).cursor_pointer().tooltip(href).hover((s) => s.opacity(0.75))
-            .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(href); }))
+            .on_click(click((_e, cx) => { cx.stop_propagation(); ui.browse(href); })))
           .child(value)))
       .when(Boolean(confirm), (el) => el.child(h_flex().child(div().flex_1())
         .child(div().text_size(11.5).text_color(confirm.error ? t.blocked : t.done).child(confirm.text))));
@@ -1949,7 +1953,7 @@ export default class Tasks extends View {
     // Two lines: the agent and how it is doing, then its space, its branch and what its checkout says.
     const agentRows = task.agents.map((a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer()
       .when(a === mine, (el) => el.bg(t.selected)).when(a !== mine, (el) => el.hover((st) => st.bg(t.hover)))
-      .on_click((_e, cx) => ui.go(a, cx)).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); linkTo(a); })
+      .on_click(click((_e, cx) => ui.go(a, cx))).on_mouse_down("right", click((_e, cx) => { cx.stop_propagation(); linkTo(a); }))
       .tooltip([a.label, placeOf(a), a.branch, a.link && `linked to ${a.link} by hand`].filter(Boolean).join(" · "))
       .child(h_flex().gap(8).items_center()
         .child(div().w(14).flex_none().flex().items_center().justify_center().children([pic(a, 14, t.foreground)].filter(Boolean)))
@@ -1969,20 +1973,20 @@ export default class Tasks extends View {
         .child(div().id(`addr-${task.key}-${a.address}`).flex_none().px(4).rounded(4).text_size(11).cursor_pointer()
           .text_color(this.copied === a.address ? t.done : t.dim).hover((st) => st.bg(t.raised).text_color(t.foreground))
           .tooltip(`Copy ${a.address}`).on_mouse_down("left", ui.stop)
-          .on_click((_e, cx) => {
+          .on_click(click((_e, cx) => {
             cx.stop_propagation();
             cx.write_to_clipboard(a.address);
             this.copied = a.address;
             cx.notify();
-            cx.spawn(async (cx) => { await cx.sleep(1500); if (this.copied === a.address) { this.copied = null; cx.notify(); } });
-          })
+            spawn(cx, async (cx) => { await cx.sleep(1500); if (this.copied === a.address) { this.copied = null; cx.notify(); } });
+          }))
           .child(this.copied === a.address ? "copied" : a.address))));
     // A closed agent stays where it worked: greyed, with what it was, a click starting it again in its folder.
     const gone = task.closed ?? [];
     const closedRow = (a) => v_flex().id(`ag-${task.key}-${a.address}`).flex_none().mx(8).px(4).py(4).gap(2).rounded(7).cursor_pointer().opacity(0.55)
       .hover((st) => st.opacity(1).bg(t.hover))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.resume(cx, a); })
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.forget(a); cx.notify(); })
+      .on_click(click((_e, cx) => { cx.stop_propagation(); this.resume(cx, a); }))
+      .on_mouse_down("right", click((_e, cx) => { cx.stop_propagation(); this.forget(a); cx.notify(); }))
       .tooltip([a.label, placeOf(a), a.branch, a.link && `linked to ${a.link} by hand`, "closed: click to resume it, right-click to forget it"].filter(Boolean).join(" · "))
       .child(h_flex().gap(8).items_center()
         .child(div().w(14).flex_none().flex().items_center().justify_center().children([pic(a, 14, t.dim)].filter(Boolean)))
@@ -2023,7 +2027,7 @@ export default class Tasks extends View {
       if (bare) this.title(cx, l.url);
       return lead(h_flex().id(`link-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(8).items_start().rounded(7).cursor_pointer()
         .tooltip(l.url).hover((st) => st.bg(t.hover))
-        .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); }), l)
+        .on_click(click((_e, cx) => { cx.stop_propagation(); ui.browse(l.url); })), l)
         .child(div().flex_1().min_w(0).text_size(12).child(title || l.text));
     });
     // A link in a row opens on a click of its own, which a body of Markdown gives no way to tell it to do, so the row is
@@ -2033,7 +2037,7 @@ export default class Tasks extends View {
       h_flex().id(`item-${task.key}-${n}`).flex_none().mx(8).px(RESOURCE_PAD).py(RESOURCE_PAD).gap(8).items_start().rounded(7), it)
       .child(h_flex().flex_1().min_w(0).flex_wrap().text_size(12).children(it.segments.map((seg) => div().min_w(0)
         .when(Boolean(seg.url), (el) => el.text_color(t.accent).cursor_pointer().tooltip(seg.url).hover((st) => st.opacity(0.75))
-          .on_click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); }))
+          .on_click(click((_e, cx) => { cx.stop_propagation(); ui.browse(seg.url); })))
         .child(seg.text)))));
     const resourceRows = [...linkRows, ...itemRows];
     const properties = [
@@ -2061,7 +2065,7 @@ export default class Tasks extends View {
         .when(!task.children.length, (el) => el.child(h_flex().pl(18).gap(8).items_center().text_size(11.5).text_color(t.dim)
           .when(Boolean(task.parent), (el) => el.child("Part of").child(h_flex().id(`parent-${task.key}`).flex_1().min_w(0).gap(6).cursor_pointer()
             .tooltip([task.parent.item && label(task.parent.item), task.parent.title, !task.parentTracked && "(set here, not in the tracker)"].filter(Boolean).join(" "))
-            .hover((st) => st.opacity(0.75)).on_click((_e, cx) => { this.picked = task.parent.key; cx.notify(); })
+            .hover((st) => st.opacity(0.75)).on_click(click((_e, cx) => { this.picked = task.parent.key; cx.notify(); }))
             .when(Boolean(task.parent?.item), (el) => el.child(div().flex_none().text_color(t.accent).child(label(task.parent.item))))
             .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(task.parent?.title ?? ""))))
           .when(!task.parent, (el) => el.child(div().flex_1()))
@@ -2073,7 +2077,7 @@ export default class Tasks extends View {
             .when(Boolean(task.needsYou), (el) => el.child(div().text_color(t.blocked).child("needs you")))
             .when(Boolean(pri), (el) => el.child(div().text_color(t[pri[1]]).child(pri[0])))
             .when(Boolean(when), (el) => el.child(div().text_color(t[when.tone]).child(when.label))))
-          .children(prs.map((pr) => h_flex().id(`pr-${task.key}-${pr.number}`).gap(7).items_center().cursor_pointer().hover((st) => st.opacity(0.75)).on_click(() => ui.browse(pr.url))
+          .children(prs.map((pr) => h_flex().id(`pr-${task.key}-${pr.number}`).gap(7).items_center().cursor_pointer().hover((st) => st.opacity(0.75)).on_click(click(() => ui.browse(pr.url)))
             .tooltip(`#${pr.number} ${pr.title}`)
             .child(svg(ICON("git-compare")).size(11).flex_none().text_color(t.dim)).child(div().flex_none().text_color(t.muted).child(`PR #${pr.number}`))
             .children(ui.prBits(pr).map(([text, tone]) => div().flex_none().text_color(t[tone]).child(text)))
@@ -2089,16 +2093,16 @@ export default class Tasks extends View {
               ...stages.map(({ id, name }) => {
                 const on = task.stage === id;
                 return div().id(`mv-${task.key}-${id}`).px(7).py(2).rounded(5).border_1().border_color(on ? t.accent : t.border).text_color(on ? t.accent : t.muted)
-                  .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { setStage(task.key, id, new Set(tasks.map((x) => x.key))); cx.notify(); }).child(name);
+                  .cursor_pointer().hover((st) => st.bg(t.hover)).on_click(click((_e, cx) => { setStage(task.key, id, new Set(tasks.map((x) => x.key))); cx.notify(); })).child(name);
               }),
               // Its own stage again: the choice taken off, in every app this one syncs with.
               ...(task.chosen ? [div().id(`mv-${task.key}-auto`).px(7).py(2).rounded(5).border_1().border_color(t.border).text_color(t.muted)
-                .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { setStage(task.key, NO_STAGE, new Set(tasks.map((x) => x.key))); cx.notify(); })
+                .cursor_pointer().hover((st) => st.bg(t.hover)).on_click(click((_e, cx) => { setStage(task.key, NO_STAGE, new Set(tasks.map((x) => x.key))); cx.notify(); }))
                 .child("Use its own stage")] : []),
             ])))))
       .when(task.children.length > 0, (el) => el.child(section("subtasks", "Subtasks", task.children.length, [],
         task.children.map((child) => h_flex().id(`sub-${child.key}`).flex_none().mx(8).px(4).py(4).gap(8).items_center().rounded(7).cursor_pointer().tooltip(child.title)
-          .hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.picked = child.key; cx.notify(); })
+          .hover((st) => st.bg(t.hover)).on_click(click((_e, cx) => { this.picked = child.key; cx.notify(); }))
           .child(div().w(10).flex_none().flex().justify_center().child(ui.mark(child)))
           .child(div().flex_1().min_w(0).truncate().child(child.title))
           .when(child.agents.length > 0, (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${child.agents.length} agent${child.agents.length === 1 ? "" : "s"}`)))
@@ -2158,7 +2162,7 @@ export default class Tasks extends View {
                 .border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim)
                 .tooltip(!can ? (a.offline ? `${a.machine} is offline` : `${a.program ?? a.app ?? "This agent"}'s transcript can't be read: Claude Code and pi only`)
                   : `${on ? "Leave out" : "Read"} ${a.label} (${placeOf(a)}, ${a.address})`)
-                .when(can, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { toggleRead(a); cx.notify(); }))
+                .when(can, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click(click((_e, cx) => { toggleRead(a); cx.notify(); })))
                 .when(!can, (el) => el.opacity(0.6))
                 .child(a.label);
             }))] : []),
@@ -2184,6 +2188,6 @@ export default class Tasks extends View {
           ...(item.description.length >= 600 ? [div().text_size(11).text_color(t.dim).child("…")] : [])])))
       // The id stays `links`: it is the key this section's fold state is stored under.
       .when(resourceRows.length > 0, (el) => el.child(section("links", "Resources", resourceRows.length, [], resourceRows, true)))
-      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, click, confirm, tip]) => property(name, value, href, click, confirm, tip)))));
+      .when(properties.length > 0, (el) => el.child(section("properties", "Properties", null, [], properties.map(([name, value, href, action, confirm, tip]) => property(name, value, href, action, confirm, tip)))));
   }
 }

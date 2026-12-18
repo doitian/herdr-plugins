@@ -20,7 +20,7 @@ const duration = (seconds) => {
 };
 
 export class WorklogJobs {
-  constructor() { this.running = false; this.asked = shared("cc.worklog.request")?.id ?? null; }
+  constructor(spawn) { this.spawn = spawn; this.running = false; this.asked = shared("cc.worklog.request")?.id ?? null; }
 
   check(cx, host) {
     this.meta(cx, host);
@@ -28,7 +28,7 @@ export class WorklogJobs {
     if (this.running || !job) return;
     this.running = true;
     setShared(JOBS, (shared(JOBS) ?? []).filter((j) => j.id !== job.id));
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       let result;
       try {
         if (!ready(host.settings)) throw new Error("Jira isn't configured");
@@ -50,7 +50,7 @@ export class WorklogJobs {
     const asked = shared("cc.worklog.request");
     if (!asked?.id || asked.id === this.asked) return;
     this.asked = asked.id;
-    cx.spawn(async () => {
+    this.spawn(cx, async () => {
       const s = host.settings, wanted = asked.linear ?? [];
       const linear = wanted.length && s.linear.enabled !== false && s.linear.apiKey ? await issuesByKey(s.linear.apiKey, wanted).catch(() => ({})) : {};
       if (!ready(s)) return setShared("cc.worklog.meta", { id: asked.id, ready: false, issues: {}, linear });

@@ -4,7 +4,7 @@
 // and, with settings' `sync`, keeps the stages chosen by hand and Set parent the same on every host.
 
 import { View, div } from "gpui-kit";
-import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, nextCommand, checking, watchFolder, machines, window as appWindow } from "herdr";
+import { spaces, panes, terminals, theme, run, exec, shared, setShared, appHome, notify, readTextFile, writeTextFile, nextCommand, checking, watchFolder, machines, window as appWindow } from "herdr";
 import * as fs from "fs/promises";
 import { openIssues, moveToStarted as linearMove } from "./linear.js";
 import { sprintIssues, moveToStarted as jiraMove } from "./jira.js";
@@ -19,6 +19,10 @@ import { backoff } from "./backoff.js";
 import { hostInfo, hostSettings } from "./hosts.js";
 import { launchArgv } from "./launch.js";
 import { openHere } from "./open.js";
+import { guarded } from "./errors.js";
+
+// A click that throws or a spawned task that rejects is shown and written down (errors.js).
+const { spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
@@ -62,13 +66,13 @@ export default class Sync extends View {
     this.watches = new Map();
     this.refreshed = shared("cc.refresh") ?? 0;
     this.scanAsked = shared("cc.repos.scan") ?? 0;
-    this.jobs = new StartJobs();
-    this.creating = new CreateJobs();
-    this.worklogs = new WorklogJobs();
-    this.stateSync = new StateSync({ get: shared, set: setShared });
+    this.jobs = new StartJobs(spawn);
+    this.creating = new CreateJobs(spawn);
+    this.worklogs = new WorklogJobs(spawn);
+    this.stateSync = new StateSync({ get: shared, set: setShared }, spawn);
     if (checking()) return;
     // Settings first, then the rest: before they load, every source would look unconfigured.
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       await this.readSettings();
       this.loaded = true;
       if (this.settings.demo) await this.loadDemo();
@@ -81,7 +85,7 @@ export default class Sync extends View {
       }
     });
     // The settings file is edited by hand: a save applies at once, not at the next tick.
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (;;) {
         const changed = await watchFolder(appHome()).catch(() => null);
         if (!changed) { await cx.sleep(30_000); continue; }
@@ -89,7 +93,7 @@ export default class Sync extends View {
       }
     });
     // The palette's entries, and the Tasks header's buttons.
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "refresh") this.refresh(cx);
@@ -200,7 +204,7 @@ export default class Sync extends View {
   fetch(cx, name) {
     if (this.busy[name]) return;
     this.busy[name] = true;
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       const key = `cc.${name}`, prev = shared(key) ?? {}, branches = this.branches(), linked = this.linked();
       setShared(key, { ...prev, running: true });
       // A failed read keeps the last good list: tasks stay linked to their agents meanwhile.
@@ -242,7 +246,7 @@ export default class Sync extends View {
 
   // Start asks for this once its job has opened the space.
   moveIssue(cx, item) {
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       try {
         const state = item.provider === "jira" ? await jiraMove(this.settings.jira, item.identifier) : await linearMove(this.settings.linear.apiKey, item.identifier);
         notify({ title: `${item.identifier} moved to ${state || "In Progress"}`, level: "success" });
@@ -272,8 +276,8 @@ export default class Sync extends View {
     const stale = () => !same(byCwd(), shared("cc.repos")?.byCwd ?? {});
     const publish = () => { if (stale()) setShared("cc.repos", { ...(shared("cc.repos") ?? {}), byCwd: byCwd() }); };
     // Nothing to ask: only a closed terminal's folder to drop.
-    if (!asking.length) { if (stale()) cx.spawn(async () => publish()); return; }
-    cx.spawn(async () => {
+    if (!asking.length) { if (stale()) spawn(cx, async () => publish()); return; }
+    spawn(cx, async () => {
       for (const [key, { cwd, on }] of asking) {
         this.folders.set(key, await repoOf(cwd, on).catch(() => ({ failedAt: Date.now() })));
         publish();
@@ -317,7 +321,7 @@ export default class Sync extends View {
     if (!due.length) return next;
     this.gitBusy = true;
     for (const [at] of due) this.gitDirty.delete(at);
-    cx.spawn(async (cx) => {
+    spawn(cx, async (cx) => {
       const prev = shared("cc.git") ?? {}, read = {};
       try {
         await Promise.all(due.map(async ([at, { root, on, keys }]) => {
@@ -351,7 +355,7 @@ export default class Sync extends View {
       if (this.watches.size >= GIT_WATCHES) continue;
       const w = { ats, ok: true, handle: null };
       this.watches.set(f, w);
-      cx.spawn(async (cx) => {
+      spawn(cx, async (cx) => {
         while (this.watches.get(f) === w) {
           w.handle = watchFolder(f);
           const changed = await w.handle.catch(() => null);
@@ -417,11 +421,11 @@ export default class Sync extends View {
       this.syncRepos(cx);
       const asked = shared("cc.refresh") ?? 0, scan = shared("cc.repos.scan") ?? 0;
       if (asked > this.refreshed) { this.refreshed = asked; this.refresh(cx); }
-      if (scan > this.scanAsked) { this.scanAsked = scan; cx.spawn(() => this.scanRepos(true)); }
+      if (scan > this.scanAsked) { this.scanAsked = scan; spawn(cx, () => this.scanRepos(true)); }
       // What changed may be a job posted, a branch checked out or a checkout opened; one look however many renders.
       if (!this.dueAsked) {
         this.dueAsked = true;
-        cx.spawn(async (cx) => { this.dueAsked = false; this.due(cx); });
+        spawn(cx, async (cx) => { this.dueAsked = false; this.due(cx); });
       }
     }
     return div().size_full().bg(theme().chrome);

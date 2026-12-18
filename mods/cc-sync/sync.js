@@ -27,8 +27,9 @@ const message = (r) => (r?.stderr || r?.stdout || `exit ${r?.code}`).trim().spli
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36);
 
 export class StateSync {
-  constructor(store) {
+  constructor(store, spawn) {
     this.store = store;
+    this.spawn = spawn;
     this.busy = false;
     this.next = 0;
     this.told = new Set();
@@ -45,7 +46,7 @@ export class StateSync {
     if (Date.now() < this.next) return this.next - Date.now();
     this.busy = true;
     this.failed = false;
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       let news = false;
       try { news = await this.round(); } catch (e) { this.warn("this computer", e); } finally {
         this.quiet = news && !this.failed ? 0 : this.quiet + 1;

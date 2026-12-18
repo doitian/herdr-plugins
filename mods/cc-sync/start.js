@@ -118,7 +118,7 @@ async function branchOf(item, settings) {
 
 // One job at a time: the person sees the space when it opens, not before.
 export class StartJobs {
-  constructor() { this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); this.answers = new Map(); this.branchAnswered = ""; }
+  constructor(spawn) { this.spawn = spawn; this.running = false; this.answered = ""; this.building = false; this.builds = new Map(); this.answers = new Map(); this.branchAnswered = ""; }
 
   // Call when shared state changes. `host` is cc-sync: its settings, and moveIssue for "Move to In Progress".
   check(cx, host) {
@@ -135,7 +135,7 @@ export class StartJobs {
     const job = jobs()[0];
     if (!job) return;
     this.running = true;
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       let error = "";
       try { error = await this.run(job, cx, host); }
       catch (e) { error = String(e?.message ?? e); }
@@ -167,7 +167,7 @@ export class StartJobs {
     // Kept where a job can find it: Start before the answer arrives waits for this build instead of reading (and, with
     // an AI prompt writer, paying for) the issue a second time.
     this.builds.set(ask.id, build);
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       try {
         const answer = await build;
         // A newer ask may have finished first: its answer is the one to keep, and this dialog isn't waiting for this one.
@@ -198,7 +198,7 @@ export class StartJobs {
     this.branchAnswered = ask.id;
     if (Date.now() > (ask.until ?? (ask.at ?? 0) + ASK_TTL)) return setShared(BRANCH_ASK, null);
     if (ownBranch(ask.item)) return setShared(BRANCH_ASK, null);
-    cx.spawn(async (cx) => {
+    this.spawn(cx, async (cx) => {
       // Gone on without it since this was queued (Next, a field edit, Cancel, Esc), or past the deadline: no run is
       // spent on an answer nobody waits for.
       if (shared(BRANCH_ASK)?.id !== ask.id || (ask.until && Date.now() > ask.until)) return cx.notify();

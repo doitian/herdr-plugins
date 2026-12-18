@@ -21,6 +21,33 @@ test("every mod has the same errors.js", () => {
   for (const mod of MODS.slice(1)) assert.equal(read(mod), read(MODS[0]), `mods/${mod}/errors.js`);
 });
 
+test("every click and every spawned task in the mods goes through errors.js", () => {
+  const failures = [];
+  for (const mod of MODS) {
+    for (const { name, text } of sources(mod)) {
+      // A handler that isn't the wrapper's is a throw nobody sees; so is a spawn.
+      for (const m of text.matchAll(/\.on_click\((?!click\()/g)) failures.push(`${name}: on_click at ${text.slice(0, m.index).split("\n").length}`);
+      for (const m of text.matchAll(/(?<![.\w])cx\.spawn\(/g)) failures.push(`${name}: cx.spawn at ${text.slice(0, m.index).split("\n").length}`);
+      // A right click fails as silently: the shared stop helpers cannot throw, every other handler is wrapped.
+      for (const m of text.matchAll(/\.on_mouse_down\([^\n]*/g)) {
+        if (!/click\(|,\s*(ui\.)?stop\)/.test(m[0])) failures.push(`${name}: on_mouse_down at ${text.slice(0, m.index).split("\n").length}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test("each mod makes one guard, and cc-sync's jobs take it", () => {
+  for (const mod of MODS) {
+    const main = readFileSync(new URL(`../mods/${mod}/main.js`, import.meta.url), "utf8");
+    assert.match(main, /import \{ guarded \} from "\.\/errors\.js"/, `mods/${mod}/main.js imports the guard`);
+    assert.match(main, /=\s*guarded\(\{/, `mods/${mod}/main.js makes the guard`);
+  }
+  const sync = readFileSync(new URL("../mods/cc-sync/main.js", import.meta.url), "utf8");
+  for (const job of ["StartJobs", "CreateJobs", "WorklogJobs"]) assert.match(sync, new RegExp(`new ${job}\\(spawn\\)`), job);
+  assert.match(sync, /new StateSync\(\{ get: shared, set: setShared \}, spawn\)/);
+});
+
 // Herdr's readTextFile and writeTextFile: the write happens only if the file still holds what was read, and two
 // writes at once are taken one after the other, as Herdr's are.
 const readText = async (path) => readFile(path, "utf8").then((text) => text, () => null);
