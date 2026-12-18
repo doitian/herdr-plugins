@@ -459,9 +459,8 @@ the document's title, which the machines share, is where the machine goes (below
 made (`api-1.md` for both owners, which can be exactly a new owner-qualified name) is left where it is: its generated
 title line says whose it is, so one naming another task is not shown, uploaded, opened by **Open notes**, summarized,
 or copied as the notes reference the Properties row gives (the row waits for the file's read, and the copy checks the
-file again), one naming this task is its own (shown from disk at once), and one that says neither is not used until you
-**Keep this file** as
-this task's own — the file it showed, not one written since. A resumed agent is a new
+file again), one naming this task is its own (shown from disk at once), and one that says neither cannot be told from
+another task's, so it is not used. A resumed agent is a new
 terminal, so it starts with notes of its own: while its file is not there, Open notes offers the other note files of
 its space, the one written last first, and the one you pick is renamed for this terminal, its title with it. A file
 another agent of that space is still working in is not offered. A space's notes from before this are one file,
@@ -481,12 +480,11 @@ given no text of its own shows the page's title, fetched in the background once.
 
 With `notes.documents` on, the notes are Linear documents, cached in the local file a file-backed task's notes are in
 (`.agents/tasks/<name>`, which stays out of git): the Notes section shows that file as soon as the task's details open,
-from disk, and the document refreshes it in the background — once a minute while the task is shown and after anything
-that acts on it. A refresh writes over the file only while it is still what the last one left there — the mark beside it
-in `.agents/tasks/.doc/<name>.json` says which document and which notes that was — so notes written in the file since
-are kept, and a file and document that both changed is a conflict the section says: the file is kept as you wrote it,
-and what is missing is put into the document in Linear, which is where the notes are written from then on. A cache
-that cannot be written still shows the document's notes, with the trouble said apart from Linear's. The file belongs to
+from disk, and the document is written over it in the background — once a minute while the task is shown and after
+anything that acts on it. The file is a cache: Linear is what it holds, so **a local edit not yet in Linear is silently
+overwritten by the next read**. The mark beside it in `.agents/tasks/.doc/<name>.json` names the notes it belongs to,
+nothing else. A cache that cannot be written still shows the document's notes, with the trouble said apart from
+Linear's. The file belongs to
 one task — a GitHub issue's or review's name carries its owner, so two owners' same-named repositories no longer share
 one — and the mark beside it names the notes it was made for: the work item's own identity (its ticket or issue key, or
 a GitHub identifier), not the agent, terminal or machine whose read or upload left it, nor the place its document was
@@ -494,8 +492,8 @@ found under. Every agent of one task — a second terminal on it, another Herdr 
 notes as the task's, and uploads from them; a note's document is the task's, and a Jira item's project naming it while
 the item is listed and its key's prefix naming it while it is not are the same document's two places, not two tasks'.
 A file whose mark names other notes, carried over by the accepted owner/dash collision or by a notes identity changed
-under it, is left where it is: not shown, not written
-over, and nothing of it is uploaded. A Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
+under it, is another task's and is left where it is: not shown, not written over, and nothing of it is uploaded. A
+Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
 organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
 document named after its project (its key's prefix when the issue carries no project name, and the project's document
 when the ticket's item is no longer listed: the document is looked for under the project first and then under the
@@ -511,9 +509,7 @@ titles of `d7l`'s, while a machine the map leaves out carries its hc name as it 
 is the title's, and is not looked up again. Each computer's `notes.machine` has to be the name every other computer's
 `notes.machines` resolves it to, or the same agent is two documents from two apps; and mapping two distinct machines to
 one name is for when their terminals' notes really are one set, since it puts them back in one place. **Open in Linear** opens the document in Linear, where it is written;
-the Notes section shows the cached file at once, and the read refreshes it, writing the document's notes over it only
-while the file is still what the last refresh put there. Notes you wrote in the file since then are kept, and a document
-that changed under them is a conflict said in the section, the file left as you wrote it. Resources reads the list the notes
+the Notes section shows the cached file at once, and the read writes the document's notes over it. Resources reads the list the notes
 mark as a file's would be. A terminal with no document of its own yet is offered the ones
 under its space's document instead, the one written last first, and the one picked is renamed for this terminal. Only a
 terminal's own documents are offered — a child named `SOL-12` is a ticket's notes, another machine's terminal document
@@ -545,9 +541,9 @@ summary, and none until it writes one. Notes kept in documents need no git repo:
 does need one, since it is kept beside the repo's notes, and the Summary section says so. `notes.documents.team` is the Linear team the documents live
 in — its key, `"SOL"` — and Notes says so where it is missing rather than making notes nowhere; so does a team, an issue
 or a document the API key can't see, and Linear being unreachable. Turning the setting on leaves the files already in
-`.agents/tasks/` where they are — a task's file becomes the cache its document refreshes, and is not written over while
-it holds notes the document does not; a task whose document is not there yet offers **Upload**, which makes it from that
-file — and turns them off: the panel reads documents from then on. Turning it off reads
+`.agents/tasks/` where they are — a task's file becomes the cache its document is written over; a task whose document is
+not there yet offers **Upload**, which makes it from that file — and turns them off: the panel reads documents from then
+on. Turning it off reads
 the files again, and the documents stay in Linear. While its notes file is still there — or the section a space's old file
 kept for the terminal — and a read has found that Linear has no document for those notes yet, the Notes section offers
 **Upload** and nothing else that could make the document: those notes are the only copy, and Upload sends them into the
@@ -556,16 +552,11 @@ Linear has none. Nothing says Linear has none until a read says so: before the f
 without an answer, the section offers **Open in Linear** and no Upload, so a file beside a document that is already
 there is never offered one a slower answer would take away. Once a document exists, Upload is gone: the file is that
 document's cache, written in Linear and refreshed from it, so the section offers **Open in Linear** instead and says the
-file is the cache. A cache file holds nothing to send; notes written in it while a document exists are kept, shown as
-they are, and put into the document in Linear, after which the next read keeps the file as its cache again. What the
-section shows has the Resources list taken out of it, so **Copy notes** is there for a document that does not hold the
-notes yet: it copies the notes' own Markdown whole, that list included, which is what the read takes up once the document
-ends with it. An upload
+file is the cache: notes written in it while a document exists are overwritten by the next read, which is the trade this
+makes. An upload
 brings the file up to the whole document it went into, and a draft in a space's old file is carried into a file of its
-own, which is the document's cache from then on; until the draft is sent a read shows it as the notes it is, rather than
-making the file over it, and once the document ends with the draft the file is made from the document — a draft put into
-Linear by hand is taken up the same way. Text saved into that draft while the upload runs leaves the
-newer text as the source. The title line a whole notes file opens with is not sent, since the
+own, which is the document's cache from then on; while there is no document the draft is the notes a read shows and an
+Upload sends, and once there is one the document wins and the file is written from it. The title line a whole notes file opens with is not sent, since the
 document is titled already, and neither are the blank lines at either end; the section of a space's old file has no title of its own, so a heading it opens with is part of its notes, and it
 is sent as it was written, an indented code block's own spaces and a last line's hard break included. A file holding
 nothing but its title, or only whitespace below it, has nothing to upload, and offers no Upload.
@@ -589,11 +580,6 @@ and then writes. A team changed under the click is refused before anything is wr
   in Linear, the file being its cache, so a task with one offers no Upload; and nothing offers it before a read has
   answered, so a lookup that failed offers none either. Nothing is uploaded before the click: opening a task or its
   Notes sends nothing. See Notes and summary above for the title line, the blank lines and where the result is said.
-- **Copy notes** in the Notes section, while `notes.documents` is on and the task's document exists without the notes
-  the file — or a space's old section — holds: the notes' own Markdown, whole, on the clipboard, to be put into the
-  document in Linear. The section shows the notes with their Resources list taken out and given as rows, so this is the
-  copy that keeps the text as the document will read it; once the document ends with it, the next read keeps the file
-  as its cache.
 - **Open in Linear** opens the document there, where it is written. A document that is not there yet is made only where
   the panel has read that Linear has none *and* the notes here have nothing to send: a Notes section that has not read
   yet, or whose read failed, asks only for a document that is already there. The command is the same last word, for it

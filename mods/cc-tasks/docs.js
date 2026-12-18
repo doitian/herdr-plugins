@@ -367,11 +367,9 @@ export const withUpload = (content, body) => {
 // appended to is the document as it stands rather than what a panel last showed; an edit made in Linear between this
 // read and the write is lost, as it is to any read-then-write. `title` says whether the text is a whole notes file, whose
 // first line is a title the document already has, or a section of a space's old file, whose headings are the notes'.
-// `synced` says the text is the document's own cache and nobody has written in it since, so it is no notes of the
-// user's to append: a document that changed under it is refreshed by the next read, not written to from a stale copy.
-// `added` says whether anything was written, and `why` why nothing was: "empty", "already" for notes the document
-// ends with, or "cached" for a cache left as it is.
-export async function uploadNotes(apiKey, { doc, text, title = true, team: key, synced = false }) {
+// `added` says whether anything was written, and `why` why nothing was: "empty", or "already" for notes the document
+// already ends with.
+export async function uploadNotes(apiKey, { doc, text, title = true, team: key }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
   place(doc);
   const body = uploadBody(text, { title });
@@ -379,7 +377,6 @@ export async function uploadNotes(apiKey, { doc, text, title = true, team: key, 
   const write = async (found, create) => {
     if (!found) return { document: await create(), added: true, why: null };
     if (alreadyUploaded(found.content, body)) return { document: found, added: false, why: "already" };
-    if (synced) return { document: found, added: false, why: "cached" };
     return { document: await updateDocument(apiKey, found.id, { content: withUpload(found.content, body) }), added: true, why: null };
   };
   if (doc.issue) return write(await issueDocument(apiKey, { issue: doc.issue, title: doc.title }),
@@ -401,58 +398,4 @@ export function cachedNotes(heading, content) {
     title = String(heading ?? "").replace(/\r?\n/g, " ").trim();
   if (!title) return body ? `${body}\n` : "";
   return body ? `# ${title}\n\n${body}\n` : `# ${title}\n\n`;
-}
-
-// Whether a document's read is older than the one the cache holds: two reads can overtake each other, and the older
-// answer is no notes to write over the newer one.
-const older = (read, cached) => Boolean(read) && Boolean(cached) && String(read) < String(cached);
-
-// The mark kept beside a cache file: the document (`id`, `updatedAt`, `content`) and the file's own text (`text`), plus
-// the part of the document the file is (`content`) — all of it when the file holds the document's notes, and only what
-// was appended when the document held more than the file did. `lookup` is the notes the cache belongs to, added where
-// the notes' identity is known, so that two tasks whose notes files share a name do not read each other's cache.
-export const cacheMark = ({ id, updatedAt, content }, text) => ({ id, updatedAt, content: shaped(content), text });
-
-// What the Notes section shows, and what the notes' cache file gets, from a read of the task's document. The file is
-// the notes: it is shown first, from disk, and Linear's document refreshes it after that. `file` is the file's text as
-// it is now (null while there is none), `cache` what the last refresh or upload put there (null while there has been
-// none, or while the file was not made by one), and `read` the document's own:
-//   undefined  before it is read: the file as it is, and nothing else, so the first paint is no network call;
-//   null       Linear has no document for these notes: the file stays, and the row offers to make one;
-//   { error }  a read that failed: the file stays, with the reason said beside it;
-//   { id, content, updatedAt }  the document: the file is written from it while the file is still what the last refresh
-//              put there, and is never written over notes the user wrote since. A file that holds notes the document
-//              does not is a conflict, reported where the notes are: the file is kept as the user wrote it, and Upload
-//              is what sends it. A document deleted in Linear (`null`, with a cache) is `gone`, and its notes stay in
-//              the file. `write` is the whole text to publish at the file, `adopt` the mark to keep beside it, and
-//              `text` what the section shows.
-// The mark's `content` is what the file corresponds to in the document: all of it when the file holds the document's
-// notes, and only the part appended to it when the document held more than the file did. A file that is the cache of a
-// document that has more notes is written with the whole of them on the next read, rather than reading as unchanged
-// for ever.
-export function notesFrom({ heading = "", file = null, cache = null, read } = {}) {
-  const kept = { text: file ?? null, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: false };
-  if (read === undefined) return { ...kept, reading: true };
-  if (read === null) return { ...kept, gone: Boolean(cache?.id), missing: true };
-  if (read?.error) return { ...kept, error: read.error };
-  const content = read.content ?? "", text = cachedNotes(heading, content), doc = shaped(content);
-  const mark = cacheMark(read, text);
-  // No file yet: the document's notes make it, at the path the task's notes file would be at.
-  if (file === null) return { ...kept, text, write: text, adopt: mark };
-  const known = cache && cache.id === read.id ? cache : null;
-  // A read Linear answered before the one the cache holds is nothing to write, whatever it says.
-  if (known && older(read.updatedAt, known.updatedAt)) return { ...kept, text: file };
-  const unchanged = Boolean(known) && shaped(known.content) === doc;
-  // The file is still exactly what the last refresh put there: it is Linear's own notes, and a document that changed is
-  // written over it. Nothing is written when Linear has not changed, so an editor is not made to reload for nothing.
-  if (known && file === known.text) return unchanged ? { ...kept, text: file } : { ...kept, text, write: text, adopt: mark };
-  // The file holds notes the last refresh did not put there — the user's own, or a file kept before Linear did — or its
-  // document is another one. Nothing the user wrote is written over. Notes the document already ends with are where
-  // they belong: the file is kept, marked with the part of the document it is, and the next read brings the rest over.
-  const want = shaped(uploadBody(file));
-  if (file === text || (want && (doc === want || doc.endsWith(`\n\n${want}`)))) return { ...kept, text: file, adopt: cacheMark({ ...read, content: doc === want ? content : want }, file) };
-  // A document holding nothing, or one unchanged since the cache, holds nothing newer than the file: the file is shown,
-  // and a conflict is not said of what is not one.
-  if (unchanged || !doc.trim()) return { ...kept, text: file };
-  return { ...kept, text: file, conflict: true };
 }

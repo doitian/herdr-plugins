@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, nameOfMachine, terminalOf, NO_MACHINE, readNotes, cachedNotes, notesFrom, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
+import { documentsSetting, docOf, docLabel, ensureNotes, isTerminalTitle, nameOfMachine, terminalOf, NO_MACHINE, readNotes, cachedNotes, uploadBody, withUpload, alreadyUploaded, uploadNotes } from "../mods/cc-tasks/docs.js";
 import { answer } from "./fake-linear.mjs";
 
 const SETTINGS = { linear: { apiKey: "key" }, notes: { editor: "nvim", documents: { enabled: true, team: "SOL" } } };
@@ -284,69 +284,6 @@ test("a document's notes are cached as the notes file would read, title and Mark
   assert.equal(cachedNotes("", "body\n"), "body\n");
 });
 
-// The cache file first: before the document is read, the section shows the file and nothing is asked of Linear — no
-// write, no network call, only the file's own notes.
-test("before the document is read, the cache file is what is shown", () => {
-  const file = "# SOL-12: Revoke sessions\n\ncached notes\n";
-  assert.deepEqual(notesFrom({ file }), { text: file, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: true });
-  // No file yet: nothing to show, and the section says it is reading rather than that the notes are empty.
-  assert.deepEqual(notesFrom({}), { text: null, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: true });
-});
-
-// The first read makes the cache file from the document; a later read with Linear unchanged writes nothing, so an editor
-// is not reloaded for nothing, and one with the document changed writes it over the file the last refresh put there.
-test("the document makes the cache file, and refreshes it only when Linear changed", () => {
-  const read = { id: "d2", content: "what I wrote\n", updatedAt: "2026-01-01T00:00:02.000Z" };
-  const made = notesFrom({ heading: "SOL-12: Revoke sessions", read });
-  assert.equal(made.text, "# SOL-12: Revoke sessions\n\nwhat I wrote\n");
-  assert.equal(made.write, made.text);
-  assert.deepEqual(made.adopt, { id: "d2", updatedAt: read.updatedAt, content: "what I wrote", text: made.text });
-  // The file is exactly what that read wrote: Linear unchanged is no write at all.
-  const cache = made.adopt, file = made.text;
-  assert.deepEqual(notesFrom({ heading: "SOL-12: Revoke sessions", file, cache, read: { ...read } }).write, null);
-  // Linear's notes changed: they are written over the file.
-  const newer = { ...read, content: "what I wrote\n\nand more\n", updatedAt: "2026-01-01T00:05:00.000Z" };
-  assert.equal(notesFrom({ heading: "SOL-12: Revoke sessions", file, cache, read: newer }).write, "# SOL-12: Revoke sessions\n\nwhat I wrote\n\nand more\n");
-  // A read Linear answered before the one the cache holds writes nothing, however it reads.
-  const stale = notesFrom({ heading: "SOL-12", file, cache, read: { ...newer, content: "older\n", updatedAt: "2026-01-01T00:00:01.000Z" } });
-  assert.deepEqual([stale.write, stale.text], [null, file]);
-});
-
-// The user's own notes in the file are never written over: an unchanged document leaves them be and says nothing, and a
-// document that changed too is a conflict — the file is shown as written, and Upload is what sends it.
-test("a local edit is kept, and one Linear changed under is a conflict", () => {
-  const read = { id: "d2", content: "what I wrote\n", updatedAt: "2026-01-01T00:00:02.000Z" };
-  const cache = { id: "d2", updatedAt: read.updatedAt, content: read.content, text: "# SOL-12\n\nwhat I wrote\n" };
-  const file = "# SOL-12\n\nwhat I wrote\n\nmine too\n";
-  // Linear has not changed: the file's own notes are shown, with nothing said of a conflict.
-  assert.deepEqual(notesFrom({ heading: "SOL-12", file, cache, read }), { text: file, write: null, adopt: null, conflict: false, gone: false, missing: false, error: null, reading: false });
-  // Both changed: the file stays as the user wrote it, and the conflict is said where the notes are.
-  const newer = { ...read, content: "what I wrote\n\nfrom Linear\n", updatedAt: "2026-01-01T00:05:00.000Z" };
-  const both = notesFrom({ heading: "SOL-12", file, cache, read: newer });
-  assert.deepEqual([both.text, both.write, both.conflict], [file, null, true]);
-  // Notes the document already ends with are where they belong: the file is marked with the part of the document it is,
-  // and no conflict is said.
-  const uploaded = "# SOL-12\n\nwhat I wrote\n\nmine too\n";
-  const synced = notesFrom({ heading: "SOL-12", file: uploaded, cache: null, read: { ...read, content: "earlier\n\nwhat I wrote\n\nmine too\n" } });
-  assert.deepEqual([synced.write, synced.conflict, synced.adopt?.text, synced.adopt?.content], [null, false, uploaded, "what I wrote\n\nmine too"]);
-  // The next read of that document brings the whole of it over the file the cache holds, rather than reading as
-  // unchanged because only the part the file is was marked.
-  const full = notesFrom({ heading: "SOL-12", file: uploaded, cache: synced.adopt, read: { ...read, content: "earlier\n\nwhat I wrote\n\nmine too\n" } });
-  assert.deepEqual([full.write, full.text], ["# SOL-12\n\nearlier\n\nwhat I wrote\n\nmine too\n", "# SOL-12\n\nearlier\n\nwhat I wrote\n\nmine too\n"]);
-});
-
-// A document Linear no longer has, and a read that failed: the cache file is what is shown, and stays as it is.
-test("a document that went or could not be read leaves the cache file showing", () => {
-  const file = "# SOL-12\n\ncached notes\n", cache = { id: "d2", updatedAt: "2026-01-01T00:00:02.000Z", content: "cached notes\n", text: file };
-  assert.deepEqual(notesFrom({ heading: "SOL-12", file, cache, read: null }),
-    { text: file, write: null, adopt: null, conflict: false, gone: true, missing: true, error: null, reading: false });
-  assert.deepEqual(notesFrom({ heading: "SOL-12", file, cache, read: { error: "Linear answered 502" } }),
-    { text: file, write: null, adopt: null, conflict: false, gone: false, missing: false, error: "Linear answered 502", reading: false });
-  // A task whose document was never made has nothing that went, and one to make.
-  assert.deepEqual(notesFrom({ heading: "SOL-12", read: null }).missing, true);
-  assert.equal(notesFrom({ heading: "SOL-12", read: null }).gone, false);
-});
-
 // The text an upload takes into the document: the file as Markdown reads it, and without the title line the document is
 // already titled with. A file holding nothing else is nothing to upload — the Notes section offers no Upload for it.
 test("an upload's text is the notes file without its title, its CRLF and the blank lines at either end", () => {
@@ -446,19 +383,6 @@ test("an upload of notes the document already ends with writes nothing", async (
     const again = await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL", text: "# SOL-12\n\nfrom the file\n" });
     assert.deepEqual([again.added, again.why, again.document.id], [false, "already", "d2"]);
     assert.equal(again.document.content, "earlier\n\nfrom the file\n");
-    assert.deepEqual(api.asked.filter((a) => /documentUpdate/.test(a.query)), []);
-  } finally { api.done(); }
-});
-
-// A cache the user has not written in is no notes of theirs: a document that changed under it is the read's to refresh,
-// not the click's to write, so nothing is appended from a stale copy of Linear's own notes.
-test("an untouched cache is not appended after its document changed", async () => {
-  const api = linear({ ...STATE(), documents: [doc("d1", "Solopreneur"), doc("d2", "SOL-12", { parentId: "d1", content: "changed in Linear\n" })] });
-  try {
-    const made = await uploadNotes("key", { doc: { parent: "Solopreneur", title: "SOL-12" }, team: "SOL",
-      text: "# SOL-12\n\nwhat it held before\n", synced: true });
-    assert.deepEqual([made.added, made.why, made.document.id], [false, "cached", "d2"]);
-    assert.equal(api.state.documents[1].content, "changed in Linear\n");
     assert.deepEqual(api.asked.filter((a) => /documentUpdate/.test(a.query)), []);
   } finally { api.done(); }
 });
