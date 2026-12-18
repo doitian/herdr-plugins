@@ -144,6 +144,26 @@ and how many agents work under them, then `new tab`, `new space` and `new space 
 unfolds, Esc leaves, the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`,
 `tab.close`, `tab.new` and `space.new`.
 
+A row is drawn in fixed columns — the status mark, the name, the status word, the space/path and who is in the tab —
+and only the name is flexible (`rowColumns` in `mods/cc-picker/rows.js`). The widths are what make every row's columns
+start at one x: a column never sizes itself by its own text, so a long name is cut with an ellipsis at the column's
+edge and nothing is ever drawn over the column beside it. While a query is in, the space/path column says where the row
+is, or what it was found by when that is not on the row — a folder or a branch is on no other column, while an agent's
+name is already under who. The grouped list has no space/path column, since the space is on the heading above its rows;
+a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
+
+At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 + 112 px with 10 px between them. A popup too
+narrow to keep the name's 160 px does not squeeze the name: it drops whole columns, the space/path one first (below a
+604 px popup, 36 px narrower than `mod.json`'s, where the name then gets 325 px) and who is in the tab next (below
+438 px), leaving the name and the status word. The width is read from the list itself, so a narrower overlay sorts
+itself out, and nothing is dropped at the 640 px popup.
+
+The leading column is the tab's status, not a selection circle (the selection is the row's band): the spinner while an
+agent works, a hollow circle while the tab is idle, a filled one when it needs you or is finished, and nothing at all
+when the tab has no status — an empty column, which keeps the text of every row at the same x either way. Row heights
+come from one table too (`HEIGHT`, `boxOf`), so the strip the list scrolls over and the rows drawn on it are the same
+numbers; the room the `earlier` row and `new tab` keep above themselves is part of their height.
+
 Ctrl+J moves the selection down and Ctrl+K moves it up, as vim's `j` and `k` do, beside ↑ ↓. They are not a second
 handler: `rows.js` has one step — `selectionStep` says which way a key goes, `moveSelection` takes the step — and the
 arrows and the two letters go through it, so they cannot disagree. Both wrap at the ends, as Herdr's picker's arrows do:
