@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -906,6 +906,47 @@ test("a document that is there is opened without the notes' machine", { skip: pr
       assert.equal(linear().documents.length, 2);
     }, { HC_BIN: hc });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// A notes folder or file that cannot be read is no notes folder with nothing in it: the create makes nothing and says so,
+// and once it can be read again the notes are the draft they were — refused as a draft, not made into an empty document
+// with them left outside. The section a space's old file keeps for the terminal is read the same strict way.
+test("no document is made when the notes here cannot be read",
+  { skip: process.platform === "win32" ? "file modes" : false }, () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const notes = join(root, ".agents", "tasks");
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    const args = { doc: { parent: "Solopreneur", title: "SOL-12" }, id: "SOL:document:Solopreneur/SOL-12", github: "",
+      root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    chmodSync(notes, 0o000);
+    try {
+      const refused = ask("notes", args);
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.said, /The notes could not be read, so no document was made/);
+      assert.deepEqual(linear().documents, []);
+    } finally { chmodSync(notes, 0o755); }
+    // Readable again: the draft is what it was, and no document is made empty over it.
+    const held = ask("notes", args);
+    assert.equal(held.out.missing, true);
+    assert.match(held.out.text, /Upload makes the document/);
+    assert.deepEqual(linear().documents, []);
+  });
+  // The old space file, holding the terminal's section, is read strictly too.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    const notes = join(root, ".agents", "tasks");
+    wrote(root, "api.md", "# api\n\n## t42\n\nmy draft\n");
+    const args = { doc: { parent: "api", title: "t42" }, id: "SOL:document:api/t42", github: "", root, file: "api-t42.md",
+      heading: "api · t42", terminal: "t42", legacy: "api.md", on: null };
+    chmodSync(notes, 0o000);
+    try {
+      const refused = ask("notes", args);
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.said, /The notes could not be read, so no document was made/);
+      assert.deepEqual(linear().documents, []);
+    } finally { chmodSync(notes, 0o755); }
+    assert.equal(ask("notes", args).out.missing, true);
+    assert.deepEqual(linear().documents, []);
+  });
 });
 
 // A summary reads the notes of the file for this task, and an old naming rule's file for another task at the same

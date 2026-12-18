@@ -209,6 +209,22 @@ function docFile({ root, file, terminal, legacy }) {
 }
 const docMark = (dir, file) => join(dir, ".doc", `${file}.json`);
 
+// The notes at a place, read strictly for the create guard: the file's text (`null` when there is none), the mark beside
+// it, and the section a space's old file keeps for the terminal while the terminal has no file of its own. Absence is
+// `ENOENT` and nothing else — a folder or a file that cannot be read, a path that is not a file — throws, so that a
+// document is never made over notes nobody could see. A mark's absence is `null`, and one that will not parse is no mark,
+// as it is to the read and the upload: the file's own title line then says whose it is, as theirs do.
+function docHeld({ root, file, terminal, legacy }) {
+  if (!root || !file) return { text: null, cache: null, kept: "" };
+  const dir = join(root, ".agents", "tasks"), path = join(dir, file), mark = docMark(dir, file);
+  let text = null, said = null;
+  try { text = readFileSync(path, "utf8"); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  try { said = readFileSync(mark, "utf8"); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  let cache = null;
+  try { cache = said ? JSON.parse(said) : null; } catch { cache = null; }
+  return { text, cache, kept: text === null && terminal && legacy ? keptSectionStrict(join(dir, legacy), terminal) : "" };
+}
+
 // Whether a mark is exactly the one a read or upload would write: a cache of that document, its notes as they were, and
 // this notes' own. A claim's mark is no cache, nor is one from another state of the document.
 const sameMark = (had, want) => Boolean(had) && !had.claim && had.id === want.id && had.text === want.text
@@ -341,7 +357,20 @@ function docClaimFile({ root, file, id, github, expect }) {
 // terminal's is the one case it reads as a terminal's. Lines end either way; a copy has LF.
 function keptSection(file, terminal) {
   if (!isFile(file)) return "";
-  const lines = readFileSync(file, "utf8").split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
+  return sectionOf(readFileSync(file, "utf8"), terminal);
+}
+
+// The same section, read strictly: no old file is `ENOENT` and nothing else, so a file that cannot be read throws rather
+// than reading as a terminal with no draft in it.
+function keptSectionStrict(file, terminal) {
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return ""; throw e; }
+  return sectionOf(text, terminal);
+}
+
+// The lines a space's old file keeps under "## <terminal>", exactly as they were written.
+function sectionOf(text, terminal) {
+  const lines = text.split(/\r?\n/), at = lines.findIndex((l) => l.trimEnd() === `## ${terminal}`);
   if (at < 0) return "";
   const next = lines.findIndex((l, i) => i > at && l.startsWith("## ") && TERMINAL.test(l.trimEnd().slice(3)));
   return lines.slice(at + 1, next < 0 ? lines.length : next).join("\n");
@@ -629,7 +658,7 @@ function activity({ since, until = Date.now() }) {
   return { sessions, commits };
 }
 
-const DATA = { read, context, store, activity, docfile: docFile, docwrite: docWrite, docclaimfile: docClaimFile };
+const DATA = { read, context, store, activity, docfile: docFile, docheld: docHeld, docwrite: docWrite, docclaimfile: docClaimFile };
 
 const brief = (s) => (s ? JSON.stringify({ goal: s.goal, planFile: s.planFile, steps: s.steps, decisions: s.decisions, notDone: s.notDone }) : "(none)");
 const who = (w) => `"${w.label}"${w.branch ? ` on ${w.branch}` : ""}`;
@@ -883,12 +912,13 @@ const HELD_NOTES = "These notes are in a file here and have not been sent to Lin
 
 // Whether a task's notes hold anything to send into a document, read at the place the panel names for them — its file, or
 // the section a space's old file keeps for the terminal — now, so that a file written since the panel's own read counts
-// too. False where the panel named no place: a task in no repo keeps no file to send. A file at that path that is not
-// this task's is no draft of its either, and is left untouched: one whose mark names other notes, and an unmarked one
-// whose title line names another task or none that can be told, are the files `docread` and `docupload` leave alone.
+// too, and strictly, so that a place that cannot be read is no place with nothing in it (`docheld`). False where the
+// panel named no place: a task in no repo keeps no file to send. A file at that path that is not this task's is no draft
+// of its either, and is left untouched: one whose mark names other notes, and an unmarked one whose title line names
+// another task or none that can be told, are the files `docread` and `docupload` leave alone.
 function heldNotes(linear, t) {
   if (!t.root || !t.file) return false;
-  const local = at(t.on ?? null, "docfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy });
+  const local = at(t.on ?? null, "docheld", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy });
   const mark = local?.cache ?? null;
   if (mark?.lookup && t.id && mark.lookup !== t.id) return false;
   const kind = mark ? null : unmarkedKind(local?.text ?? null, t.github);
