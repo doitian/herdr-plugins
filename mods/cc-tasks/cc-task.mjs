@@ -270,7 +270,8 @@ const ownsNotes = (lookup, id, doc, team) => {
 
 // Whether this task may write the place it planned against: it is still this task's notes, or still exactly the place
 // the action saw. A mark that names another task, and a body that changed under no mark at all (so whose it is cannot
-// be told), are left as they are: writing would stamp this task's mark on another task's notes.
+// be told), are left as they are: writing would stamp this task's mark on another task's notes. The check runs where
+// the file is, in the same command as the write, so no other cache can publish between them.
 const mayPublish = (now, local, owns) => {
   if (!now) return false;
   const lookup = now.cache?.lookup ?? "";
@@ -280,15 +281,23 @@ const mayPublish = (now, local, owns) => {
 
 // The notes file a document's notes are cached in, written over whatever is there: the file is a cache, and Linear is
 // what it holds. The mark beside it names the notes it belongs to (`lookup`), and nothing else. A file or a draft
-// written in since the read is overwritten, as the next refresh would overwrite it.
-function docWrite({ root, file, text = null, cache = null }) {
-  if (!root || !file) return { ok: false, written: false };
+// written in since the read is overwritten, as the next refresh would overwrite it — unless the place is another
+// task's now, or its body changed under no mark, which is refused here where the write is, so that a competing cache
+// is neither overwritten nor given this task's mark. `owner` is this task's identity; a write without one is the data
+// command's own, unguarded.
+function docWrite({ root, file, text = null, cache = null, owner = null, expected = null }) {
+  if (!root || !file) return { ok: false, written: false, foreign: false };
   const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
   mkdirSync(dirname(mark), { recursive: true });
   ensureIgnored(root);
+  const now = { text: isFile(path) ? readFileSync(path, "utf8") : null, cache: readJson(mark) };
+  if (owner) {
+    const owns = (lookup) => ownsNotes(lookup, owner.id, owner.doc, owner.team);
+    if (!mayPublish(now, expected ?? {}, owns)) return { ok: false, written: false, foreign: Boolean(now.cache?.lookup && !owns(now.cache.lookup)) };
+  }
   if (text !== null) writeAside(path, text);
   if (cache) writeAside(mark, `${JSON.stringify(cache)}\n`);
-  return { ok: true, written: text !== null };
+  return { ok: true, written: text !== null, foreign: false };
 }
 
 // A file written whole under a name no other writer draws: written aside and renamed into place, so a reader sees the
@@ -953,22 +962,23 @@ async function docRead(t) {
   // Is this file this task's notes? A mark that names other notes, an unmarked file an old naming rule made for another
   // task, and one that cannot be told are refused; everything else — the same task's, whichever agent, terminal or
   // machine touched it last — is its own.
-  const foreign = Boolean(local.cache?.lookup && t.id && !ownsNotes(local.cache.lookup, t.id, t.doc, linear.team));
+  let foreign = Boolean(local.cache?.lookup && t.id && !ownsNotes(local.cache.lookup, t.id, t.doc, linear.team));
   const kind = local.cache || foreign ? null : unmarkedKind(local.text, t.github);
   const legacy = kind === "foreign", unknown = kind === "unknown", usable = !foreign && !legacy && !unknown;
   let text = shown, wrote = false;
   if (found) {
-    // Linear wins: the document is written over the cache, and the mark says whose notes it is.
+    // Linear wins: the document is written over the cache, and the mark says whose notes it is. The publication decides
+    // whether the place is still this task's; one that another task's read took meanwhile is left as it is.
     if (usable) {
       const want = linear.cachedNotes(t.heading ?? "", found.content ?? "");
       if (local.text !== want || String(local.cache?.lookup ?? "") !== String(t.id ?? "")) {
         try {
-          const now = at(t.on ?? null, "docfile", where);
-          const owns = (lookup) => ownsNotes(lookup, t.id, t.doc, linear.team);
-          if (mayPublish(now, local, owns)) {
-            at(t.on ?? null, "docwrite", { ...where, text: now.text !== want ? want : null, cache: t.id ? { lookup: t.id } : null });
-            wrote = now.text !== want;
-          } else if (now?.cache?.lookup && !owns(now.cache.lookup)) foreign = true;
+          const said = at(t.on ?? null, "docwrite", { ...where, text: local.text !== want ? want : null,
+            cache: t.id ? { lookup: t.id } : null,
+            ...(t.id ? { owner: { id: t.id, doc: t.doc, team: linear.team } } : {}),
+            expected: { text: local.text, cache: local.cache ?? null } });
+          if (said?.ok) wrote = Boolean(said.written);
+          else if (said?.foreign) foreign = true;
         } catch (e) { cacheError = String(e?.message ?? e); }
       }
     }
@@ -1011,10 +1021,10 @@ async function docUpload(t) {
   if (made.document && t.root && t.file) {
     const full = linear.cachedNotes(t.heading ?? "", made.document.content ?? "");
     try {
-      const now = at(t.on ?? null, "docfile", where);
-      const owns = (lookup) => ownsNotes(lookup, t.id, t.doc, linear.team);
-      if (mayPublish(now, local, owns))
-        at(t.on ?? null, "docwrite", { ...where, text: now.text === full ? null : full, cache: t.id ? { lookup: t.id } : null });
+      at(t.on ?? null, "docwrite", { ...where, text: (local?.text ?? null) === full ? null : full,
+        cache: t.id ? { lookup: t.id } : null,
+        ...(t.id ? { owner: { id: t.id, doc: t.doc, team: linear.team } } : {}),
+        expected: { text: local?.text ?? null, cache: local?.cache ?? null } });
     } catch { /* the upload itself is done */ }
   }
   const doc = made.document ? { id: made.document.id, title: made.document.title, url: made.document.url } : null;

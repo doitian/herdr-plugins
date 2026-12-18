@@ -829,6 +829,23 @@ test("file mode does not open the old naming rule's file for another task", () =
 // The prompt's check has to read the notes where they are: a task whose file is on another machine must have that
 // machine's file classified, not an own file that happens to sit at the same path here, and not nothing because the
 // path is not here. A stub hc answers as `hc exec --on` does, reading the machine's checkout.
+const STUB_HC_WRITE = `#!/usr/bin/env node
+// Runs the real command from this mod's file (not the source on stdin), so the test can act on the file between the
+// read and the write the panel dispatches.
+const { spawnSync } = require("node:child_process");
+const { readFileSync, writeFileSync } = require("node:fs");
+readFileSync(0, "utf8"); // the source elsewhere sends is not run here
+const argv = process.argv.slice(2), at = argv.indexOf("--");
+const [node, flag, dash, cmd, json] = argv.slice(at + 1);
+if (cmd === "docwrite") {
+  writeFileSync(process.env.INJECT_PATH, process.env.INJECT_BODY);
+  writeFileSync(process.env.INJECT_MARK, process.env.INJECT_MARK_BODY);
+}
+const out = spawnSync(node, [process.env.CC_SCRIPT, cmd, json], { encoding: "utf8" });
+process.stdout.write(out.stdout || "");
+process.stderr.write(out.stderr || "");
+process.exit(out.status ?? 0);
+`;
 const STUB_HC = `#!/usr/bin/env node
 const { spawnSync } = require("node:child_process");
 const { readFileSync, writeFileSync } = require("node:fs");
@@ -1232,5 +1249,56 @@ test("a ticket whose provider is not known accepts the mark the listed view wrot
     // Two trackers both known are two notes: a Linear SC-9's mark is not this task's.
     writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:linear:SC-9" }));
     assert.deepEqual([ask("docread", args).out.foreign, ask("docupload", args).out.why], [true, "foreign"]);
+  });
+});
+
+// The publication itself refuses a place another task's cache has taken: the check runs in the same command as the
+// write, so a read that publishes into the gap cannot be overwritten. The fake hc runs the real docwrite here and
+// writes another task's pair first.
+test("a refresh whose publication finds another task's mark reports the file foreign", { skip: process.platform === "win32" ? "a shell hc stub" : false }, () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "SC", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "SC-15490", content: "the notes\n\nfrom Linear\n", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+  ] };
+  const dir = mkdtempSync(join(tmpdir(), "cc-publish-"));
+  try {
+    const file = "SC-15490.md", path = join(dir, "repo", ".agents", "tasks", file), mark = join(dir, "repo", ".agents", "tasks", ".doc", `${file}.json`);
+    const stub = join(dir, "hc"), body = "# SC-15490\n\nB notes\n";
+    writeFileSync(stub, STUB_HC_WRITE, { mode: 0o755 });
+    withApp(LIN_DOCS, state, ({ ask }) => {
+      // A's cache is the document before it changed; B's pair takes the path at publication time.
+      wrote(join(dir, "repo"), file, "# SC-15490\n\nthe notes\n");
+      mkdirSync(join(dir, "repo", ".agents", "tasks", ".doc"), { recursive: true });
+      writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:jira:SC-15490" }));
+      const read = ask("docread", { doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" },
+        id: "SOL:notes:jira:SC-15490", root: join(dir, "repo"), file, heading: "SC-15490", on: "vps" });
+      assert.equal(read.code, 0, read.said);
+      assert.deepEqual([read.out.foreign, read.out.wrote, read.out.cacheError], [true, false, null]);
+      // B's body and mark are untouched.
+      assert.equal(readFileSync(path, "utf8"), body);
+      assert.deepEqual(JSON.parse(readFileSync(mark, "utf8")), { lookup: "SOL:notes:jira:SC-9999" });
+    }, { HC_BIN: stub, CC_SCRIPT: SCRIPT, INJECT_PATH: path, INJECT_BODY: body, INJECT_MARK: mark, INJECT_MARK_BODY: JSON.stringify({ lookup: "SOL:notes:jira:SC-9999" }) });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// A document is only a ticket's child when its parent is the top-level organization, not a nested document whose title
+// is an organization's name: the older nested one is neither read nor written from.
+test("a nested document under an organization's name is not the ticket's notes", () => {
+  const state = { ...TEAM, documents: [
+    { id: "d1", title: "Other", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    { id: "d2", title: "alice", content: "", team: "SOL", parentId: "d1", createdAt: "2026-01-01T00:00:02.000Z" },
+    { id: "d3", title: "alice/foo-bar#1", content: "the nested one\n", team: "SOL", parentId: "d2", createdAt: "2026-01-01T00:00:03.000Z" },
+    { id: "d4", title: "alice", content: "", team: "SOL", parentId: null, createdAt: "2026-01-01T00:00:04.000Z" },
+    { id: "d5", title: "alice/foo-bar#1", content: "the real one\n", team: "SOL", parentId: "d4", createdAt: "2026-01-01T00:00:05.000Z" },
+  ] };
+  withApp(LIN_DOCS, state, ({ ask, root, linear }) => {
+    const doc = { parent: "alice", title: "alice/foo-bar#1", notesId: "github:alice/foo-bar#1" };
+    const args = { doc, id: "SOL:notes:github:alice/foo-bar#1", root, file: "alice-foo-bar-1.md", heading: "alice/foo-bar#1: t", on: null, team: "SOL" };
+    const read = ask("docread", args).out;
+    assert.deepEqual([read.doc.id, read.text], ["d5", "# alice/foo-bar#1: t\n\nthe real one\n"]);
+    wrote(root, "alice-foo-bar-1.md", "# alice/foo-bar#1: t\n\nadded\n");
+    assert.equal(ask("docupload", args).out.added, true);
+    assert.equal(linear().documents.find((d) => d.id === "d5").content, "the real one\n\nadded\n");
+    assert.equal(linear().documents.find((d) => d.id === "d3").content, "the nested one\n");
   });
 });

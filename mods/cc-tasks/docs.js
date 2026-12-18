@@ -252,9 +252,9 @@ export async function updateDocument(apiKey, id, input) {
 }
 
 // The organizations a ticket's document can be under: the one the task names (its project, or its key's prefix) and
-// the other place its item can have named. A document is only this ticket's when it is a child of one of them, with
-// the ticket's title — a same-titled document elsewhere (nested under another document, or under another
-// organization) is not its notes and is never opened or written.
+// the other place its item can have named. They are resolved to the top-level documents themselves and a document is
+// only this ticket's when it is a child of one of them by its id, with the ticket's title: a same-titled document under
+// another parent — even one whose title is an organization's name — is not its notes and is never opened or written.
 const parentsOf = (doc) => [...new Set([doc.parent, doc.alt].filter((p) => typeof p === "string" && p))];
 
 // The task's notes document as it is, wherever the task resolves it: the issue's, the organization's child, or a
@@ -263,9 +263,13 @@ const parentsOf = (doc) => [...new Set([doc.parent, doc.alt].filter((p) => typeo
 async function existingNotes(apiKey, { team, doc }) {
   if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
   if (doc.notesId) {
-    const parents = parentsOf(doc);
-    const nodes = await pages(apiKey, TEAM_TITLED, { key: team.key, title: doc.title });
-    return oldest(nodes.filter((n) => n.parentDocument && parents.includes(n.parentDocument.title)));
+    const roots = (await Promise.all(parentsOf(doc).map((title) => rootDocument(apiKey, { team: team.key, title })))).filter(Boolean);
+    const children = [];
+    for (const root of roots) {
+      const child = await childDocument(apiKey, { parent: root.id, title: doc.title });
+      if (child) children.push(child);
+    }
+    return oldest(children);
   }
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
   return parent ? childDocument(apiKey, { parent: parent.id, title: doc.title }) : null;
