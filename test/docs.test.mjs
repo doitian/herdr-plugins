@@ -499,3 +499,49 @@ test("an issue's notes take the upload too, and a team Linear can't see says whi
     await assert.rejects(uploadNotes("key", { doc: null, team: "SOL", text: "notes\n" }), /no place for its notes/);
   } finally { unknown.done(); }
 });
+
+// Two agents' uploads of the same notes can be in flight at once. Both read the document before either writes, and both
+// write the same text, so it lands in the document once; a task with no document yet is the case Linear offers no lock
+// for: both presses make a document, and the next read keeps the oldest.
+test("two uploads in flight add the same text once, and two creates make two documents", async () => {
+  const state = STATE();
+  state.documents.push(doc("d1", "Gradual"), doc("d2", "SC-15490", { parentId: "d1", content: "the notes\n" }));
+  const original = globalThis.fetch;
+  const holdWrites = (name, both) => {
+    let held = 0;
+    globalThis.fetch = async (_url, init) => {
+      const { query, variables } = JSON.parse(init.body);
+      if (new RegExp(`document${name}`).test(query)) {
+        if (++held === 2) both.resolve();
+        else await both.gate;
+      }
+      return { ok: true, status: 200, json: async () => answer(state, query, variables) };
+    };
+  };
+  const barrier = () => { let resolve; const gate = new Promise((r) => { resolve = r; }); return { gate, resolve }; };
+  try {
+    // A document that is there: both append, and the same text is in it once.
+    let both = barrier();
+    holdWrites("Update", both);
+    const doc9 = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" };
+    const [a, b] = await Promise.all([
+      uploadNotes("key", { doc: doc9, text: "# SC-15490\n\nboth of us\n", team: "SOL" }),
+      uploadNotes("key", { doc: doc9, text: "# SC-15490\n\nboth of us\n", team: "SOL" }),
+    ]);
+    assert.deepEqual([a.added, b.added], [true, true]);
+    assert.equal(state.documents[1].content, "the notes\n\nboth of us\n");
+    // No document yet: both presses create one, each with the notes; the next read keeps the oldest.
+    both = barrier();
+    holdWrites("Create", both);
+    const fresh = { parent: "Gradual", title: "SC-9999", notesId: "jira:SC-9999" };
+    const made = await Promise.all([
+      uploadNotes("key", { doc: fresh, text: "# SC-9999\n\nthe notes\n", team: "SOL" }),
+      uploadNotes("key", { doc: fresh, text: "# SC-9999\n\nthe notes\n", team: "SOL" }),
+    ]);
+    assert.deepEqual(made.map((m) => m.added), [true, true]);
+    assert.equal(state.documents.filter((d) => d.title === "SC-9999").length, 2);
+    const read = await readNotes("key", { doc: fresh, team: "SOL" });
+    assert.equal(read.content, "the notes\n");
+    assert.equal(read.id, state.documents.find((d) => d.title === "SC-9999").id);
+  } finally { globalThis.fetch = original; }
+});

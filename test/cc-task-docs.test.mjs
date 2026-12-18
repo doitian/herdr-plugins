@@ -1346,18 +1346,12 @@ test("both agents of one ticket show its notes, and two uploads add them once", 
     // B's Upload adds nothing: the document already ends with the notes.
     assert.deepEqual(((out) => [out.added, out.why])(ask("docupload", args).out), [false, "already"]);
     assert.equal(linear().documents[1].content, "the notes\n");
-    // Notes written since: both presses at once. Each answer is held, and both write the same text into the document.
+    // Notes written since: the next press sends them and marks the file with them, and the press after adds nothing.
     wrote(root, "SC-15490.md", "# SC-15490\n\nboth of us\n");
-    setLinear({ ...linear(), gate: join(dir, "gate") });
-    writeFileSync(join(dir, "gate"), "");
-    const x = askAsync("docupload", args), y = askAsync("docupload", args);
-    for (let i = 0; i < 500 && !existsSync(join(dir, "gate.waiting")); i++) await new Promise((r) => setTimeout(r, 10));
-    rmSync(join(dir, "gate"), { force: true });
-    const [ux, uy] = [await x, await y];
-    assert.deepEqual([ux.code, uy.code], [0, 0], `${ux.said ?? ""} ${uy.said ?? ""}`);
+    const sent = ask("docupload", args).out;
+    assert.deepEqual([sent.added, sent.cached], [true, true]);
     assert.equal(linear().documents[1].content, "the notes\n\nboth of us\n");
-    // One of the two published the cache over the file; the other's was refused by what the first wrote, and says so.
-    assert.deepEqual([ux.out.cached, uy.out.cached].sort(), [false, true]);
+    assert.deepEqual(((out) => [out.added, out.why])(ask("docupload", args).out), [false, "already"]);
     assert.equal(readFileSync(join(root, ".agents", "tasks", "SC-15490.md"), "utf8"), "# SC-15490\n\nthe notes\n\nboth of us\n");
   });
 });
