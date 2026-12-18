@@ -6,8 +6,41 @@
 import { score, words } from "./fuzzy.js";
 
 // Row heights, as Herdr's own picker draws them.
-export const HEIGHT = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
-const heightOf = (row) => HEIGHT[row.kind] ?? 32;
+//
+// A row is drawn at exactly its height, so the strip's tops and what is on screen are the same numbers; the room an
+// `earlier` or `new` row keeps above itself is part of its height, rather than a margin the strip would not count.
+export const HEIGHT = { head: 31, earlier: 35, new: 36, ctx: 32, space: 32 };
+const ABOVE = { earlier: 6, new: 4 };
+export const heightOf = (row) => HEIGHT[row.kind] ?? 32;
+// The height a row's own box is drawn at, and the gap it keeps above that box.
+export const boxOf = (row) => heightOf(row) - (ABOVE[row.kind] ?? 0);
+export const aboveOf = (row) => ABOVE[row.kind] ?? 0;
+
+// How wide a row's columns are, in the popup's own pixels. The leading marker is the tab's status; the columns after it
+// are fixed, so every row's columns start at one x, and the name takes what they leave. None of them is sized by its
+// own text, which is what used to let a long space name paint over the row beside it.
+export const MARKER = 12;
+export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSpace: 88, whereGap: 4, whereMatch: 64, whereSep: 9, who: 112 };
+
+// The width of each column in a list `width` wide, and 0 for the cells a narrow popup leaves out: the name is the row's
+// own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has two: the space, then
+// what the row matched. In that order they give way — the match first, then who is in the tab, last the space, which is
+// what tells a row in one space from a row in another; below that the name alone is left. `where` is the whole column,
+// both cells and the gap between them; the match cell holds the "›" and its text, so `whereText` is what is left of it
+// for the text and the column's budget cannot be overrun by the glyph.
+export function rowColumns(width, { searching = false } = {}) {
+  const inner = Math.max(0, width - 2 * (ROW.pad + ROW.margin));
+  let whereSpace = searching ? ROW.whereSpace : 0;
+  let whereMatch = searching ? ROW.whereMatch : 0;
+  let who = ROW.who;
+  const where = () => (whereSpace ? whereSpace + (whereMatch ? ROW.whereGap + whereMatch : 0) : 0);
+  const name = () => inner - MARKER - ROW.status - where() - who - ROW.gap * (2 + (whereSpace ? 1 : 0) + (who ? 1 : 0));
+  if (name() < ROW.name) whereMatch = 0;
+  if (name() < ROW.name) who = 0;
+  if (name() < ROW.name) whereSpace = 0;
+  const whereText = whereMatch ? Math.max(0, whereMatch - ROW.whereSep - ROW.whereGap) : 0;
+  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMatch, whereSep: whereMatch ? ROW.whereSep : 0, whereText, who };
+}
 
 // The list is one strip of fixed-height rows under a window: where each row starts and how long the strip is.
 export function strip(rows) {
@@ -175,8 +208,12 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
   }
   const ranked = rank([...ctx, ...news], typed);
   // A tab found by something its title doesn't show says what that was, and every tab found by its own name says which
-  // space it is in: two tabs called "1" are told apart by that alone.
-  const rows = ranked.map((hit) => (hit.row.kind === "ctx" ? { ...hit.row, why: whyOf(hit.field, hit.row.space) } : hit.row));
+  // space it is in: two tabs called "1" are told apart by that alone. Both go in the one space/path column.
+  const rows = ranked.map((hit) => {
+    if (hit.row.kind !== "ctx") return hit.row;
+    const why = whyOf(hit.field, hit.row.space);
+    return { ...hit.row, why, where: whereOf(hit.row, why) };
+  });
   const shown = new Set(rows.map((row) => row.id));
   rows.push(...news.filter((row) => !shown.has(row.id)));
   return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length };
@@ -187,6 +224,20 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
 function whyOf(field, space) {
   const label = field?.label ?? null;
   return label === space.name ? null : label;
+}
+
+// The space/path column: the space the row is in, and — when the match was on something the row does not otherwise
+// show — what it matched. A folder or a branch is on no other column, while an agent's name is already in the who
+// column. The space is a cell of its own, so two tabs called "1" that both matched the branch `main` in two spaces read
+// differently ("frontend › main", "backend › main"), and a path that begins with its own space's name is shortened to
+// the part that says something ("sc-14758-…" under "gradual-platform").
+function whereOf(row, why) {
+  const space = row.space.name;
+  if (!why || why === row.who) return { space, match: null };
+  const match = String(why).startsWith(`${space}/`) ? String(why).slice(space.length + 1) : why;
+  // What is left of a path may be the tab's own name — a worktree under its space's folder, say — and then the name
+  // column already shows it: the column says the space alone rather than the same string twice.
+  return { space, match: match === row.tab.name ? null : match };
 }
 
 // Rows whose every typed word is found somewhere in them, best first; a tie keeps the order they came in, which is

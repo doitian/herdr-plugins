@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, buildRows, arrange, clampScroll, keepSelection, moveSelection, newRows, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -296,7 +296,7 @@ function many() {
   const { rows } = arrange(buildRows({ spaces: [space("s1", "big", tabs, { status: "idle" })] }), {});
   return { rows, selectable: rows.filter((r) => r.kind !== "head") };
 }
-const TOP = 29; // the space's heading, above its first tab
+const TOP = HEIGHT.head; // the space's heading, above its first tab
 
 test("the strip knows where every row starts, and the rows a window holds", () => {
   const { rows } = many();
@@ -357,4 +357,119 @@ test("the wheel moves the list and takes the selection with it, so the next rend
   // The top of the list: the selection is wherever in the first window the wheel left it, and the list stops there.
   assert.equal(scroll, 0);
   assert.ok(inView(at, 0));
+});
+
+// The popup mod.json describes, and the width of the list inside its 18 px padding.
+const POPUP = 640, LIST = POPUP - 36;
+
+test("a row's box and the room above it add up to the height the strip gives it", () => {
+  for (const kind of Object.keys(HEIGHT)) {
+    const row = { kind };
+    assert.equal(heightOf(row), HEIGHT[kind]);
+    assert.equal(boxOf(row) + aboveOf(row), HEIGHT[kind], `${kind}: the box and the room above it are its height`);
+  }
+  // The row kinds whose room above is a gap, and the ones drawn edge to edge.
+  assert.equal(aboveOf({ kind: "earlier" }), 6);
+  assert.equal(aboveOf({ kind: "new" }), 4);
+  assert.equal(aboveOf({ kind: "ctx" }), 0);
+});
+
+test("every column of a row is at one x, and the name takes what the others leave", () => {
+  const cols = rowColumns(LIST, { searching: true });
+  const inner = LIST - 2 * (ROW.pad + ROW.margin);
+  const total = cols.marker + cols.name + cols.status + cols.where + cols.who + 4 * ROW.gap;
+  assert.equal(total, inner, "the columns and their gaps are the row's own width");
+  assert.equal(cols.marker, MARKER);
+  assert.ok(cols.name >= ROW.name, `the name has ${cols.name} px`);
+  // The name is the only flexible column: the others are the widths ROW gives, whichever row is drawn.
+  assert.equal(cols.status, ROW.status);
+  assert.equal(cols.who, ROW.who);
+  // The space/path column is a space cell and a match cell, each with its own bound, so the space can never eat the
+  // match however long the space's name is — and the match cell holds the "›" as well as its text, so what is drawn
+  // cannot be wider than the column the model budgets.
+  assert.equal(cols.whereSpace, ROW.whereSpace);
+  assert.equal(cols.whereMatch, ROW.whereMatch);
+  assert.equal(cols.where, ROW.whereSpace + ROW.whereGap + ROW.whereMatch);
+  assert.equal(cols.whereSep, ROW.whereSep);
+  assert.equal(cols.whereSep + ROW.whereGap + cols.whereText, cols.whereMatch, "the match cell is its glyph and its text");
+  assert.ok(cols.whereText > 0);
+  // The grouped list has no space/path column, and its name gets the room.
+  const grouped = rowColumns(LIST, { searching: false });
+  assert.equal(grouped.where, 0);
+  assert.equal(grouped.whereSpace, 0);
+  assert.equal(grouped.name, cols.name + cols.where + ROW.gap);
+  assert.equal(grouped.marker + grouped.name + grouped.status + grouped.who + 3 * ROW.gap, inner);
+});
+
+test("a narrow popup gives up whole cells rather than squeezing the name", () => {
+  const at = (popup) => rowColumns(popup - 36, { searching: true });
+  const inner = (popup) => popup - 36 - 2 * (ROW.pad + ROW.margin);
+  // The widths `README.md` states, so the drawing and the documentation cannot drift apart: the match goes first,
+  // then who is in the tab, and the space — what tells a row in one space from a row in another — last.
+  assert.equal(at(604).whereMatch, ROW.whereMatch);
+  assert.equal(at(603).whereMatch, 0);
+  assert.equal(at(536).who, ROW.who);
+  assert.equal(at(535).who, 0);
+  assert.equal(at(414).whereSpace, ROW.whereSpace);
+  assert.equal(at(413).whereSpace, 0);
+  // The space survives a width where who does not: a narrow popup still tells two spaces apart.
+  assert.ok(at(500).whereSpace > 0 && at(500).who === 0);
+  // A dropped match cell takes its "›" and its text with it, and leaves the budget where it was.
+  assert.equal(at(603).whereSep, 0);
+  assert.equal(at(603).whereText, 0);
+  assert.equal(at(603).where, ROW.whereSpace);
+  // Each step keeps the name at its minimum while there is a cell left to give, and the columns are the row's width.
+  for (const popup of [640, 604, 603, 536, 535, 438, 414, 413, 316]) {
+    const c = at(popup);
+    const gaps = 2 + (c.whereSpace ? 1 : 0) + (c.who ? 1 : 0);
+    assert.equal(c.marker + c.name + c.status + c.where + c.who + ROW.gap * gaps, inner(popup), `the columns are the row at ${popup}`);
+    assert.ok(c.name >= ROW.name, `the name has ${c.name} px at ${popup}`);
+  }
+  // Nothing ever has a negative width, however narrow the popup is.
+  for (const popup of [0, 80, 200, 300, 315]) {
+    const c = at(popup);
+    assert.ok(Object.values(c).every((w) => w >= 0), `no negative column at ${popup}: ${JSON.stringify(c)}`);
+  }
+});
+
+test("the space/path column says where a row is, or what it was found by when that is not on the row", () => {
+  const base = buildRows(world(), { machines });
+  // Found by its own name: the space it is in, and no match to show.
+  assert.deepEqual(arrange(base, { query: "fuzzy" }).rows[0].where, { space: "herdr-plugins", match: null });
+  // Found by a folder or a branch: that in the match cell, since no other column of the row shows it.
+  assert.deepEqual(arrange(base, { query: "backoffice" }).rows[0].where, { space: "herdr-plugins", match: "sc-15226-backoffice" });
+  assert.deepEqual(arrange(base, { query: "worktrees" }).rows[0].where, { space: "herdr-plugins", match: "platform/sc-15226-backoffice" });
+  // A path that begins with its space's own name says only the part that adds something.
+  const nested = world();
+  nested.spaces.push(space("s4", "quiet", [tab("t5", "5")]));
+  nested.panes.push(pane("t5", { cwd: "/Users/ian/codebase/quiet/notes" }));
+  assert.deepEqual(arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows[0].where, { space: "quiet", match: "notes" });
+  // A path whose remainder is the tab's own name says the space alone: the name column already shows it.
+  nested.spaces[3].tabs.push(tab("t6", "notes"));
+  nested.panes.push(pane("t6", { cwd: "/Users/ian/codebase/quiet/notes" }));
+  const byPath = arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows;
+  assert.deepEqual(byPath.find((r) => r.tab?.id === "t6").where, { space: "quiet", match: null });
+  // Found by an agent: the space, since the who column already names the agent.
+  const claude = arrange(base, { query: "claude" }).rows[0];
+  assert.equal(claude.who, "Claude Code");
+  assert.deepEqual(claude.where, { space: "herdr-plugins", match: null });
+  // Found by a machine: the machine, which is on no other column.
+  assert.deepEqual(arrange(base, { query: "d7l" }).rows[0].where, { space: "platform", match: "d7l" });
+  // The grouped list has no such column: the space is on the heading above the row.
+  assert.ok(arrange(base, {}).rows.filter((r) => r.kind === "ctx").every((r) => r.where === undefined));
+});
+
+test("two tabs named the same in different spaces are told apart by the space/path column", () => {
+  // A tab called "1" on branch `main` in each of two spaces: the branch is the match on both, and ranked results have
+  // no group headings, so the space has to be on the row.
+  const both = ["frontend", "backend"].map((name, i) => space(`s${i}`, name, [tab(`t${i}`, "1")]));
+  const panes = both.map((w) => pane(w.tabs[0].id, { cwd: `/Users/ian/codebase/${w.name}`, branch: "main" }));
+  const { rows } = arrange(buildRows({ spaces: both, panes }, {}), { query: "main" });
+  const drawn = rows.filter((r) => r.kind === "ctx");
+  assert.deepEqual(drawn.map((r) => r.where), [{ space: "frontend", match: "main" }, { space: "backend", match: "main" }]);
+  assert.equal(new Set(drawn.map((r) => r.where.space)).size, drawn.length, "no two rows read the same");
+  assert.deepEqual(drawn.map((r) => r.tab.name), ["1", "1"]);
+  // Found by its own name, the space is the whole column, and that alone tells the two apart too.
+  const named = arrange(buildRows({ spaces: both, panes }, {}), { query: "1" }).rows.filter((r) => r.kind === "ctx");
+  assert.deepEqual(named.map((r) => r.where), [{ space: "frontend", match: null }, { space: "backend", match: null }]);
 });
