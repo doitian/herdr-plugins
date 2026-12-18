@@ -587,10 +587,13 @@ and then writes. A team changed under the click is refused before anything is wr
   document in Linear. The section shows the notes with their Resources list taken out and given as rows, so this is the
   copy that keeps the text as the document will read it; once the document ends with it, the next read keeps the file
   as its cache.
-- **Open in Linear** opens the document there, where it is written. A document that is not there yet is made by it only
-  where the panel has read that Linear has none and the notes have nothing to send: a Notes section that has not read
-  yet, or whose read failed, asks only for a document that is already there, so no empty one is made under notes that
-  were not seen.
+- **Open in Linear** opens the document there, where it is written. A document that is not there yet is made only where
+  the panel has read that Linear has none *and* the notes here have nothing to send: a Notes section that has not read
+  yet, or whose read failed, asks only for a document that is already there. The command is the same last word, for it
+  as for the Notes row's **Create in Linear**: it reads the notes where they are — the file, or the section a space's old
+  file keeps for the terminal — before it makes anything, and a document is never made empty over notes that have not
+  been sent, a file written since the panel's own read included. Those notes go into a document with **Upload**, which
+  makes it holding them.
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
   that computer once that space is gone, and close the same way there: that computer's shell is asked once, with

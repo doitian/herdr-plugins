@@ -38,6 +38,10 @@ const terminalId = (agent) => (agent.machine ? agent.address.split("/").pop() : 
 // An agent outside a git repo has no folder to keep a file or a summary in: its notes can still be a Linear document,
 // and are cached under the document's own identity (files.js), not under a file name two tasks can share.
 const filesId = (n) => notesCacheId(n, docOn(), docTeam());
+// Where a task's notes are on disk, for the command that may not make a document empty over notes it has not sent: the
+// file, or the section a space's old file keeps for the terminal, on the machine it is on. Nothing where there is no
+// repo: such a task has no file to send.
+const notesPlace = (n) => (n?.root ? { root: n.root, file: n.file, terminal: n.terminal, legacy: n.legacy, on: n.machine ?? null } : {});
 // Where the notes file a document's notes came from would be, keyed by everything that decides it: the machine, the
 // checkout and the file, and the space's old file a terminal's section is read from. The notes are cached under their
 // document's identity, which does not change when that place does — an issue that gains a lead agent, a lead that moves
@@ -550,7 +554,7 @@ export default class Tasks extends View {
     // this place holds, so it is dropped until the read below answers rather than offering an upload of another file.
     // Nothing is known of the place until the read answers: a file's notes and whether the file is this task's at all
     // wait for it, and the row that copies the prompt is not offered until then.
-    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src, reading: true,
+    this.files[id] = { ...had, dir, on, doc: Boolean(doc), stale: false, src, reading: true, checked: false,
       ...(doc && had?.src !== src ? { local: null } : {}) };
     cx.spawn(async (cx) => {
       let next;
@@ -565,7 +569,7 @@ export default class Tasks extends View {
         const first = notesFrom({ file: held });
         this.files[id] = { ...this.files[id], dir, on, doc: true, notes: notesBody(first.text ?? ""), reading: first.reading,
           url: had?.url ?? null, error: null, conflict: false, gone: had?.gone ?? false, missing: had?.missing ?? null,
-          local: null, unsent: null };
+          local: null, checked: false, unsent: null };
         cx.notify();
         // Then Linear: the answer refreshes the file where it may (`cc-task.mjs docread`), and what the section shows is
         // the file's notes when they are the user's and the document's when the file was refreshed.
@@ -575,12 +579,12 @@ export default class Tasks extends View {
         const local = await this.localNotes(n);
         if (!current(this.reads, id, read)) return;
         next = docRead?.error
-          ? { ...this.files[id], error: docRead.error, reading: false, local }
+          ? { ...this.files[id], error: docRead.error, reading: false, local, checked: true }
           : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, error: null,
             conflict: Boolean(docRead.conflict), gone: Boolean(docRead.gone) || Boolean(docRead.missing && had?.url),
             missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null,
             legacy: Boolean(docRead.legacy), unknown: Boolean(docRead.unknown), foreign: Boolean(docRead.foreign),
-            cacheText: docRead.cacheText ?? null, reading: false, local, unsent: Boolean(docRead.unsent) };
+            cacheText: docRead.cacheText ?? null, reading: false, local, checked: true, unsent: Boolean(docRead.unsent) };
       } else if (dir) {
         const md = await readTextFile(`${dir}/${n.file}`, { on }).catch(() => null);
         // A terminal whose notes are still a section of its space's old file has them there, until its own file is made.
@@ -724,7 +728,7 @@ export default class Tasks extends View {
   // document in another team, which the row would then keep the address of under this one.
   createNotes(cx, n) {
     const team = docTeam();
-    return this.script(cx, n, "notes", notesArgs(n, { omit: this.notesInUse(n, true), create: true, team }, docOn()), undefined,
+    return this.script(cx, n, "notes", { ...notesArgs(n, { omit: this.notesInUse(n, true), create: true, team }, docOn()), ...notesPlace(n) }, undefined,
       { create: true, team });
   }
 
@@ -812,10 +816,9 @@ export default class Tasks extends View {
         // A document asked for that is there already, and there is none: nothing was made. The panel reads again, which
         // is what offers Upload, and says what Linear has.
         else if (done.missing) {
-          // Asked for a document that is there already, and there is none: nothing was made. The panel reads again, which
-          // is what offers Upload, and says what Linear has.
-          if (this.files[id]) this.files[id] = { ...this.files[id], stale: true };
-          this.say(cx, n, "Linear has no document for these notes yet.", { command: "notes" });
+          // Asked for a document that is not there, and nothing was made: the panel reads again, which is what offers
+          // Upload where there is none, and says what Linear has — or why a document was not made over the notes here.
+          this.say(cx, n, done.text || "Linear has no document for these notes yet.", { error: create, command: create ? "create" : "notes" });
         }
         else if (done.file) await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
         else this.say(cx, n, done.error, { error: true, command: create ? "create" : command });
@@ -873,8 +876,13 @@ export default class Tasks extends View {
   // document that is there already, so that no empty one is made under notes that have not been seen.
   openNotes(cx, n) {
     const known = this.files[filesId(n)];
-    const existing = docOn() && Boolean(n.doc) && known?.missing !== true;
-    return this.script(cx, n, "notes", { ...notesArgs(n, { omit: this.notesInUse(n) }, docOn()), ...(existing ? { existing: true } : {}) });
+    // Only a read that found no document, with the notes here read in the same pass, may ask for one to be made: anything
+    // else asks for a document that is there already (`existing`), and cc-task.mjs refuses to make one over notes it
+    // finds at their place however this panel got there.
+    const docs = docOn() && Boolean(n.doc);
+    const make = docs && Boolean(known?.checked) && known?.missing === true;
+    return this.script(cx, n, "notes", { ...notesArgs(n, { omit: this.notesInUse(n) }, docOn()),
+      ...(docs ? notesPlace(n) : {}), ...(docs && !make ? { existing: true } : {}) });
   }
 
   // The notes here, whole, as one click's clipboard: the Markdown an upload would send — a draft in a space's old file
@@ -939,10 +947,10 @@ export default class Tasks extends View {
       // team it was made in if the settings moved while this was open, and cc-task.mjs refuses that rather than writing
       // files or a document of another team nobody asked for. `pick: false` is the answer to the offers — the space's
       // documents were offered and this one was chosen from them, or "Start a new document" asked for none of them.
-      const r = await taskScript("notes", notesArgs(n, {
+      const r = await taskScript("notes", { ...notesArgs(n, {
         pick: false, omit: this.notesInUse(n, create || docOn()), create, team,
         from: choice.fresh ? null : (choice.id ?? choice.file), fromTitle: choice.fresh ? null : (choice.title ?? choice.label),
-      }, docOn()))
+      }, docOn()), ...notesPlace(n) })
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
       closeOverlay(props().overlay);
       const said = (r.code === 0 ? r.stdout : r.stderr || r.stdout || "notes failed").trim().split("\n").pop();
@@ -953,6 +961,8 @@ export default class Tasks extends View {
       // reads them, and the popup opens nothing.
       if (create) return this.leftNotes(n, id, done);
       if (done.error) return notify({ title: "The notes didn't open", body: done.error, level: "error", timeout: 20_000 });
+      if (done.missing) return notify({ title: "The notes didn't open", level: "error", timeout: 20_000,
+        body: done.text || "Linear has no document for these notes yet." });
       if (done.open) return this.openDoc(cx, n, done.open);
       await this.edit(`${n.root}/.agents/tasks/${n.file}`, n.root, `Notes: ${n.file.replace(/\.md$/, "")}`, n.machine && n.agent.space, n.machine ?? null);
     });
@@ -963,7 +973,7 @@ export default class Tasks extends View {
   // so the row shows the document at once rather than up to a minute later (`tookMade` takes it in). The task's key says
   // which row it is for; `id` is the notes the request ran for, not the settings as they are now.
   leftNotes(n, id, done) {
-    setShared(NOTES_MADE, { key: n.key, id, doc: done.made ?? null, text: done.error || done.text || "", error: Boolean(done.error) });
+    setShared(NOTES_MADE, { key: n.key, id, doc: done.made ?? null, text: done.error || done.text || "", error: Boolean(done.error || done.missing) });
   }
 
   // The Create ticket dialog: where the ticket goes (what settings name, else what was used last, else for Jira the
@@ -1858,13 +1868,13 @@ export default class Tasks extends View {
     // to show is known only here, after that read: an empty body is the hint, not a cache.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
     const sec = notesSection({ documents: docs, body: upBody, shown: Boolean(files?.notes && res.text.trim()),
-      missing: files?.missing ?? null, unsent: files?.unsent ?? null, conflict: Boolean(files?.conflict),
+      checked: Boolean(files?.checked), missing: files?.missing ?? null, unsent: files?.unsent ?? null, conflict: Boolean(files?.conflict),
       gone: Boolean(files?.gone), legacy: Boolean(files?.legacy), unknown: Boolean(files?.unknown), foreign: Boolean(files?.foreign) });
     // The row under Properties that names the notes, and whether its click makes the document (Linear has none yet).
     // A file the panel refuses to open as this task's (an old naming rule's file for another task) is no reference to
     // copy either. Where a file waits to be sent, Upload is what makes the document: the row does not offer an empty one.
     const row = n ? notesRow(n, cwd, { documents: docs, missing: Boolean(files?.missing), url: files?.url ?? null,
-      foreign: Boolean(files?.legacy), upload: sec.upload }) : null;
+      foreign: Boolean(files?.legacy), upload: sec.upload, checked: Boolean(files?.checked) }) : null;
     // A file's notes row is not a prompt to copy until the disk read has said whether the file is this task's at all.
     const unchecked = !docs && Boolean(n?.github) && Boolean(files?.reading);
     // A summary is kept beside the repo's notes, so a task with no repo has none to keep: its documents are still there.

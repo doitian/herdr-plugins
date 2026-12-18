@@ -268,6 +268,10 @@ test("the Notes row offers to make the document while Linear has none, and names
   // A read that failed is not a document that is missing: no action, and the place the notes go, as before.
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: false, url: null }),
     { value: "Solopreneur / SOL-12", makes: false });
+  // A refresh of a task whose last answer said Linear has no document, while the notes here are read again: no Create,
+  // since what the notes hold is not known yet.
+  assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true, checked: false }),
+    { value: "Solopreneur / SOL-12", makes: false });
   // A file waiting to become the notes makes the document with its text: the row names the notes rather than offering
   // to make an empty document that the file would then have to fill.
   assert.deepEqual(notesRow(DOC, "/Users/me/repo", { documents: true, missing: true, upload: true }),
@@ -307,32 +311,36 @@ test("the Notes section decides every state once: what it offers and what it say
     ["unknown, a claimed file", { documents: true, body: DRAFT }, open()],
     ["unknown, the document's cache", { documents: true, body: CACHE }, open()],
     ["unknown, another task's file", { documents: true, body: "" }, open()],
+    // A refresh of a task whose last answer said Linear has no document: that answer is kept while the notes here are
+    // read again, and until it answers nothing may make a document — the notes may be there to send, unseen.
+    ["absent, a refresh with the notes here not read", { documents: true, missing: true, checked: false }, open({ open: false })],
+    ["there, a refresh with the notes here not read", { documents: true, missing: false, checked: false }, open()],
     // Linear has no document. With notes to send, Upload is the only way, and it is what makes the document; with none,
     // Open in Linear is what makes one.
-    ["absent, no notes at all", { documents: true, missing: true }, open()],
-    ["absent, a draft", { documents: true, body: DRAFT, missing: true }, open({ open: false, upload: true })],
-    ["absent, a space's draft", { documents: true, body: "my draft", missing: true }, open({ open: false, upload: true })],
-    ["absent, a claimed file", { documents: true, body: DRAFT, missing: true, unsent: true }, open({ open: false, upload: true })],
-    ["absent, its cache (the document went)", { documents: true, body: CACHE, missing: true, unsent: true, gone: true },
+    ["absent, no notes at all", { documents: true, missing: true, checked: true }, open()],
+    ["absent, a draft", { documents: true, body: DRAFT, missing: true, checked: true }, open({ open: false, upload: true })],
+    ["absent, a space's draft", { documents: true, body: "my draft", missing: true, checked: true }, open({ open: false, upload: true })],
+    ["absent, a claimed file", { documents: true, body: DRAFT, missing: true, checked: true, unsent: true }, open({ open: false, upload: true })],
+    ["absent, its cache (the document went)", { documents: true, body: CACHE, missing: true, checked: true, unsent: true, gone: true },
       open({ open: false, upload: true, notice: GONE_UPLOAD_SAID })],
-    ["absent, another task's file", { documents: true, body: "", missing: true }, open()],
+    ["absent, another task's file", { documents: true, body: "", missing: true, checked: true }, open()],
     // The document is there: it is written in Linear, and the file is its cache. Notes the document does not have are
     // shown, said, and copied whole — never uploaded.
-    ["there, no local file", { documents: true, missing: false }, open()],
-    ["there, a draft the document lacks", { documents: true, body: DRAFT, missing: false, unsent: true, shown: true },
+    ["there, no local file", { documents: true, missing: false, checked: true }, open()],
+    ["there, a draft the document lacks", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, shown: true },
       open({ copy: true, notice: UNSENT_SAID })],
-    ["there, a space's draft the document lacks", { documents: true, body: "my draft", missing: false, unsent: true, shown: true },
+    ["there, a space's draft the document lacks", { documents: true, body: "my draft", missing: false, checked: true, unsent: true, shown: true },
       open({ copy: true, notice: UNSENT_SAID })],
-    ["there, a claimed file the document lacks", { documents: true, body: DRAFT, missing: false, unsent: true, shown: true },
+    ["there, a claimed file the document lacks", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, shown: true },
       open({ copy: true, notice: UNSENT_SAID })],
-    ["there, and both changed", { documents: true, body: DRAFT, missing: false, unsent: true, conflict: true, shown: true },
+    ["there, and both changed", { documents: true, body: DRAFT, missing: false, checked: true, unsent: true, conflict: true, shown: true },
       open({ copy: true, notice: BOTH_SAID })],
-    ["there, its cache", { documents: true, body: CACHE, missing: false, unsent: false, shown: true },
+    ["there, its cache", { documents: true, body: CACHE, missing: false, checked: true, unsent: false, shown: true },
       open({ notice: CACHE_SAID })],
-    ["there, its cache with nothing to show", { documents: true, body: CACHE, missing: false, unsent: false }, open()],
-    ["there, another task's file", { documents: true, body: "", missing: false, unsent: false, shown: true, foreign: true }, open()],
-    ["there, an old rule's file for another task", { documents: true, body: "", missing: false, unsent: false, shown: true, legacy: true }, open()],
-    ["there, a file that cannot be told", { documents: true, body: "", missing: false, unsent: false, shown: true, unknown: true }, open()],
+    ["there, its cache with nothing to show", { documents: true, body: CACHE, missing: false, checked: true, unsent: false }, open()],
+    ["there, another task's file", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, foreign: true }, open()],
+    ["there, an old rule's file for another task", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, legacy: true }, open()],
+    ["there, a file that cannot be told", { documents: true, body: "", missing: false, checked: true, unsent: false, shown: true, unknown: true }, open()],
     // Notes kept in files are no documents' notes: Open notes, and nothing else, whatever else is said of them.
     ["files, an absent document", { body: DRAFT, missing: true }, open()],
     ["files, another task's file", { body: "", missing: false, foreign: true }, open()],
@@ -361,7 +369,9 @@ test("a notes answer is offers, a document to open or make, a file, or the failu
     { error: "no team with the key \"SOL\"" });
   // Asked only for a document that is there already, and there is none: nothing was made, and the panel says so and
   // reads again instead of opening a file it did not ask about.
-  assert.deepEqual(notesAnswer({ answer: { missing: true } }), { missing: true });
+  assert.deepEqual(notesAnswer({ answer: { missing: true } }), { missing: true, text: "" });
+  assert.deepEqual(notesAnswer({ answer: { missing: true, text: "These notes are in a file here" } }),
+    { missing: true, text: "These notes are in a file here" });
   assert.deepEqual(notesAnswer({ answer: null }), { file: true });
   assert.deepEqual(notesAnswer(), { file: true });
 });

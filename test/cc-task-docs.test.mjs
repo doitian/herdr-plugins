@@ -790,6 +790,43 @@ test("a space's draft with a Resources block is copied whole, and taken up once 
   });
 });
 
+// No document is made empty under notes this task already holds, whichever action asked for it: the command reads the
+// notes where they are — its file, or the section a space's old file keeps for the terminal — and answers that there is
+// no document, with the words for it, so the panel reads again and Upload makes one with those notes. Read now, not from
+// what the panel last saw, so a file written after its read counts too.
+test("no document is made empty over notes this task has not sent", () => {
+  withApp(LIN_DOCS, TEAM, ({ ask, root, doc, linear }) => {
+    const args = { ...doc, root, file: "SOL-12.md", heading: "SOL-12: Revoke sessions", terminal: null, legacy: null, on: null };
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n");
+    const refused = ask("notes", args);
+    assert.equal(refused.code, 0);
+    assert.deepEqual(refused.out, { missing: true,
+      text: "These notes are in a file here and have not been sent to Linear: Upload makes the document with them." });
+    assert.deepEqual(linear().documents, []);
+    // Asked only for a document that is there already: the same no, without the words of a create.
+    assert.deepEqual(ask("notes", { ...args, existing: true }).out, { missing: true });
+    assert.deepEqual(linear().documents, []);
+    // A file that holds nothing to send is no reason to refuse: the document is made where the hierarchy puts it.
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\n");
+    const made = ask("notes", args);
+    assert.equal(made.out.doc.title, "SOL-12");
+    assert.equal(linear().documents.length, 2);
+    // A document that is there is found and opened, whatever the notes here hold.
+    wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nsome notes\n");
+    assert.equal(ask("notes", { ...args, existing: true }).out.doc.title, "SOL-12");
+    assert.equal(linear().documents.length, 2);
+  });
+  // A draft still in the space's old file is no different from a file of the terminal's own.
+  withApp(LIN_DOCS, TEAM, ({ ask, root, linear }) => {
+    wrote(root, "api.md", "# api\n\n## t42\n\nmy draft\n");
+    const refused = ask("notes", { doc: { parent: "api", title: "t42" }, pick: false, omit: [], root, file: "api-t42.md",
+      heading: "api · t42", terminal: "t42", legacy: "api.md", on: null });
+    assert.equal(refused.out.missing, true);
+    assert.match(refused.out.text, /Upload makes the document/);
+    assert.deepEqual(linear().documents, []);
+  });
+});
+
 // A summary reads the notes of the file for this task, and an old naming rule's file for another task at the same
 // path is no notes of this task's: it contributes nothing, and the summary points at no file.
 test("a summary reads no notes from another task's old-rule file", () => {

@@ -14,7 +14,10 @@
 //                                 With the notes in Linear ({doc, pick, omit, from}) it makes the documents it needs and
 //                                 prints {doc: {id, title, url}}, or {offers: [{id, title, updatedAt}]} to pick from; `existing`
 //                                 asks only for a document that is there already, and prints {missing: true} rather than
-//                                 making one.
+//                                 making one. `root`, `file`, `terminal`, `legacy` and `on` say where the notes are: a
+//                                 document is never made empty under notes those hold — they go into one with `docupload` —
+//                                 and the answer is then {missing: true} with the words for it, or the document that is
+//                                 there.
 //   cc-task.mjs docread <json>    the notes as Linear has them, and the notes' cache file refreshed from them: {doc, id,
 //                                 root, file, heading, terminal, legacy, github, on}, {doc, text, conflict, gone, missing,
 //                                 wrote, cacheError, legacy, unknown, cacheText}. `github` is a GitHub task's identifier,
@@ -874,6 +877,19 @@ async function documentsHere() {
   return { ...linear, ...docs };
 }
 
+// What a document's create is refused with when the notes it would be made empty for are here already: they go into the
+// document with Upload, which makes it holding them.
+const HELD_NOTES = "These notes are in a file here and have not been sent to Linear: Upload makes the document with them.";
+
+// Whether a task's notes hold anything to send into a document, read at the place the panel names for them — its file, or
+// the section a space's old file keeps for the terminal — now, so that a file written since the panel's own read counts
+// too. False where the panel named no place: a task in no repo keeps no file to send.
+function heldNotes(linear, t) {
+  if (!t.root || !t.file) return false;
+  const local = at(t.on ?? null, "docfile", { root: t.root, file: t.file, terminal: t.terminal, legacy: t.legacy });
+  return Boolean(linear.uploadBody(local?.text ?? local?.kept ?? "", { title: local?.text !== null }));
+}
+
 // The notes a task keeps in a Linear document, as they are: read when they are used, so that a summary is written over
 // the notes as they stand, not over what the panel last showed. A task with no document yet simply has no notes, which
 // is a summary of the work without them; what Linear or the setting gets wrong is thrown, and stops the summary.
@@ -888,17 +904,17 @@ async function documentsText(doc) {
 // documents of its space to carry on with, which it picks one of. A create names the team it was asked for: one whose
 // team has changed since — a picker may wait any length of time — is refused here, before anything is made, rather
 // than making the document in another team than the one the row will keep its address under.
+// `existing` asks only for a document that is there already; `root`, `file`, `terminal`, `legacy` and `on` say where the
+// notes are, and no document is made empty under notes those hold: what is found is opened, and what is not is said.
 async function notes(t) {
   if (!t.doc) return console.log(JSON.stringify(ensureNotes(t)));
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to make it there.`);
-  // `existing` asks only for a document that is there already: a panel whose own read has not answered, or failed, may
-  // not have an empty one made under notes it has not sent yet. What is found is opened; what is not is `missing`, and
-  // nothing is made.
-  if (t.existing) {
+  const held = heldNotes(linear, t);
+  if (t.existing || (held && !t.from)) {
     const found = await linear.readNotes(linear.apiKey, { doc: t.doc, team: linear.team });
-    if (!found) return console.log(JSON.stringify({ missing: true }));
+    if (!found) return console.log(JSON.stringify({ missing: true, ...(held && !t.existing ? { text: HELD_NOTES } : {}) }));
     const { id, title, url } = found;
     return console.log(JSON.stringify({ doc: { id, title, url } }));
   }
