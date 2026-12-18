@@ -30,7 +30,13 @@ test("no terminal to point at runs nothing, rather than the tab it would run in"
 // of the row still named Open. The letters these rows had before, v and i, start nothing now.
 test("t starts tuicr, and r, f and l are the plannotator commands", () => {
   assert.equal(APPS.tuicr.letter, "t");
-  assert.deepEqual(menuAction("t", [{ key: "tuicr" }], 0), { app: 0 });
+  // The rows as main.js shows them, entry and all: the index t answers with is the tuicr row and no other, and that
+  // row is the one whose run the menu starts.
+  const apps = ["fa", "tuicr", "nvim", "lazygit", "yazi"].map((key) => ({ key, ...APPS[key] }));
+  const row = apps[menuAction("t", apps, 0).app];
+  assert.equal(row.key, "tuicr");
+  assert.deepEqual(row.run, ["tuicr"]);
+  assert.deepEqual(launchArgv(row.run, false), ["exec", "tuicr"]);
   const runs = (letter) => menuAction(letter, [], 0)?.plannotator;
   assert.deepEqual(plannotatorArgv(runs("r"), "t42"),
     ["plannotator-tui", "hc", "review", "--pick", "--terminal", "t42"]);
