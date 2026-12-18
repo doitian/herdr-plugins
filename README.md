@@ -132,7 +132,8 @@ the stack to that mod's log in the app home — `cc-errors-cc-tasks.log`, `cc-er
 them with the rest). Each mod has a log of its own, so five failing at once cannot contend for one file, and a
 notification says when its line could not be recorded. The same failure from the same place is written at most once a
 minute, and one place says a failure on screen at most once a minute whatever its message, so a loop cannot flood the
-window. Each log keeps its last 128 KiB, with the newest failure's line intact.
+window. Each log keeps its last 128 KiB: a failure too large for the room loses the tail of its stack, never the
+line that says what failed.
 
 ## Go to (⌘P, Ctrl+Shift+K on Windows and Linux)
 
