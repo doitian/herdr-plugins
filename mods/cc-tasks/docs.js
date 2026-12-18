@@ -300,9 +300,11 @@ async function existingNotes(apiKey, { team, doc }) {
 // document — not whichever child of the place has the title now — is the one looked up and moved, so a second document
 // that appeared, or one that was archived, deleted, retitled or filed elsewhere since the read, is no document this
 // moves: the answer is a refusal that says what changed, and Open notes reads the notes again. Both ends are resolved as
-// the read resolves them: the no-op is a child of the top-level prefix document by its id, and the place it is taken
-// from must still be the top-level document of that title, since a document nested under another (the child, or its
-// parent) is one no read looks in — moving it out would be this command reaching into a place the panel cannot see.
+// the read resolves them, with the same calls it makes: the no-op is a child of the top-level prefix document by its id,
+// and the place it is taken from must be the very document `rootDocument` resolves for the old title — live, in the
+// configured team, and the one a read would select among same-titled documents — so a document or a parent archived,
+// moved to another team, nested under another document or renamed since is no place a read looks in, and moving its
+// child out would be this command reaching into a place the panel cannot see.
 // Nothing is merged or deleted: a live document of that name already under the prefix is a collision, refused with both
 // addresses, since two children of one title leave only the older one reachable. The user asks for this, and only for
 // it: a read, Open notes and Upload all leave the document where they found it. `moved` says whether it had to move,
@@ -325,14 +327,13 @@ export async function moveNotes(apiKey, { doc, from = null, team: key }) {
   if (target && under === target.id) return { document: shown, moved: false };
   if (under !== parentId)
     throw new Error(`The document ${shownAt} is under "${shown.parentDocument?.title ?? "no parent"}" now, not where these notes were read, so nothing was moved. Open notes reads them again.`);
-  // Where it is taken from has to be the top-level document the read found it under: one nested under another document
-  // since — or renamed — is no place a read looks in, and taking the notes out of it would be this command's own reach.
-  const source = under ? await documentById(apiKey, under) : null;
-  if (!source) throw new Error("The document these notes were under is no longer in Linear, so nothing was moved. Open notes reads the notes as they are now.");
-  if (source.parentDocument)
-    throw new Error(`The document "${source.title}" these notes are under is under "${source.parentDocument.title}" now, so no read looks in it, and nothing was moved. Open notes reads the notes as they are now.`);
-  if (projectName(doc.alt) && source.title !== projectName(doc.alt))
-    throw new Error(`The document these notes are under is titled "${source.title}" now, not "${projectName(doc.alt)}", so no read looks in it, and nothing was moved. Open notes reads the notes as they are now.`);
+  // Where it is taken from has to be the very document a read resolves for the old title — `rootDocument`, as the read
+  // calls it: the live, top-level document of that title in the configured team, and the one a read would choose among
+  // documents that share the title. One archived, moved to another team, nested under another document, renamed, or
+  // overtaken by an older document of that title is no place a read looks in, and the notes are not taken out of it.
+  const source = await rootDocument(apiKey, { team: team.key, title: projectName(doc.alt) });
+  if (!source || source.id !== parentId || source.id !== under)
+    throw new Error(`The document the rule this change replaces named "${projectName(doc.alt) || "the ticket's project"}" is not the top-level document a read still finds in the team ${team.key} — it may be archived, in another team, under another document, renamed, or overtaken by an older one of that title — so nothing was moved. Open notes reads the notes as they are now.`);
   const clash = target ? await childDocument(apiKey, { parent: target.id, title: doc.title }) : null;
   if (clash)
     throw new Error(`The document "${doc.parent}" already has one named "${doc.title}" (${clash.url}), and moving ${shownAt} under it would leave two documents of that name there, of which only the older would be read. Nothing was moved: read both in Linear and delete or merge the one you do not want, then move this one.`);

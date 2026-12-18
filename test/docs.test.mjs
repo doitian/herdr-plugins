@@ -265,12 +265,13 @@ test("a move refuses a document that changed since the read, and never substitut
   } finally { api.done(); }
 });
 
-// Both ends of a move are compared as a read resolves them: the destination is the top-level document of the prefix's
-// title by id, not a parent whose title happens to match, and the place the notes are taken from has to be the top-level
-// document the read found them under. A child refiled under a nested document titled like the prefix is not "already
-// under the prefix" (a fresh read cannot find it), and a parent nested under another document is no place a read looks
-// in: neither click pulls the notes into a place the next read would not see.
-test("a move compares top-level documents rather than titles, and leaves a nested place alone", async () => {
+// Both ends of a move are compared as a read resolves them, with the calls a read makes: the destination is the
+// top-level document of the prefix's title by id, and the source is the very document `rootDocument` resolves for the old
+// title — live, in the configured team, the one a read picks among same-titled documents. So a child refiled under a
+// nested document titled like the prefix is not "already under the prefix", and a source that is nested, renamed,
+// archived, in another team, or overtaken by an older same-titled document is left alone: no click pulls the notes into
+// or out of a place the next read would not look in.
+test("a move compares the documents a read resolves, and leaves a source a read ignores alone", async () => {
   const state = () => ({ ...STATE(), documents: [
     doc("d1", "SC"), doc("d2", "Archive"), doc("d3", "SC", { parentId: "d2" }), doc("d4", "Gradual"),
     doc("d5", "SC-15490", { parentId: "d4", content: "the notes\n", createdAt: "2026-01-01T00:00:05.000Z" }),
@@ -279,24 +280,37 @@ test("a move compares top-level documents rather than titles, and leaves a neste
   const from = { id: "d5", parentId: "d4", url: "https://linear.app/test/document/sc-15490-d5" };
   const api = linear(state());
   const at = (id) => api.state.documents.find((d) => d.id === id);
+  const refused = /is not the top-level document a read still finds in the team SOL/;
   try {
     // The child refiled under Archive/SC: a title match would say it is already under the prefix, where a fresh read
     // finds nothing. It stays there and nothing is moved.
     at("d5").parentId = "d3";
     await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), /is under "SC" now, not where these notes were read/);
     assert.equal(at("d5").parentId, "d3");
-    // The document the notes were under, nested under Archive: the notes are not pulled out of it.
+    // The source nested under Archive: the notes are not pulled out of it.
     at("d5").parentId = "d4";
     at("d4").parentId = "d2";
-    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }),
-      /"Gradual" these notes are under is under "Archive" now, so no read looks in it/);
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), refused);
     assert.deepEqual([at("d5").parentId, at("d4").parentId], ["d4", "d2"]);
     // Renamed: the title a read looks for is gone, so no read finds the notes there either.
     at("d4").parentId = null;
     at("d4").title = "Gradual (old)";
-    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), /is titled "Gradual \(old\)" now, not "Gradual"/);
-    // Top-level, titled as the read found it: the one document moves.
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), refused);
     at("d4").title = "Gradual";
+    // Archived, while the child stays live: a read finds no document, so the child is not taken out of it.
+    at("d4").archivedAt = "2026-01-01T00:00:09.000Z";
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), refused);
+    assert.equal(at("d5").parentId, "d4");
+    at("d4").archivedAt = null;
+    // Moved to another team: the read looks in the configured team only.
+    at("d4").team = "ENG";
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), refused);
+    at("d4").team = "SOL";
+    // An older document of the same title is restored: the read selects that one, not the document the notes were in.
+    api.state.documents.push({ id: "d0", title: "Gradual", content: "", team: "SOL", parentId: null, createdAt: "2025-12-31T00:00:00.000Z" });
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), refused);
+    api.state.documents = api.state.documents.filter((d) => d.id !== "d0");
+    // The live, top-level document of that title in the configured team, as the read found it: the one document moves.
     const moved = await moveNotes("key", { doc: ticket, from, team: "SOL" });
     assert.deepEqual([moved.moved, moved.document.id, moved.document.parentDocument.title], [true, "d5", "SC"]);
     assert.equal(at("d5").parentId, "d1");
