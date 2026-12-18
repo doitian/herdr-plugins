@@ -17,7 +17,7 @@ import { guarded } from "./errors.js";
 // The width the list has in the popup `mod.json` describes (640), less the picker's own padding (18 a side): what the
 // columns are worked out from until the first frame has been laid out.
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
-const { click, spawn } = guarded({ appHome, notify, read: readTextFile, write: writeTextFile });
+const { click, spawn } = guarded({ mod: "cc-picker", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const LIST_WIDTH = 640 - 36;
 

@@ -14,7 +14,7 @@ import { destinationRepo, effectiveRepo } from "./repos.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
-const { click, spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
+const { click, spawn } = guarded({ mod: "cc-start", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const SHELL = { key: "shell", name: "Shell", run: null };
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.

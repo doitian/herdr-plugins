@@ -29,7 +29,7 @@ import { resourcesIn, rowLead } from "./links.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
-const { click, spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
+const { click, spawn } = guarded({ mod: "cc-tasks", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 const STAR = (on) => `mods/cc-tasks/${on ? "star-filled" : "star"}.svg`;

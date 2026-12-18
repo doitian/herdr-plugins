@@ -127,9 +127,12 @@ still byte-for-byte the ones it copied.
 
 When something in a mod fails, it is said: a click that throws or a background task that rejects shows Herdr's
 notification (`Command Center: a click failed`, `Command Center: a background task failed`) and writes the message and
-the stack to `cc-errors.log` in the app home, `~/.config/herdr-app/cc-errors.log` by default (`HERDR_APP_HOME` moves it
-with the rest). The same failure from the same place is shown and written at most once a minute, so one that repeats
-does not flood the window, and the file keeps its last 128 KiB.
+the stack to that mod's log in the app home — `cc-errors-cc-tasks.log`, `cc-errors-cc-sync.log`, `cc-errors-cc-start.log`,
+`cc-errors-cc-new-menu.log` and `cc-errors-cc-picker.log` (`~/.config/herdr-app` by default; `HERDR_APP_HOME` moves
+them with the rest). Each mod has a log of its own, so five failing at once cannot contend for one file, and a
+notification says when its line could not be recorded. The same failure from the same place is written at most once a
+minute, and one place says a failure on screen at most once a minute whatever its message, so a loop cannot flood the
+window. Each log keeps its last 128 KiB, with the newest failure's line intact.
 
 ## Go to (⌘P, Ctrl+Shift+K on Windows and Linux)
 

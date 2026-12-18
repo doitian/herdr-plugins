@@ -13,7 +13,7 @@ import { setupArgv } from "./setup.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
-const { click, spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
+const { click, spawn } = guarded({ mod: "cc-new-menu", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 // The last programs each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "cc-new-menu.known";

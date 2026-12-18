@@ -22,7 +22,7 @@ import { openHere } from "./open.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
-const { spawn } = guarded({ notify, appHome, read: readTextFile, write: writeTextFile });
+const { spawn } = guarded({ mod: "cc-sync", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
