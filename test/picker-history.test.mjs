@@ -81,6 +81,15 @@ test("ctrl+n does nothing when nothing was recalled", () => {
   assert.equal(step({ history: ["b", "a"], query: "typed" }, 1), null);
 });
 
+// A step onto the query already in the box still moves the position — the box is not redrawn, but the next ctrl+p must
+// be the older entry and the next ctrl+n the one this came from.
+test("a step onto what is already typed still moves the position", () => {
+  const history = ["docs", "herdr"];
+  assert.deepEqual(step({ history, query: "docs" }, -1), { at: 0, draft: "docs", value: "docs" });
+  assert.deepEqual(step({ history, at: 0, draft: "docs", query: "docs" }, -1), { at: 1, draft: "docs", value: "herdr" });
+  assert.deepEqual(step({ history, at: 1, draft: "docs", query: "herdr" }, 1), { at: 0, draft: "docs", value: "docs" });
+});
+
 test("a whole run goes back to the oldest and forward again to the draft", () => {
   const history = ["c", "b", "a"], draft = "half typed";
   let state = { history, at: null, draft: null, query: draft }, seen = [];

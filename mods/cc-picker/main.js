@@ -103,18 +103,23 @@ export default class Picker extends View {
     this.histDraft = null;
   }
 
-  // ctrl+p and ctrl+n: the box shows a remembered query, and the list is redrawn now, not on Enter. Nothing changes
-  // when there is nowhere to go — no history, or the oldest entry going back.
+  // ctrl+p and ctrl+n: the box shows a remembered query, and the list is redrawn now, not on Enter. Only the query moves:
+  // when the step lands on what is already in the box the box and the rows are left exactly as they are, so the keys
+  // never move the selection — ↑ ↓ are still the only way it does. Nothing changes when there is nowhere to go: no
+  // history, or the oldest entry going back.
   recall(by, cx) {
     const next = step({ history: this.history, at: this.histAt, draft: this.histDraft, query: this.query }, by);
     if (!next) return false;
     this.histAt = next.at;
     this.histDraft = next.draft;
-    this.query = next.value;
-    this.input.set_value(next.value);
-    this.at = 0;
-    this.scroll = 0;
-    cx.notify();
+    if (next.value !== this.query) {
+      this.query = next.value;
+      this.input.set_value(next.value);
+      // A recalled query is a new search: its best match is the first row, and the strip starts over.
+      this.at = 0;
+      this.scroll = 0;
+      cx.notify();
+    }
     return true;
   }
 

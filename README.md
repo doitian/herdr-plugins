@@ -127,7 +127,8 @@ the picker was left with Esc, so a typo abandoned on the way out takes no slot. 
 moved to the front in the spelling just typed (matching ignores case anyway), an older duplicate moves up rather than
 taking a second slot, and the eleventh drops the oldest. A recalled query is put back in the box and the list is redrawn
 at once, so it can be edited and run again; an edit to a recalled query is not recorded, and stepping away from it loses
-the edit. With no history yet both keys do nothing. The ten live in the mod's own localStorage (`data/cc-picker/` in the
+the edit. A step onto the query already in the box redraws nothing and leaves the selected row where it is, so ctrl+p and
+ctrl+n only ever move the query — ↑ ↓ stay the only way the selection moves. With no history yet both keys do nothing. The ten live in the mod's own localStorage (`data/cc-picker/` in the
 app home), so they are still there after a restart; a second window of the same app home reads them as they were when it
 started. Neither key is bound by Herdr or by the box, so nothing else answers to them while the picker is open, and the
 selection still moves with ↑ ↓ alone.
