@@ -3,9 +3,13 @@
 // command-center.json's `notes.documents` is what turns this on, and cc-task.mjs is what reads and writes through it.
 //
 // The hierarchy is one document per organization, the notes as child documents under it:
-//   Solopreneur            an organization: a Jira project's name, a GitHub organization or user, or a space's name
-//     ├─ SOL-43            the notes of one task, named as its notes file is
+//   SC                     an organization: a Jira ticket's key prefix, a GitHub organization or user, or a space's name
+//     ├─ SC-43             the notes of one task, named as its notes file is
 //     └─ d7l/t42           one terminal's notes, named by the machine it is on and its own id
+// A Jira project's name is no organization: a project is not always there to be asked, and a document named after one
+// split a ticket's notes in two — under the project while its item was listed, under the key's prefix while it was not.
+// Notes written under such a document are still found there (docOf's `alt`), so that nothing already written is lost,
+// and are moved under the prefix only when the user asks for it (moveNotes).
 // A Linear issue is the other way round: its notes are the document titled "notes" in the issue itself, whose
 // hierarchy the issue already is. A terminal's id is unique on its machine only, and two machines' spaces of one name
 // share the organization's document, so the machine is part of the title: settings' notes.machine names this computer,
@@ -36,30 +40,31 @@ export function documentsSetting(settings) {
 // sidebar has it; without one, `key` is the ticket a branch names — `provider` the tracker that key belongs to, when
 // the listed tasks say — or `space` and `terminal` name an agent's own notes, `machine` the hc name of the machine it
 // is on (null on this computer), and `notes` the settings that name the machines (see nameOfMachine). `project` is a
-// Jira project a listed item of the key's prefix names, for a ticket a branch names whose own item is not listed. A
-// ticket's document can be under its project or under its key's prefix — the first is the organization, the second
-// where one was made while the item was not listed — so `parent` is the one to make a document under and `alt` the
-// other place to look for one; a caller must search both, and choose the same document whichever it resolved first.
+// Jira project a listed item of the key's prefix names, for a ticket a branch names whose own item is not listed.
+//
+// A Jira ticket's parent is its key's prefix, and nothing else: the prefix is in the identifier, which every task has,
+// where a project is not always there to be asked and a document named after one split one ticket's notes in two. A
+// document the rule this change replaces made under the project is still the ticket's, so `alt` is where else it can
+// be — looked for, never made, and left there until the user asks for it to be moved (moveNotes). A caller must search
+// both, and choose the same document whichever it resolved first.
 export function docOf({ item, key, provider, project = null, space, terminal, machine = null, notes = null }) {
   const id = String(item?.identifier ?? key ?? "").trim();
   const at = String(space ?? "").trim(), own = String(terminal ?? id).trim();
   const prefix = /^([A-Za-z][A-Za-z0-9]*)-[0-9]+$/.exec(id)?.[1]?.toUpperCase() ?? null;
   if (item?.provider === "linear") return { issue: item.identifier, title: NOTES };
   if (item) {
-    const org = organization(item, id);
-    return { parent: org, title: id || own, ...(item.provider === "jira" && prefix && prefix !== org ? { alt: prefix } : {}) };
+    const parent = organization(item, id), legacy = projectName(item.project);
+    return { parent, title: id || own, ...(item.provider === "jira" && legacy && legacy !== parent ? { alt: legacy } : {}) };
   }
   // An issue its branch names, whose own item is gone from the list: a prefix the listed tasks call Linear's is a
   // Linear issue, so that the notes stay the document it had while it was listed; any other prefix is its own
   // organization's document.
   if (provider === "linear" && id) return { issue: id, title: NOTES };
   if (prefix) {
-    // A Jira ticket's project is where its document is made; a key whose tracker cannot be told makes it under its
-    // prefix (no guess between Jira and Linear), and the project is the other place a Jira one can be.
-    const named = String(project ?? "").trim();
-    const org = provider === "jira" && named ? named : prefix;
-    const alt = named && named !== org ? named : null;
-    return { parent: org, title: id, ...(alt ? { alt } : {}) };
+    // A ticket's document is made under its key's prefix, whatever tracker the key belongs to and whether its item is
+    // listed at all; the project a Jira one names is only where the rule this change replaces put a document of it.
+    const legacy = projectName(project);
+    return { parent: prefix, title: id, ...(legacy && legacy !== prefix ? { alt: legacy } : {}) };
   }
   if (at) {
     const name = nameOfMachine(notes, machine);
@@ -94,17 +99,19 @@ export function nameOfMachine(notes, machine = null) {
   return (typeof named === "string" ? named.trim() : "") || seen;
 }
 
-// The organization a task's notes are under. Jira's is the ticket's project name, which is what a Jira project is
-// called; without one the ticket's own key prefix, which is the project's key, and then "Jira". GitHub's is the
-// repository's owner, an organization or a user, and then "GitHub".
+// The organization a task's notes are under. A Jira ticket's is its key's prefix, which its identifier always carries:
+// a project's name is not always there to be asked, and nothing else about a ticket is. GitHub's is the repository's
+// owner, an organization or a user, and then "GitHub" for an item that names none: an owner is no part of a key a
+// branch names, so there is nothing else to derive it from, and the fallback says the owner is unknown.
 function organization(item, key) {
   const first = (...names) => names.map((n) => String(n ?? "").trim()).find(Boolean) ?? "";
-  if (item.provider === "jira") return first(item.project, prefixOf(item.identifier), prefixOf(key), "Jira");
+  if (item.provider === "jira") return first(prefixOf(item.identifier), prefixOf(key));
   if (item.provider === "github" || item.provider === "review") return first(String(item.repo ?? "").split("/")[0], "GitHub");
   return first(item.project, prefixOf(item.identifier), prefixOf(key), "Tasks");
 }
 
 const prefixOf = (key) => String(key ?? "").trim().split("-")[0];
+const projectName = (name) => String(name ?? "").trim();
 
 // A document as one line names it: the issue it is in, or the organization's document it is under.
 export const docLabel = (doc) => (doc?.issue ? `${doc.issue} · ${doc.title}` : doc ? `${doc.parent} / ${doc.title}` : "");
@@ -182,6 +189,14 @@ const ISSUE_TITLED = `query($issue: String!, $title: String!, $first: Int, $afte
     }
   }
 }`;
+// One document by the id it was read with, as the connection filters it: a document whose id Linear has none of is no
+// node rather than an error, so that a move can say the document it was shown is gone.
+const BY_ID = `query($id: ID!, $first: Int, $after: String) {
+  documents(first: $first, after: $after, filter: { id: { eq: $id } }) {
+    nodes { ${FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
 
 // Linear's API, with the same retry cc-sync's reads make: a read that never got an answer ("error sending request") is
 // sent again, twice at most, where a write may have landed. Linear's own words come back as the error, so that a team,
@@ -238,6 +253,13 @@ export async function issueDocument(apiKey, { issue, title }) {
   return oldest(nodes.filter((n) => n.title === title));
 }
 
+// One document as Linear has it now, by the id a read left with the notes, and null when Linear has none of that id (a
+// document deleted since is none; one archived or trashed is the document, and `live` is what says it is not the notes).
+export async function documentById(apiKey, id) {
+  const nodes = await pages(apiKey, BY_ID, { id });
+  return nodes.find((n) => n.id === id) ?? null;
+}
+
 export async function createDocument(apiKey, { title, content = "", teamId, parentId, issueId }) {
   const data = await gql(apiKey, `mutation($input: DocumentCreateInput!) { documentCreate(input: $input) { success document { ${FIELDS} } } }`,
     { input: { title, content, ...(issueId ? { issueId } : {}), ...(teamId ? { teamId } : {}), ...(parentId ? { parentDocumentId: parentId } : {}) } });
@@ -251,10 +273,11 @@ export async function updateDocument(apiKey, id, input) {
   return data.documentUpdate.document;
 }
 
-// The organizations a ticket's document can be under: the one the task names (its project, or its key's prefix) and
-// the other place its item can have named. They are resolved to the top-level documents themselves and a document is
-// only this ticket's when it is a child of one of them by its id, with the ticket's title: a same-titled document under
-// another parent — even one whose title is an organization's name — is not its notes and is never opened or written.
+// The organizations a ticket's document can be under: the one the task names (its key's prefix) and the one the rule
+// this change replaces named after its item's project, where a document of the ticket made then still is. They are
+// resolved to the top-level documents themselves and a document is only this ticket's when it is a child of one of them
+// by its id, with the ticket's title: a same-titled document under another parent — even one whose title is an
+// organization's name — is not its notes and is never opened or written.
 const parentsOf = (doc) => [...new Set([doc.parent, doc.alt].filter((p) => typeof p === "string" && p))];
 
 // The task's notes document as it is, wherever the task resolves it: the issue's, the organization's child, or a
@@ -262,17 +285,60 @@ const parentsOf = (doc) => [...new Set([doc.parent, doc.alt].filter((p) => typeo
 // caller picks the same document whichever place it named first. Null when it has none.
 async function existingNotes(apiKey, { team, doc }) {
   if (doc.issue) return issueDocument(apiKey, { issue: doc.issue, title: doc.title });
-  if (doc.notesId) {
-    const roots = (await Promise.all(parentsOf(doc).map((title) => rootDocument(apiKey, { team: team.key, title })))).filter(Boolean);
-    const children = [];
-    for (const root of roots) {
-      const child = await childDocument(apiKey, { parent: root.id, title: doc.title });
-      if (child) children.push(child);
-    }
-    return oldest(children);
+  const roots = (await Promise.all(parentsOf(doc).map((title) => rootDocument(apiKey, { team: team.key, title })))).filter(Boolean);
+  const children = [];
+  for (const root of roots) {
+    const child = await childDocument(apiKey, { parent: root.id, title: doc.title });
+    if (child) children.push(child);
   }
-  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
-  return parent ? childDocument(apiKey, { parent: parent.id, title: doc.title }) : null;
+  return oldest(children);
+}
+
+// The ticket's notes moved under the document this rule names — its key's prefix's, made for the move when it is not
+// there yet — from the project document the rule this change replaces named, where the read found them. `from` is that
+// read's document: its id, the id of the parent it was under, and its address, as the Notes section was shown them. That
+// document — not whichever child of the place has the title now — is the one looked up and moved, so a second document
+// that appeared, or one that was archived, deleted, retitled or filed elsewhere since the read, is no document this
+// moves: the answer is a refusal that says what changed, and Open notes reads the notes again. Both ends are resolved as
+// the read resolves them, with the same calls it makes: the no-op is a child of the top-level prefix document by its id,
+// and the place it is taken from must be the very document `rootDocument` resolves for the old title — live, in the
+// configured team, and the one a read would select among same-titled documents — so a document or a parent archived,
+// moved to another team, nested under another document or renamed since is no place a read looks in, and moving its
+// child out would be this command reaching into a place the panel cannot see.
+// Nothing is merged or deleted: a live document of that name already under the prefix is a collision, refused with both
+// addresses, since two children of one title leave only the older one reachable. The user asks for this, and only for
+// it: a read, Open notes and Upload all leave the document where they found it. `moved` says whether it had to move,
+// and `document` is it either way: one already under the prefix is left as it is.
+export async function moveNotes(apiKey, { doc, from = null, team: key }) {
+  if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
+  place(doc);
+  if (doc.issue) throw new Error("A Linear issue's notes are the document in the issue itself: there is no other document to move them to.");
+  const id = String(from?.id ?? "").trim(), parentId = String(from?.parentId ?? "").trim(), shownAt = String(from?.url ?? "").trim() || `"${doc.title}"`;
+  if (!id || !parentId) throw new Error("Move needs the document the notes were last read in, and the document it is under: Open notes reads them again.");
+  const team = await findTeam(apiKey, key);
+  // The destination as every read resolves it: the top-level document of the prefix's title, and null while it is not
+  // there. It is what the no-op and the collision are decided against, rather than the title of whatever parent the
+  // document has now.
+  const target = await rootDocument(apiKey, { team: team.key, title: doc.parent });
+  const shown = await documentById(apiKey, id);
+  if (!live(shown)) throw new Error(`The document these notes were shown in, ${shownAt}, is no longer in Linear — deleted or archived — so nothing was moved. Open notes reads the notes as they are now.`);
+  if (shown.title !== doc.title) throw new Error(`The document ${shownAt} is titled "${shown.title}" now, not "${doc.title}", so nothing was moved. Open notes reads the notes as they are now.`);
+  const under = shown.parentDocument?.id ?? null;
+  if (target && under === target.id) return { document: shown, moved: false };
+  if (under !== parentId)
+    throw new Error(`The document ${shownAt} is under "${shown.parentDocument?.title ?? "no parent"}" now, not where these notes were read, so nothing was moved. Open notes reads them again.`);
+  // Where it is taken from has to be the very document a read resolves for the old title — `rootDocument`, as the read
+  // calls it: the live, top-level document of that title in the configured team, and the one a read would choose among
+  // documents that share the title. One archived, moved to another team, nested under another document, renamed, or
+  // overtaken by an older document of that title is no place a read looks in, and the notes are not taken out of it.
+  const source = await rootDocument(apiKey, { team: team.key, title: projectName(doc.alt) });
+  if (!source || source.id !== parentId || source.id !== under)
+    throw new Error(`The document the rule this change replaces named "${projectName(doc.alt) || "the ticket's project"}" is not the top-level document a read still finds in the team ${team.key} — it may be archived, in another team, under another document, renamed, or overtaken by an older one of that title — so nothing was moved. Open notes reads the notes as they are now.`);
+  const clash = target ? await childDocument(apiKey, { parent: target.id, title: doc.title }) : null;
+  if (clash)
+    throw new Error(`The document "${doc.parent}" already has one named "${doc.title}" (${clash.url}), and moving ${shownAt} under it would leave two documents of that name there, of which only the older would be read. Nothing was moved: read both in Linear and delete or merge the one you do not want, then move this one.`);
+  const parent = target ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
+  return { document: await updateDocument(apiKey, shown.id, { parentDocumentId: parent.id }), moved: true };
 }
 
 // The task's notes as they stand in Linear, and null when it has none yet: a task whose organization's document was
@@ -299,8 +365,9 @@ export async function ensureNotes(apiKey, { doc, team: key, pick = false, from =
     return { document: found ?? await createDocument(apiKey, { title: doc.title, issueId: doc.issue }) };
   }
   const team = await findTeam(apiKey, key);
-  // The ticket's document may be under the organization its item named before it left the list: it is looked for in
-  // both places before a parent is made for it here, so a document is never made empty beside notes already somewhere.
+  // The ticket's document may be under the document its item's project named, where the rule this change replaces put
+  // it: it is looked for in both places before a parent is made for it here, so a document is never made empty beside
+  // notes already somewhere. The parent this rule names is made only for a ticket that has no document at all.
   const existing = from ? null : await existingNotes(apiKey, { team, doc });
   if (existing) return { document: existing };
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
@@ -396,7 +463,8 @@ export async function uploadNotes(apiKey, { doc, text, title = true, team: key }
   if (doc.issue) return write(await issueDocument(apiKey, { issue: doc.issue, title: doc.title }),
     () => createDocument(apiKey, { title: doc.title, content: withUpload("", body), issueId: doc.issue }));
   const team = await findTeam(apiKey, key);
-  // The ticket's document is appended to wherever it is — its project's, or its key prefix's — before a new one is made.
+  // The ticket's document is appended to wherever it is — under its key's prefix, or under the project document the rule
+  // this change replaces named — before a new one is made.
   const found = await existingNotes(apiKey, { team, doc });
   if (found) return write(found, null);
   const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })

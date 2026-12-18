@@ -151,9 +151,10 @@ function stageOf(agents, chosen, manual, { merged = false, now = Date.now(), hol
 // where a file or the summary goes. `notes` is the settings' `notes`: the machine names a terminal's document title is
 // made of (docs.js's nameOfMachine).
 // A ticket's or issue's document carries its own `notesId` — the source-qualified identifier the work item has
-// (`jira:SC-15490`, `github:alice/api#1`) — because the document's place is not its identity: a Jira item's project
-// names the document while the item is listed, and its key's prefix while it is not, and two agents' tasks can be built
-// from either. The mark a read leaves beside the file is keyed by that identifier, so `alice/foo-bar#1` and
+// (`jira:SC-15490`, `github:alice/api#1`) — because the document's place is not its identity: a Jira ticket's document
+// can still be under the project document the rule this change replaces named, while new notes are made under its key's
+// prefix, and two agents' tasks can be built from either. The mark a read leaves beside the file is keyed by that
+// identifier, so `alice/foo-bar#1` and
 // `alice-foo/bar#1`, whose files the accepted collision makes one, are still two notes. An agent's own notes have no
 // such identifier: they are the file's.
 export function notesOf(agents, item, teams, { documents = false, sources = {}, projects = {}, notes = {} } = {}) {
@@ -180,9 +181,9 @@ export function notesOf(agents, item, teams, { documents = false, sources = {}, 
   }
   const m = teams.length ? (lead.branch ?? "").toLowerCase().match(new RegExp(`(?:^|[^a-z0-9])(${teams.join("|")})-(\\d+)`)) : null;
   if (m) {
-    // A ticket's project is the organization its document is under; the key's prefix is the other place a document of
-    // the same ticket can be under (one made while the item was not listed). `docOf` keeps both, and the key alone is
-    // the identity, so a task keeps its notes when the item leaves or rejoins the list.
+    // A ticket's document is made under its key's prefix; the project a Jira one names is only the document the rule this
+    // change replaces put it under, where one made then is still found. `docOf` keeps both, and the key alone is the
+    // identity, so a task keeps its notes when the item leaves or rejoins the list.
     const id = `${m[1].toUpperCase()}-${m[2]}`, provider = sources[m[1].toUpperCase()] ?? null;
     const project = provider === "linear" ? null : projects[m[1].toUpperCase()] ?? null;
     return { ...base, key: id, file: `${id}.md`, heading: id, doc: { ...docOf({ key: id, provider, project }), notesId: `${provider ?? "key"}:${id}` } };

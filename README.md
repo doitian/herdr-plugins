@@ -525,20 +525,32 @@ a GitHub identifier), not the agent, terminal or machine whose read or upload le
 found under. Every agent of one task — a second terminal on it, another Herdr window, another computer — reads the same
 notes as the task's, and uploads from them. The ownership check and the write that follows it are one step on the
 computer the file is on, so two tasks' caches cannot interleave there; same-task edits are still overwritten. A note's
-document is the task's, and a Jira item's project naming it while
-the item is listed and its key's prefix naming it while it is not are the same document's two places, not two tasks'.
+document is the task's: a Jira ticket's under its key's prefix and the one the rule before this change made under its
+item's project's name are the same document's two places, not two tasks'.
 A ticket whose item leaves the list keeps its notes even where the key's prefix is also another tracker's: the key is
 then its identity, and a Jira ticket's organization's document is the same notes — a Linear ticket's notes are its
 issue's document, which is another task's.
 A file whose mark names other notes, carried over by the accepted owner/dash collision or by a notes identity changed
 under it, is another task's and is left where it is: not shown, not written over, and nothing of it is uploaded. A
-Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one document per
-organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira ticket's under a
-document named after its project (its key's prefix when the issue carries no project name; a document made while the
-ticket's item was not listed is under the prefix, so the notes are looked for under both organizations — top-level
-documents only — and the oldest is the one, wherever the task happened to name first: a same-titled document under any
-other parent, even a nested one titled like an organization, is not this task's), a GitHub issue's or review's
-under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
+Linear issue's notes are the document titled **notes** in the issue. Every other task's are a child document under one
+document per organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira
+ticket's under a document named by its key's prefix (`SC` for `SC-15490`), whatever its project is called and whether a
+project answers at all — a Jira project is not always there to be asked, and a document named after one put the same
+ticket's notes in two places, under the project while its item was listed and under the prefix while it was not. Notes
+written there are still found, and nothing new is made under that name, but only while the ticket's Jira project is
+known to name the document to look under: the listed item's own project, or, for a ticket a branch names whose item is
+not listed, the listed items of the same key prefix. Where nothing names it — a Jira that did not answer, or a project
+whose tickets are not listed — there is no document to look for, and the Notes section says so before Open in Linear or
+Upload makes a second, empty document under the prefix; to recover notes left that way, open the team's documents in
+Linear, find the project's document, look for the ticket's exact key under it (there may be a copy under the prefix
+too), and check both before moving either. Discovery looks in top-level documents only, and the oldest is the one,
+wherever the task happened to name first — a same-titled document under any other parent, even a nested one titled like
+an organization, is not this task's. The Notes section says where such notes are and offers **Move under** its key's
+prefix. It moves the document the panel read and showed, named by its id, so one archived, retitled or filed elsewhere
+since is refused with what changed rather than replaced by another of that title; and it is refused when the prefix's
+document already has one of that name, pointing at both, since two children of one title would leave only the older one
+read. Nothing is merged or deleted, and nothing else ever moves a document. A GitHub issue's or
+review's under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
 space, its own named by the machine it is on and the terminal's id (`d7l/t42`): a terminal's id is unique on its
 machine only, and two machines' spaces of one name share the space's document, so the title carries the machine. This
 computer's name is `notes.machine`, which you set — no hostname is guessed, and without it (or with a value that is not

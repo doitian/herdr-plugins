@@ -20,8 +20,8 @@ import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
-import { notesArgs, clearArgs, promptOf, notesRow, notesSection, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, notesCached,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind, notesLookupOwns } from "./files.js";
+import { notesArgs, clearArgs, promptOf, notesRow, notesSection, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, moveAnswer, notesCached,
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind, notesLookupOwns, notesElsewhere, notesUnfound } from "./files.js";
 import { docLabel, nameOfMachine, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -580,8 +580,9 @@ export default class Tasks extends View {
         if (!current(this.reads, id, read)) return;
         next = docRead?.error
           ? { ...this.files[id], error: docRead.error, reading: false, local, checked: true }
-          : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, error: null,
-            gone: Boolean(docRead.missing && had?.url), missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null,
+          : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, docId: docRead.doc?.id ?? null,
+            docParent: docRead.doc?.parent ?? null, docParentId: docRead.doc?.parentId ?? null,
+            error: null, gone: Boolean(docRead.missing && had?.url), missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null,
             legacy: Boolean(docRead.legacy), unknown: Boolean(docRead.unknown), foreign: Boolean(docRead.foreign),
             reading: false, local, checked: true };
       } else if (dir) {
@@ -743,13 +744,29 @@ export default class Tasks extends View {
       terminal: n.terminal, legacy: n.legacy, github: n.github, on: n.machine ?? null, ...(team ? { team } : {}) }, 120_000, { upload: true, team });
   }
 
+  // The Notes section's Move: the ticket's document moved under the document its key's prefix names, from the project
+  // document the rule this change replaces named, where a read found it and the section says so. The document the read
+  // answered is named to the command — its id, and the id of the parent it was under — so that the move is about the
+  // document the user saw and not another of the same title that appeared since; one that changed, or that clashes with
+  // a document the prefix already has, is refused with the section saying so. Nothing moves without this click — not a
+  // read, not Open notes, not Upload — and the one document moved is this ticket's own. The answer is said in the notes'
+  // body, so the section is opened first when it is folded away.
+  move(cx, n) {
+    if (this.closed.notes) { this.closed.notes = false; localStorage.setItem("closed", JSON.stringify(this.closed)); }
+    const team = docTeam(), found = this.files[filesId(n)] ?? {};
+    const from = found.docId ? { id: found.docId, parentId: found.docParentId ?? null, url: found.url ?? null } : null;
+    return this.script(cx, n, "docmove", { doc: n.doc, from, ...(team ? { team } : {}) }, 60_000, { team });
+  }
+
   // A document the notes have, kept under the notes it was made for before they are read again: the row names its
   // address at once, so a read that fails leaves it there rather than offering to make it once more, and whatever read
   // was in the air can no longer land over it (reads.js). It is never kept under the settings as they are now: a team or
   // a provider changed under the request is other notes, and another row.
   keepDoc(id, doc) {
     opened(this.reads, id);
-    this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, error: null, gone: false, missing: false, reading: false, stale: true };
+    this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, ...(doc.parent === undefined ? {} : { docParent: doc.parent }),
+      ...(doc.id === undefined ? {} : { docId: doc.id }), ...(doc.parentId === undefined ? {} : { docParentId: doc.parentId }),
+      error: null, gone: false, missing: false, reading: false, stale: true };
   }
 
   // The document a Notes row's create made, from the panel itself or from the notes picker, and the words an Upload's
@@ -814,13 +831,21 @@ export default class Tasks extends View {
         try { made = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: the failure is said as it came */ }
         done = uploadAnswer({ answer: made, error: r.code === 0 ? null : said });
         this.completed(cx, n, { id, doc: done.doc, text: done.text, error: Boolean(done.error), command: "upload" });
+      } else if (command === "docmove") {
+        // Where the document is now, or why it is where it was, said in the Notes section that asked (files.js's
+        // moveAnswer). The answer names the document as it is under the prefix: kept, so that the row's address stays if
+        // the read below fails, and the section stops saying the notes are under the old parent.
+        let moved = null;
+        try { moved = r.code === 0 ? JSON.parse(said) : null; } catch { /* not JSON: the failure is said as it came */ }
+        done = moveAnswer({ answer: moved, error: r.code === 0 ? null : said });
+        this.completed(cx, n, { id, doc: done.doc, text: done.text, error: Boolean(done.error), command: "move" });
       } else if (said) this.say(cx, n, said, { error: r.code !== 0, command });
       // What the panel knew of the notes is read again below: a document the row just made is kept so that the row names
       // it, and a create that failed leaves Linear with no document still, so the row keeps offering to make one rather
-      // than a read that fails on the same setting taking the offer away. An upload keeps the document it named, so that
-      // a read that failed leaves its address in the row rather than the name of notes that are there. Everything else
-      // is read as it now is.
-      const keep = Boolean(done?.made) || upload || (create && Boolean(done?.error));
+      // than a read that fails on the same setting taking the offer away. An upload or a move keeps the document it
+      // named, so that a read that failed leaves its address in the row rather than the name of notes that are there.
+      // Everything else is read as it now is.
+      const keep = Boolean(done?.made) || upload || command === "docmove" || (create && Boolean(done?.error));
       if (!keep) delete this.files[id];
       delete this.summaries[summaryCacheId(n)];
       cx.notify();
@@ -1826,7 +1851,7 @@ export default class Tasks extends View {
       said = n ? noticeShown(this.message[filesId(n)], Date.now()) : null;
     // Notes kept in Linear documents: Open notes opens the document there, and the notes are the document's own text.
     const docs = Boolean(n?.doc) && docOn();
-    const making = busy === "create", uploading = busy === "docupload";
+    const making = busy === "create", uploading = busy === "docupload", moving = busy === "docmove";
     // Whether there is notes to send into Linear: a document's notes with the file they came from still beside them,
     // which is the Notes section's Upload, and whether Upload is offered at all — once a read has found that Linear has
     // no document for the notes, and only then: a document that exists is written in Linear, and the file is its cache.
@@ -1835,8 +1860,13 @@ export default class Tasks extends View {
     // What the section shows is the notes with their Resources list taken out of them, so whether there is anything left
     // to show is known only here, after that read: an empty body is the hint, not a cache.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
+    // A ticket's notes still under the document its item's project named: said where they are, and moved only by the
+    // click that asks for it (files.js's notesElsewhere). A Jira ticket with no project's name to look under and no
+    // document either says that too, before Open in Linear or Upload makes a second, empty one (notesUnfound).
+    const elsewhere = docs ? notesElsewhere(n, files?.docParent) : null;
+    const unfound = notesUnfound(n, { documents: docs, missing: files?.missing ?? null });
     const sec = notesSection({ documents: docs, body: upBody, shown: Boolean(files?.notes && res.text.trim()),
-      checked: Boolean(files?.checked), missing: files?.missing ?? null,
+      checked: Boolean(files?.checked), missing: files?.missing ?? null, elsewhere, unfound,
       gone: Boolean(files?.gone), legacy: Boolean(files?.legacy), unknown: Boolean(files?.unknown), foreign: Boolean(files?.foreign) });
     // The row under Properties that names the notes, and whether its click makes the document (Linear has none yet).
     // A file the panel refuses to open as this task's (an old naming rule's file for another task) is no reference to
@@ -1849,11 +1879,12 @@ export default class Tasks extends View {
     const canSum = Boolean(n?.root);
     // A notice names the command that left it, and is shown at the row or under the section that command is in: the
     // notes' row is where the prompt is copied from and where the document is made, so both are reported there, and an
-    // Upload's words are said in the Notes section it was clicked from.
+    // Upload's or a Move's words are said in the Notes section it was clicked from.
     const noteSaid = said?.command === "notes" ? said : null;
     const upSaid = said?.command === "upload" ? said : null;
+    const moveSaid = said?.command === "move" ? said : null;
     const rowSaid = said && (said.command === "prompt" || said.command === "create") ? said : null;
-    const sumSaid = said && !noteSaid && !upSaid && !rowSaid ? said : null;
+    const sumSaid = said && !noteSaid && !upSaid && !moveSaid && !rowSaid ? said : null;
     const readable = (a) => !a.offline && ["claude-code", "claude", "pi"].includes(a.app);
     const out = this.leftOut[task.key] ?? [];
     const reads = task.agents.filter((a) => readable(a) && !out.includes(a.address));
@@ -2075,6 +2106,9 @@ export default class Tasks extends View {
       .child(section("agents", "Agents", rows.length, start, rows.length ? rows : [div().px(12).child(hint("No agent is on this yet."))], true))
       .child(section("notes", "Notes", null,
         n ? [...(sec.open ? [action("notes", docs ? "Open in Linear" : "Open notes", (cx) => this.openNotes(cx, n))] : []),
+          // The ticket's document, moved from the project document the rule this change replaces named to the one its
+          // key's prefix names: offered where a read found it there, and only the click moves it.
+          ...(sec.move ? [action("move", moving ? "Moving…" : `Move under ${elsewhere.to}`, busy ? null : (cx) => this.move(cx, n))] : []),
           // The local file's notes, sent into the document on the click: nothing is sent before it, and there is nothing
           // to send while no file holds more than its title. Offered while Linear has no document for the notes: once one
           // exists, the file is its cache and Linear is where they are written (files.js's notesSection).
@@ -2082,6 +2116,8 @@ export default class Tasks extends View {
         [
           // What the Upload said: what went into Linear, or what stopped it.
           ...(upSaid ? [div().text_size(11.5).text_color(upSaid.error ? t.blocked : t.done).child(upSaid.text)] : []),
+          // What the Move said: the document as it is now, or why it is where it was.
+          ...(moveSaid ? [div().text_size(11.5).text_color(moveSaid.error ? t.blocked : t.done).child(moveSaid.text)] : []),
           // The notes without the list Resources took from them. A file or document holding nothing but that list renders
           // no body — the hint is for notes with nothing in them at all, so it is decided before the list is cut.
           !n ? hint("Notes and a summary come with an agent in a git repo, on this computer or one that can be reached.")

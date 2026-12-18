@@ -109,7 +109,9 @@ test("a task's notes name the Linear document they are kept in, by organization"
   const notes = { machine: "d7l", machines: { d7r: "d7l" } };
   const doc = (item, extra = {}) => notesOf([{ ...agent, ...extra }], item, [], { notes }).doc;
   assert.deepEqual(doc(linear("SOL-43")), { issue: "SOL-43", title: "notes", notesId: "linear:SOL-43" });
-  assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "Solopreneur", title: "SOL-12", alt: "SOL", notesId: "jira:SOL-12" });
+  // A Jira ticket's document is under its key's prefix, whatever its item's project is called: the project is only the
+  // document the rule this change replaces put it under, and where these notes are looked for too.
+  assert.deepEqual(doc({ provider: "jira", identifier: "SOL-12", title: "t", project: "Solopreneur" }), { parent: "SOL", title: "SOL-12", alt: "Solopreneur", notesId: "jira:SOL-12" });
   assert.deepEqual(doc({ provider: "github", identifier: "nervosnetwork/fiber#931", number: 931, repo: "nervosnetwork/fiber", title: "i" }),
     { parent: "nervosnetwork", title: "nervosnetwork/fiber#931", notesId: "github:nervosnetwork/fiber#931" });
   // An agent on no task: its space's document, and its own document under it named by its machine and terminal.
