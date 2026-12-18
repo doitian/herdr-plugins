@@ -18,15 +18,24 @@ export function appHome(text = null) {
   return app;
 }
 
-// The installer checks each mod with herdr-app. A stub that passes every check keeps its exit code the settings step's
-// own; PATH points nowhere else, so asking for `agent` or `grok` finds nothing, as on a machine without them. The other
-// stub fails every check, as a mod that doesn't load does.
+// The installer checks each mod with herdr-app, and asks it at the end which layout the window shows. A stub that passes
+// every check, answers `status` with the file the test wrote (`windowShows`), and answers nothing where there is none,
+// as an app that isn't running does; it holds to shell builtins, since PATH points nowhere else, so asking for `agent`
+// or `grok` finds nothing, as on a machine without them. The other stub fails every check, as a mod that doesn't load
+// does.
 function stubHerdr(app, check = "exit 0") {
   const bin = join(app, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "herdr-app"), `#!/bin/sh\necho "check failed" >&2\n${check}\n`, { mode: 0o755 });
+  const status = `case "$1" in status) s="${bin}/status.json"; if [ -f "$s" ]; then while IFS= read -r l; do printf '%s\\n' "$l"; done < "$s"; fi; exit 0 ;; esac`;
+  writeFileSync(join(bin, "herdr-app"), `#!/bin/sh\n${status}\necho "check failed" >&2\n${check}\n`, { mode: 0o755 });
   return bin;
 }
+
+// What the stub answers for `herdr-app status`: the layout the window shows and the mods that failed to load.
+export const windowShows = (app, status) => {
+  mkdirSync(join(app, "bin"), { recursive: true });
+  writeFileSync(join(app, "bin", "status.json"), JSON.stringify(status) + "\n");
+};
 
 function installer(app, limit, args, check = "exit 0") {
   const env = { ...process.env, HERDR_APP_HOME: app, PATH: POSIX ? stubHerdr(app, check) : "" };
