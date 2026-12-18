@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, props, closeOverlay, shared, setShared } from "herdr";
-import { buildRows, arrange, clampScroll, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "./rows.js";
+import { buildRows, arrange, clampScroll, keepSelection, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
@@ -57,10 +57,16 @@ export default class Picker extends View {
     this.histDraft = null;
     this.input = InputState.new({ placeholder: "Go to a tab: any part of its name, folder, branch or agent" });
     this.input.on("change", (_e, cx) => {
-      this.query = this.input.value();
-      // The best match is the first row once something is typed.
-      this.at = 0;
-      this.scroll = 0;
+      const value = this.input.value();
+      // Typing starts the list over at its best match. A value this file wrote itself — a recalled query — is already
+      // `this.query`, so the row the recall chose (and the scroll it kept) stands; the box's `set_value` emits no
+      // `change` at all, and this is what keeps it so if it ever does.
+      const typed = value !== this.query;
+      this.query = value;
+      if (typed) {
+        this.at = 0;
+        this.scroll = 0;
+      }
       cx.notify();
     });
     this.input.on("submit", (_e, cx) => this.go(this.at, cx));
@@ -104,20 +110,20 @@ export default class Picker extends View {
   }
 
   // ctrl+p and ctrl+n: the box shows a remembered query, and the list is redrawn now, not on Enter. Only the query moves:
-  // when the step lands on what is already in the box the box and the rows are left exactly as they are, so the keys
-  // never move the selection — ↑ ↓ are still the only way it does. Nothing changes when there is nowhere to go: no
-  // history, or the oldest entry going back.
+  // the selected row stays selected while the recalled list still has it, and the scroll stays where it was, redrawn only
+  // as far as the new rows need — a row the list no longer has leaves the first one, the best match, as typing does. So
+  // neither key ever moves the selection, and ↑ ↓ stay the only way it does. Nothing changes when there is nowhere to go:
+  // no history, or the oldest entry going back.
   recall(by, cx) {
     const next = step({ history: this.history, at: this.histAt, draft: this.histDraft, query: this.query }, by);
     if (!next) return false;
     this.histAt = next.at;
     this.histDraft = next.draft;
     if (next.value !== this.query) {
+      const selected = this.pickable()[this.at];
       this.query = next.value;
       this.input.set_value(next.value);
-      // A recalled query is a new search: its best match is the first row, and the strip starts over.
-      this.at = 0;
-      this.scroll = 0;
+      this.at = keepSelection(this.pickable(), selected?.id);
       cx.notify();
     }
     return true;

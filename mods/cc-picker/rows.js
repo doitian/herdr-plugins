@@ -40,6 +40,14 @@ export function selectionAlongWheel({ rows, tops, selectable, at, scroll, height
   return Math.max(0, next);
 }
 
+// Where the selection stands once the list is made again for another query — a recalled search, which moves the query
+// and not the selection: the same row, found by its id, while the new list still has it, and the first row, the best
+// match, only when it doesn't (the row was filtered out, or it was a heading or the `earlier` fold).
+export function keepSelection(selectable, id) {
+  const at = selectable.findIndex((row) => row.id === id);
+  return at < 0 ? 0 : at;
+}
+
 // The rows a window at `scroll` holds — `first` is drawn and `last` is one past the end, as `slice` takes them — and how
 // much of the strip is hidden above them.
 export function visibleWindow({ rows, tops, total, scroll, height }) {
