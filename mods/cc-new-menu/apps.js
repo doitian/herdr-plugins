@@ -8,7 +8,7 @@ export const RESERVED_KEYS = ["n", "w", "o", ...PLANNOTATOR.map((p) => p.letter)
 
 export const APPS = {
   fa: { letter: "a", name: "FZF Agent", icon: "icons/agent.svg", tint: true, tile: "#7c3aed", color: "#ffffff", run: ["fa"] },
-  tuicr: { letter: "r", name: "Git Changes", icon: "mods/cc-new-menu/icons/tuicr.svg", tint: true, tile: "#5b6ee1", color: "#ffffff", run: ["tuicr"] },
+  tuicr: { letter: "t", name: "Git Changes", icon: "mods/cc-new-menu/icons/tuicr.svg", tint: true, tile: "#5b6ee1", color: "#ffffff", run: ["tuicr"] },
   nvim: { letter: "e", run: ["nvim"] },
   lazygit: { letter: "g", name: "Lazygit", run: ["lazygit"] },
   yazi: { letter: "y", name: "Yazi", icon: "mods/cc-new-menu/icons/yazi.svg", tint: true, tile: "#d99a2b", color: "#ffffff", run: ["yazi"] },

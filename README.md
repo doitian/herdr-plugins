@@ -49,13 +49,13 @@ is installed, in Start and in Herdr's own new-tab menu (where it then shows as n
 for Cursor yourself is left alone, and `--uninstall` removes the installer's.
 
 The new-tab menu (⌘⇧T, Alt+Shift+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the
-apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`r`), Neovim (`e`), Lazygit (`g`) and
+apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Git Changes, i.e. tuicr (`t`), Neovim (`e`), Lazygit (`g`) and
 Yazi (`y`) — then the agents installed on the space's host (`1`–`9`), then the plannotator entries below, then New
 space (`n`), New worktree (`w`) and Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
 left alone by the other apps and the menu's own keys.
 
-Three entries in `mods/cc-new-menu/plannotator.js` — Review (`v`), Open (`i`) and Last (`l`), each with the same
+Three entries in `mods/cc-new-menu/plannotator.js` — Review (`r`), Open (`f`) and Last (`l`), each with the same
 glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run
 `plannotator-tui hc review --pick`, `hc open` and `hc last`, each with `--terminal <id>`, where the id is the terminal
 that was active when the menu opened: the review lands in the terminal you were reading, not in the tab the menu
