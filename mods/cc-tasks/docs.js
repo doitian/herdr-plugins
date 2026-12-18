@@ -299,11 +299,14 @@ async function existingNotes(apiKey, { team, doc }) {
 // read's document: its id, the id of the parent it was under, and its address, as the Notes section was shown them. That
 // document — not whichever child of the place has the title now — is the one looked up and moved, so a second document
 // that appeared, or one that was archived, deleted, retitled or filed elsewhere since the read, is no document this
-// moves: the answer is a refusal that says what changed, and Open notes reads the notes again. Nothing is merged or
-// deleted: a live document of that name already under the prefix is a collision, refused with both addresses, since two
-// children of one title leave only the older one reachable. The user asks for this, and only for it: a read, Open notes
-// and Upload all leave the document where they found it. `moved` says whether it had to move, and `document` is it
-// either way: one already under the prefix is left as it is.
+// moves: the answer is a refusal that says what changed, and Open notes reads the notes again. Both ends are resolved as
+// the read resolves them: the no-op is a child of the top-level prefix document by its id, and the place it is taken
+// from must still be the top-level document of that title, since a document nested under another (the child, or its
+// parent) is one no read looks in — moving it out would be this command reaching into a place the panel cannot see.
+// Nothing is merged or deleted: a live document of that name already under the prefix is a collision, refused with both
+// addresses, since two children of one title leave only the older one reachable. The user asks for this, and only for
+// it: a read, Open notes and Upload all leave the document where they found it. `moved` says whether it had to move,
+// and `document` is it either way: one already under the prefix is left as it is.
 export async function moveNotes(apiKey, { doc, from = null, team: key }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
   place(doc);
@@ -311,20 +314,30 @@ export async function moveNotes(apiKey, { doc, from = null, team: key }) {
   const id = String(from?.id ?? "").trim(), parentId = String(from?.parentId ?? "").trim(), shownAt = String(from?.url ?? "").trim() || `"${doc.title}"`;
   if (!id || !parentId) throw new Error("Move needs the document the notes were last read in, and the document it is under: Open notes reads them again.");
   const team = await findTeam(apiKey, key);
+  // The destination as every read resolves it: the top-level document of the prefix's title, and null while it is not
+  // there. It is what the no-op and the collision are decided against, rather than the title of whatever parent the
+  // document has now.
+  const target = await rootDocument(apiKey, { team: team.key, title: doc.parent });
   const shown = await documentById(apiKey, id);
   if (!live(shown)) throw new Error(`The document these notes were shown in, ${shownAt}, is no longer in Linear — deleted or archived — so nothing was moved. Open notes reads the notes as they are now.`);
   if (shown.title !== doc.title) throw new Error(`The document ${shownAt} is titled "${shown.title}" now, not "${doc.title}", so nothing was moved. Open notes reads the notes as they are now.`);
-  if (shown.parentDocument?.title === doc.parent) return { document: shown, moved: false };
-  if (String(shown.parentDocument?.id ?? "") !== parentId)
+  const under = shown.parentDocument?.id ?? null;
+  if (target && under === target.id) return { document: shown, moved: false };
+  if (under !== parentId)
     throw new Error(`The document ${shownAt} is under "${shown.parentDocument?.title ?? "no parent"}" now, not where these notes were read, so nothing was moved. Open notes reads them again.`);
-  // The parent is made here, and only here: a ticket whose notes are still under the old document is opened without
-  // making the prefix's document, so that a move not asked for leaves Linear as it was.
-  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
-  const clash = parent ? await childDocument(apiKey, { parent: parent.id, title: doc.title }) : null;
+  // Where it is taken from has to be the top-level document the read found it under: one nested under another document
+  // since — or renamed — is no place a read looks in, and taking the notes out of it would be this command's own reach.
+  const source = under ? await documentById(apiKey, under) : null;
+  if (!source) throw new Error("The document these notes were under is no longer in Linear, so nothing was moved. Open notes reads the notes as they are now.");
+  if (source.parentDocument)
+    throw new Error(`The document "${source.title}" these notes are under is under "${source.parentDocument.title}" now, so no read looks in it, and nothing was moved. Open notes reads the notes as they are now.`);
+  if (projectName(doc.alt) && source.title !== projectName(doc.alt))
+    throw new Error(`The document these notes are under is titled "${source.title}" now, not "${projectName(doc.alt)}", so no read looks in it, and nothing was moved. Open notes reads the notes as they are now.`);
+  const clash = target ? await childDocument(apiKey, { parent: target.id, title: doc.title }) : null;
   if (clash)
     throw new Error(`The document "${doc.parent}" already has one named "${doc.title}" (${clash.url}), and moving ${shownAt} under it would leave two documents of that name there, of which only the older would be read. Nothing was moved: read both in Linear and delete or merge the one you do not want, then move this one.`);
-  const under = parent ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
-  return { document: await updateDocument(apiKey, shown.id, { parentDocumentId: under.id }), moved: true };
+  const parent = target ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
+  return { document: await updateDocument(apiKey, shown.id, { parentDocumentId: parent.id }), moved: true };
 }
 
 // The task's notes as they stand in Linear, and null when it has none yet: a task whose organization's document was

@@ -265,6 +265,44 @@ test("a move refuses a document that changed since the read, and never substitut
   } finally { api.done(); }
 });
 
+// Both ends of a move are compared as a read resolves them: the destination is the top-level document of the prefix's
+// title by id, not a parent whose title happens to match, and the place the notes are taken from has to be the top-level
+// document the read found them under. A child refiled under a nested document titled like the prefix is not "already
+// under the prefix" (a fresh read cannot find it), and a parent nested under another document is no place a read looks
+// in: neither click pulls the notes into a place the next read would not see.
+test("a move compares top-level documents rather than titles, and leaves a nested place alone", async () => {
+  const state = () => ({ ...STATE(), documents: [
+    doc("d1", "SC"), doc("d2", "Archive"), doc("d3", "SC", { parentId: "d2" }), doc("d4", "Gradual"),
+    doc("d5", "SC-15490", { parentId: "d4", content: "the notes\n", createdAt: "2026-01-01T00:00:05.000Z" }),
+  ] });
+  const ticket = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" };
+  const from = { id: "d5", parentId: "d4", url: "https://linear.app/test/document/sc-15490-d5" };
+  const api = linear(state());
+  const at = (id) => api.state.documents.find((d) => d.id === id);
+  try {
+    // The child refiled under Archive/SC: a title match would say it is already under the prefix, where a fresh read
+    // finds nothing. It stays there and nothing is moved.
+    at("d5").parentId = "d3";
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), /is under "SC" now, not where these notes were read/);
+    assert.equal(at("d5").parentId, "d3");
+    // The document the notes were under, nested under Archive: the notes are not pulled out of it.
+    at("d5").parentId = "d4";
+    at("d4").parentId = "d2";
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }),
+      /"Gradual" these notes are under is under "Archive" now, so no read looks in it/);
+    assert.deepEqual([at("d5").parentId, at("d4").parentId], ["d4", "d2"]);
+    // Renamed: the title a read looks for is gone, so no read finds the notes there either.
+    at("d4").parentId = null;
+    at("d4").title = "Gradual (old)";
+    await assert.rejects(moveNotes("key", { doc: ticket, from, team: "SOL" }), /is titled "Gradual \(old\)" now, not "Gradual"/);
+    // Top-level, titled as the read found it: the one document moves.
+    at("d4").title = "Gradual";
+    const moved = await moveNotes("key", { doc: ticket, from, team: "SOL" });
+    assert.deepEqual([moved.moved, moved.document.id, moved.document.parentDocument.title], [true, "d5", "SC"]);
+    assert.equal(at("d5").parentId, "d1");
+  } finally { api.done(); }
+});
+
 // A ticket with no project name to go on — an unlisted one whose Jira project list was not read, or one whose Jira did
 // not answer — has only its key's prefix: a document the old rule put under a project's name is not looked for by any
 // other name (a same-titled document elsewhere is not this ticket's notes), so those notes are not found, and Open
