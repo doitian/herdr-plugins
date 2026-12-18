@@ -21,7 +21,7 @@ import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
 import { openHere } from "./open.js";
 import { notesArgs, clearArgs, promptOf, notesRow, notesSection, notesAnswer, saidAt, notesCacheId, summaryCacheId, uploadAnswer, moveAnswer, notesCached,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind, notesLookupOwns, notesElsewhere } from "./files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, firstPaintFile, unmarkedKind, notesLookupOwns, notesElsewhere, notesUnfound } from "./files.js";
 import { docLabel, nameOfMachine, uploadBody } from "./docs.js";
 import { CONFIRM_MS, noticeShown } from "./notice.js";
 import { current, opened } from "./reads.js";
@@ -580,7 +580,8 @@ export default class Tasks extends View {
         if (!current(this.reads, id, read)) return;
         next = docRead?.error
           ? { ...this.files[id], error: docRead.error, reading: false, local, checked: true }
-          : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, docParent: docRead.doc?.parent ?? null,
+          : { ...this.files[id], notes: notesBody(docRead.text ?? ""), url: docRead.doc?.url ?? null, docId: docRead.doc?.id ?? null,
+            docParent: docRead.doc?.parent ?? null, docParentId: docRead.doc?.parentId ?? null,
             error: null, gone: Boolean(docRead.missing && had?.url), missing: Boolean(docRead.missing), cacheError: docRead.cacheError ?? null,
             legacy: Boolean(docRead.legacy), unknown: Boolean(docRead.unknown), foreign: Boolean(docRead.foreign),
             reading: false, local, checked: true };
@@ -744,13 +745,17 @@ export default class Tasks extends View {
   }
 
   // The Notes section's Move: the ticket's document moved under the document its key's prefix names, from the project
-  // document the rule this change replaces named, where a read found it and the section says so. Nothing moves without
-  // this click — not a read, not Open notes, not Upload — and the one document moved is this ticket's own. The answer is
-  // said in the notes' body, so the section is opened first when it is folded away.
+  // document the rule this change replaces named, where a read found it and the section says so. The document the read
+  // answered is named to the command — its id, and the id of the parent it was under — so that the move is about the
+  // document the user saw and not another of the same title that appeared since; one that changed, or that clashes with
+  // a document the prefix already has, is refused with the section saying so. Nothing moves without this click — not a
+  // read, not Open notes, not Upload — and the one document moved is this ticket's own. The answer is said in the notes'
+  // body, so the section is opened first when it is folded away.
   move(cx, n) {
     if (this.closed.notes) { this.closed.notes = false; localStorage.setItem("closed", JSON.stringify(this.closed)); }
-    const team = docTeam();
-    return this.script(cx, n, "docmove", { doc: n.doc, ...(team ? { team } : {}) }, 60_000, { team });
+    const team = docTeam(), found = this.files[filesId(n)] ?? {};
+    const from = found.docId ? { id: found.docId, parentId: found.docParentId ?? null, url: found.url ?? null } : null;
+    return this.script(cx, n, "docmove", { doc: n.doc, from, ...(team ? { team } : {}) }, 60_000, { team });
   }
 
   // A document the notes have, kept under the notes it was made for before they are read again: the row names its
@@ -760,6 +765,7 @@ export default class Tasks extends View {
   keepDoc(id, doc) {
     opened(this.reads, id);
     this.files[id] = { ...this.files[id], doc: true, url: doc.url ?? null, ...(doc.parent === undefined ? {} : { docParent: doc.parent }),
+      ...(doc.id === undefined ? {} : { docId: doc.id }), ...(doc.parentId === undefined ? {} : { docParentId: doc.parentId }),
       error: null, gone: false, missing: false, reading: false, stale: true };
   }
 
@@ -1855,10 +1861,12 @@ export default class Tasks extends View {
     // to show is known only here, after that read: an empty body is the hint, not a cache.
     const res = resourcesIn(item?.description ?? "", files?.notes ?? "");
     // A ticket's notes still under the document its item's project named: said where they are, and moved only by the
-    // click that asks for it (files.js's notesElsewhere).
+    // click that asks for it (files.js's notesElsewhere). A Jira ticket with no project's name to look under and no
+    // document either says that too, before Open in Linear or Upload makes a second, empty one (notesUnfound).
     const elsewhere = docs ? notesElsewhere(n, files?.docParent) : null;
+    const unfound = notesUnfound(n, { documents: docs, missing: files?.missing ?? null });
     const sec = notesSection({ documents: docs, body: upBody, shown: Boolean(files?.notes && res.text.trim()),
-      checked: Boolean(files?.checked), missing: files?.missing ?? null, elsewhere,
+      checked: Boolean(files?.checked), missing: files?.missing ?? null, elsewhere, unfound,
       gone: Boolean(files?.gone), legacy: Boolean(files?.legacy), unknown: Boolean(files?.unknown), foreign: Boolean(files?.foreign) });
     // The row under Properties that names the notes, and whether its click makes the document (Linear has none yet).
     // A file the panel refuses to open as this task's (an old naming rule's file for another task) is no reference to

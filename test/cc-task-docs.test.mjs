@@ -877,11 +877,11 @@ test("an upload appends the local notes to the document the task has, and makes 
     const uploaded = { doc: doc.doc, root, file: "SOL-12.md", on: null };
     const appended = ask("docupload", uploaded);
     assert.equal(appended.code, 0);
-    assert.deepEqual(appended.out, { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2", parent: "Solopreneur" }, added: true, why: null });
+    assert.deepEqual(appended.out, { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2", parent: "Solopreneur", parentId: "d1" }, added: true, why: null });
     assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n");
     // The same file again is already at the end of the document: nothing is written, and the answer says so.
     assert.deepEqual(ask("docupload", uploaded).out,
-      { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2", parent: "Solopreneur" }, added: false, why: "already" });
+      { doc: { id: "d2", title: "SOL-12", url: "https://linear.app/test/document/sol-12-d2", parent: "Solopreneur", parentId: "d1" }, added: false, why: "already" });
     assert.equal(linear().documents[1].content, "what I wrote in Linear\n\nfrom the file\n");
     // The file as it reads now is what goes up: edited since, its new notes follow the ones already there.
     wrote(root, "SOL-12.md", "# SOL-12: Revoke sessions\n\nfrom the file\n\nand more\n");
@@ -1201,9 +1201,16 @@ test("a ticket's notes under the old project document are read there, named wher
     assert.equal(ask("docupload", args).out.added, true);
     assert.equal(linear().documents.find((d) => d.id === "d2").content, "the notes\n\nmore\n");
     assert.deepEqual(tree(), ["/Gradual", "Gradual/SC-15490"]);
+    // Nothing is moved without the document the read answered: the click names it, and its parent, so that the move is
+    // about the document that was shown.
+    const withoutDocument = ask("docmove", { doc, team: "SOL" });
+    assert.equal(withoutDocument.code, 1);
+    assert.match(withoutDocument.said, /Move needs the document the notes were last read in/);
+    assert.deepEqual(tree(), ["/Gradual", "Gradual/SC-15490"]);
     // The move asked for: the prefix's document is made for it, and this ticket's document goes under it. The project's
     // document is left as it is, and nothing else in it moves.
-    const moved = ask("docmove", args).out;
+    const shown = { id: read.doc.id, parentId: read.doc.parentId, url: read.doc.url };
+    const moved = ask("docmove", { ...args, from: shown }).out;
     assert.deepEqual([moved.moved, moved.doc.id, moved.doc.parent], [true, "d2", "SC"]);
     assert.equal(linear().documents.find((d) => d.id === "d1").title, "Gradual");
     assert.deepEqual(tree(), ["/Gradual", "SC/SC-15490", "/SC"]);
@@ -1211,12 +1218,15 @@ test("a ticket's notes under the old project document are read there, named wher
     const again = ask("docread", args).out;
     assert.deepEqual([again.doc.id, again.doc.parent, again.text], ["d2", "SC", "# SC-15490\n\nthe notes\n\nmore\n"]);
     assert.equal(ask("notes", { doc, existing: true, on: null }).out.doc.id, "d2");
-    assert.deepEqual(((out) => [out.moved, out.doc.id])(ask("docmove", args).out), [false, "d2"]);
+    assert.deepEqual(((out) => [out.moved, out.doc.id])(ask("docmove", { ...args, from: { id: again.doc.id, parentId: again.doc.parentId } }).out),
+      [false, "d2"]);
     assert.equal(linear().documents.filter((d) => d.title === "SC-15490").length, 1);
-    // A ticket with no document at all has nothing to move, and says where one is made.
-    const said = ask("docmove", { doc: { parent: "SC", title: "SC-1", notesId: "jira:SC-1", alt: "Gradual" }, team: "SOL" });
-    assert.equal(said.code, 1);
-    assert.match(said.said, /nothing to move, and Open notes makes one under SC/);
+    // A document that changed since the read — the one the section was shown is gone — is refused rather than taking
+    // the place of another document of that title.
+    const stale = ask("docmove", { ...args, from: { id: "d9", parentId: "d1" } });
+    assert.equal(stale.code, 1);
+    assert.match(stale.said, /is no longer in Linear — deleted or archived — so nothing was moved/);
+    assert.deepEqual(tree(), ["/Gradual", "SC/SC-15490", "/SC"]);
   });
 });
 
@@ -1275,7 +1285,7 @@ test("a ticket whose provider is not known accepts the mark the listed view wrot
     assert.deepEqual([read.foreign, read.text], [false, "# SC-9\n\nthe notes\n"]);
     assert.equal(JSON.parse(readFileSync(mark, "utf8")).lookup, "SOL:notes:key:SC-9");
     assert.deepEqual(ask("docupload", args).out,
-      { doc: { id: "d2", title: "SC-9", url: "https://linear.app/test/document/sc-9-d2", parent: "SC" }, added: false, why: "already" });
+      { doc: { id: "d2", title: "SC-9", url: "https://linear.app/test/document/sc-9-d2", parent: "SC", parentId: "d1" }, added: false, why: "already" });
     assert.equal(linear().documents[1].content, "the notes\n");
     // Two trackers both known are two notes: a Linear SC-9's mark is not this task's.
     writeFileSync(mark, JSON.stringify({ lookup: "SOL:notes:linear:SC-9" }));

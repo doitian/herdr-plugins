@@ -189,6 +189,14 @@ const ISSUE_TITLED = `query($issue: String!, $title: String!, $first: Int, $afte
     }
   }
 }`;
+// One document by the id it was read with, as the connection filters it: a document whose id Linear has none of is no
+// node rather than an error, so that a move can say the document it was shown is gone.
+const BY_ID = `query($id: ID!, $first: Int, $after: String) {
+  documents(first: $first, after: $after, filter: { id: { eq: $id } }) {
+    nodes { ${FIELDS} }
+    pageInfo { hasNextPage endCursor }
+  }
+}`;
 
 // Linear's API, with the same retry cc-sync's reads make: a read that never got an answer ("error sending request") is
 // sent again, twice at most, where a write may have landed. Linear's own words come back as the error, so that a team,
@@ -245,6 +253,13 @@ export async function issueDocument(apiKey, { issue, title }) {
   return oldest(nodes.filter((n) => n.title === title));
 }
 
+// One document as Linear has it now, by the id a read left with the notes, and null when Linear has none of that id (a
+// document deleted since is none; one archived or trashed is the document, and `live` is what says it is not the notes).
+export async function documentById(apiKey, id) {
+  const nodes = await pages(apiKey, BY_ID, { id });
+  return nodes.find((n) => n.id === id) ?? null;
+}
+
 export async function createDocument(apiKey, { title, content = "", teamId, parentId, issueId }) {
   const data = await gql(apiKey, `mutation($input: DocumentCreateInput!) { documentCreate(input: $input) { success document { ${FIELDS} } } }`,
     { input: { title, content, ...(issueId ? { issueId } : {}), ...(teamId ? { teamId } : {}), ...(parentId ? { parentDocumentId: parentId } : {}) } });
@@ -280,25 +295,36 @@ async function existingNotes(apiKey, { team, doc }) {
 }
 
 // The ticket's notes moved under the document this rule names — its key's prefix's, made for the move when it is not
-// there yet — from the project document the rule this change replaces named, where a read found them. Only that one
-// document moves, and only when the user asks: a read, Open notes and Upload all leave it where they found it. `moved`
-// says whether it had to move, and `document` is it either way: one already under the prefix is left as it is. The
-// document is found again here, by its title under the parent it is in and by that parent's id, right before the move:
-// one that left the place or the title meanwhile is no document to move, and another document under the prefix is left
-// where it is rather than merged or deleted — both were the panel's at some time, and neither is this to remove.
-export async function moveNotes(apiKey, { doc, team: key }) {
+// there yet — from the project document the rule this change replaces named, where the read found them. `from` is that
+// read's document: its id, the id of the parent it was under, and its address, as the Notes section was shown them. That
+// document — not whichever child of the place has the title now — is the one looked up and moved, so a second document
+// that appeared, or one that was archived, deleted, retitled or filed elsewhere since the read, is no document this
+// moves: the answer is a refusal that says what changed, and Open notes reads the notes again. Nothing is merged or
+// deleted: a live document of that name already under the prefix is a collision, refused with both addresses, since two
+// children of one title leave only the older one reachable. The user asks for this, and only for it: a read, Open notes
+// and Upload all leave the document where they found it. `moved` says whether it had to move, and `document` is it
+// either way: one already under the prefix is left as it is.
+export async function moveNotes(apiKey, { doc, from = null, team: key }) {
   if (!doc) throw new Error("This task has no place for its notes: name its issue, or the agent and its space.");
   place(doc);
   if (doc.issue) throw new Error("A Linear issue's notes are the document in the issue itself: there is no other document to move them to.");
+  const id = String(from?.id ?? "").trim(), parentId = String(from?.parentId ?? "").trim(), shownAt = String(from?.url ?? "").trim() || `"${doc.title}"`;
+  if (!id || !parentId) throw new Error("Move needs the document the notes were last read in, and the document it is under: Open notes reads them again.");
   const team = await findTeam(apiKey, key);
-  const found = await existingNotes(apiKey, { team, doc });
-  if (!found) throw new Error(`Linear has no document "${doc.title}" for these notes: there is nothing to move, and Open notes makes one under ${doc.parent}.`);
-  if (found.parentDocument?.title === doc.parent) return { document: found, moved: false };
+  const shown = await documentById(apiKey, id);
+  if (!live(shown)) throw new Error(`The document these notes were shown in, ${shownAt}, is no longer in Linear — deleted or archived — so nothing was moved. Open notes reads the notes as they are now.`);
+  if (shown.title !== doc.title) throw new Error(`The document ${shownAt} is titled "${shown.title}" now, not "${doc.title}", so nothing was moved. Open notes reads the notes as they are now.`);
+  if (shown.parentDocument?.title === doc.parent) return { document: shown, moved: false };
+  if (String(shown.parentDocument?.id ?? "") !== parentId)
+    throw new Error(`The document ${shownAt} is under "${shown.parentDocument?.title ?? "no parent"}" now, not where these notes were read, so nothing was moved. Open notes reads them again.`);
   // The parent is made here, and only here: a ticket whose notes are still under the old document is opened without
   // making the prefix's document, so that a move not asked for leaves Linear as it was.
-  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent })
-    ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
-  return { document: await updateDocument(apiKey, found.id, { parentDocumentId: parent.id }), moved: true };
+  const parent = await rootDocument(apiKey, { team: team.key, title: doc.parent });
+  const clash = parent ? await childDocument(apiKey, { parent: parent.id, title: doc.title }) : null;
+  if (clash)
+    throw new Error(`The document "${doc.parent}" already has one named "${doc.title}" (${clash.url}), and moving ${shownAt} under it would leave two documents of that name there, of which only the older would be read. Nothing was moved: read both in Linear and delete or merge the one you do not want, then move this one.`);
+  const under = parent ?? await createDocument(apiKey, { title: doc.parent, teamId: team.id });
+  return { document: await updateDocument(apiKey, shown.id, { parentDocumentId: under.id }), moved: true };
 }
 
 // The task's notes as they stand in Linear, and null when it has none yet: a task whose organization's document was

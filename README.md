@@ -518,12 +518,20 @@ Linear issue's notes are the document titled **notes** in the issue. Every other
 document per organization, made empty when it is first needed and in the team `notes.documents.team` names: a Jira
 ticket's under a document named by its key's prefix (`SC` for `SC-15490`), whatever its project is called and whether a
 project answers at all — a Jira project is not always there to be asked, and a document named after one put the same
-ticket's notes in two places, under the project while its item was listed and under the prefix while it was not. A
-document the rule before this change made under the project's name is still found there, so notes already written are
-not lost, and nothing new is made under that name: top-level documents only are looked in, and the oldest is the one,
+ticket's notes in two places, under the project while its item was listed and under the prefix while it was not. Notes
+written there are still found, and nothing new is made under that name, but only while the ticket's Jira project is
+known to name the document to look under: the listed item's own project, or, for a ticket a branch names whose item is
+not listed, the listed items of the same key prefix. Where nothing names it — a Jira that did not answer, or a project
+whose tickets are not listed — there is no document to look for, and the Notes section says so before Open in Linear or
+Upload makes a second, empty document under the prefix; to recover notes left that way, open the team's documents in
+Linear, find the project's document, look for the ticket's exact key under it (there may be a copy under the prefix
+too), and check both before moving either. Discovery looks in top-level documents only, and the oldest is the one,
 wherever the task happened to name first — a same-titled document under any other parent, even a nested one titled like
 an organization, is not this task's. The Notes section says where such notes are and offers **Move under** its key's
-prefix: that one document is moved when it is clicked, and nothing else ever moves a document. A GitHub issue's or
+prefix. It moves the document the panel read and showed, named by its id, so one archived, retitled or filed elsewhere
+since is refused with what changed rather than replaced by another of that title; and it is refused when the prefix's
+document already has one of that name, pointing at both, since two children of one title would leave only the older one
+read. Nothing is merged or deleted, and nothing else ever moves a document. A GitHub issue's or
 review's under the repository's owner — an organization, or a user — and an agent's on no task under a document named after its
 space, its own named by the machine it is on and the terminal's id (`d7l/t42`): a terminal's id is unique on its
 machine only, and two machines' spaces of one name share the space's document, so the title carries the machine. This

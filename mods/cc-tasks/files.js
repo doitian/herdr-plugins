@@ -80,6 +80,18 @@ export const notesElsewhere = (n, found) => {
   return from && to && from !== to && under === from ? { from, to } : null;
 };
 
+// A Jira ticket whose notes were read as none while no project's name is known to look under: the notes can still be in
+// the document the rule this change replaces named after that project, and this task has no name to find it by (`docOf`
+// only looks under the project's document when something names the project). `{ to }` is the document a document made
+// now would be under, for the section to say so before Open in Linear makes a second, empty one. Null for a ticket whose
+// project is known (the old place is looked for, and `notesElsewhere` speaks of what was found there) and for one the
+// panel has no reason to think is Jira's.
+export const notesUnfound = (n, { documents = false, missing = null } = {}) => {
+  const jira = String(n?.doc?.notesId ?? "").startsWith("jira:");
+  const to = parentName(n?.doc?.parent);
+  return documents && missing === true && jira && to && !parentName(n?.doc?.alt) && !n?.doc?.issue ? { to } : null;
+};
+
 // Whether two notes identities are one work item's: the same identity, or a ticket whose provider is not known
 // (`key:`) against a known provider that uses the organization's document as it does — a Jira ticket's, never the
 // issue document a Linear ticket's notes are.
@@ -179,9 +191,10 @@ export const notesRow = (n, cwd, { documents = false, missing = false, url = nul
 //   move    only for a ticket's document found under the document the rule this change replaces named after its item's
 //           project (notesElsewhere): Move under the key's prefix puts that one document where the notes are made now.
 // `notice` is the one line the section says of the notes and the document: the document gone, the document under the
-// old parent, or the file being the document's cache. Nothing is said of another task's file, nor before a read answers.
+// old parent, a Jira ticket whose project is unknown and whose notes may be under its project's document (notesUnfound),
+// or the file being the document's cache. Nothing is said of another task's file, nor before a read answers.
 export const notesSection = ({ documents = false, body = "", shown = false, checked = false, missing = null,
-  gone = false, legacy = false, unknown = false, foreign = false, elsewhere = null } = {}) => {
+  gone = false, legacy = false, unknown = false, foreign = false, elsewhere = null, unfound = null } = {}) => {
   if (!documents) return { open: true, upload: false, move: false, notice: null };
   const upload = Boolean(body) && missing === true, move = Boolean(elsewhere);
   const notice = gone
@@ -190,10 +203,12 @@ export const notesSection = ({ documents = false, body = "", shown = false, chec
       : "The document is no longer in Linear. Open in Linear makes a new one." }
     : move
       ? { tone: "working", text: `These notes are in the document "${elsewhere.from}", which the rule this change replaces named after the ticket's project. Move under ${elsewhere.to} puts this ticket's document under the key's prefix, where new notes are made; nothing is moved until you click it.` }
-      : legacy || unknown || foreign ? null
-        : missing === false && shown
-          ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
-          : null;
+      : unfound
+        ? { tone: "working", text: `This Jira ticket's project is not named here, so notes the rule before this change filed under the project's document cannot be looked for from this task: check the ticket's key in Linear first, under the project's document and under "${unfound.to}", before ${upload ? "Upload" : "Open in Linear"} makes a second, empty document.` }
+        : legacy || unknown || foreign ? null
+          : missing === false && shown
+            ? { tone: "dim", text: "This file is the document's cache: the notes are written in Linear." }
+            : null;
   return { open: !upload && (checked || missing !== true), upload, move, notice };
 };
 

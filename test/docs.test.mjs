@@ -187,42 +187,81 @@ test("notes under the project document the old rule named are read there, and mo
     const up = await uploadNotes("key", { doc: ticket, team: "SOL", text: "# SC-15490\n\nmore\n" });
     assert.deepEqual([up.added, up.document.id, up.document.content], [true, "d2", "the notes\n\nmore\n"]);
     assert.deepEqual(tree(api.state), ["Gradual", "Gradual/SC-15490"]);
-    // Asked for: the prefix's document is made for the move, and the ticket's document goes under it.
-    const moved = await moveNotes("key", { doc: ticket, team: "SOL" });
+    // Asked for: the prefix's document is made for the move, and the ticket's document goes under it. The document the
+    // read answered is what the move names.
+    const shown = { id: "d2", parentId: "d1", url: "https://linear.app/test/document/sc-15490-d2" };
+    const moved = await moveNotes("key", { doc: ticket, from: shown, team: "SOL" });
     assert.deepEqual([moved.moved, moved.document.id, moved.document.parentDocument.title], [true, "d2", "SC"]);
     assert.deepEqual(tree(api.state), ["Gradual", "SC/SC-15490", "SC"]);
     // Every path finds the same document after the move, with its notes, and nothing was made twice.
     const read = await readNotes("key", { doc: ticket, team: "SOL" });
     assert.deepEqual([read.id, read.content], ["d2", "the notes\n\nmore\n"]);
-    assert.deepEqual(await moveNotes("key", { doc: ticket, team: "SOL" }).then((m) => [m.moved, m.document.id]), [false, "d2"]);
+    assert.deepEqual(await moveNotes("key", { doc: ticket, from: { ...shown, parentId: "d3" }, team: "SOL" }).then((m) => [m.moved, m.document.id]),
+      [false, "d2"]);
     assert.deepEqual(tree(api.state), ["Gradual", "SC/SC-15490", "SC"]);
-    // A ticket with no document at all has nothing to move: Open notes is what makes one, and it names where.
-    await assert.rejects(moveNotes("key", { doc: { parent: "SC", title: "SC-1", notesId: "jira:SC-1", alt: "Gradual" }, team: "SOL" }),
-      /nothing to move, and Open notes makes one under SC/);
+    // Nothing to move without the document that was read: no title is looked up to take its place.
+    await assert.rejects(moveNotes("key", { doc: ticket, team: "SOL" }), /Move needs the document the notes were last read in/);
+    await assert.rejects(moveNotes("key", { doc: ticket, from: { id: "d9", parentId: "d1" }, team: "SOL" }),
+      /is no longer in Linear — deleted or archived — so nothing was moved/);
     assert.deepEqual(tree(api.state), ["Gradual", "SC/SC-15490", "SC"]);
   } finally { api.done(); }
 });
 
 // A ticket can have a document under both places — one made while its item was not listed, another while it was — and
-// the oldest is the notes, as every path chooses it. A move takes that one document and leaves the other where it is:
-// neither is deleted, and the notes the panel shows are the same document before and after.
-test("a ticket's document under both places is the oldest, and a move takes that one and leaves the other", async () => {
-  const both = () => ({ ...STATE(), documents: [
+// the oldest is the notes, as every path chooses it. Moving that one under the prefix would leave two documents of the
+// same name there, of which only the older would be read, so the move is refused and both are left exactly as they
+// are: nothing is merged, deleted or guessed. The document already under the prefix is no move at all.
+test("a move is refused when the prefix already has a document of that name, and neither document is touched", async () => {
+  const state = { ...STATE(), documents: [
     doc("d1", "SC"), doc("d2", "SC-15490", { parentId: "d1", content: "under the prefix\n", createdAt: "2026-01-01T00:00:03.000Z" }),
     doc("d3", "Gradual"), doc("d4", "SC-15490", { parentId: "d3", content: "under the project\n", createdAt: "2026-01-01T00:00:02.000Z" }),
+  ] };
+  const api = linear(state);
+  const ticket = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" };
+  try {
+    // The older one, under the project's document, is the notes; moving it would make a second child of `SC` with that
+    // title, so the answer names both documents and moves nothing.
+    const under = { id: "d4", parentId: "d3", url: "https://linear.app/test/document/sc-15490-d4" };
+    await assert.rejects(moveNotes("key", { doc: ticket, from: under, team: "SOL" }),
+      /already has one named "SC-15490" \(https:\/\/linear\.app\/test\/document\/sc-15490-d2\).*read both in Linear/);
+    assert.deepEqual(tree(api.state), ["SC", "SC/SC-15490", "Gradual", "Gradual/SC-15490"]);
+    assert.equal(api.state.documents.find((d) => d.id === "d4").content, "under the project\n");
+    // The one already under the prefix is no move: the same document comes back, and nothing is written.
+    assert.deepEqual(await moveNotes("key", { doc: ticket, from: { id: "d2", parentId: "d1" }, team: "SOL" }).then((m) => [m.moved, m.document.id]),
+      [false, "d2"]);
+    assert.deepEqual(api.asked.filter((a) => /documentUpdate/.test(a.query)), []);
+  } finally { api.done(); }
+});
+
+// The move is about the document the notes were read in, named by its id and its parent's id, and not whichever child of
+// the place has that title now: one archived, deleted, retitled or filed elsewhere since the read is refused, and the
+// document that would have been picked in its place is left alone. A live one that has not changed is the one moved.
+test("a move refuses a document that changed since the read, and never substitutes another", async () => {
+  const state = () => ({ ...STATE(), documents: [
+    doc("d1", "Gradual"), doc("d2", "Elsewhere"),
+    doc("d3", "SC-15490", { parentId: "d1", content: "A\n", createdAt: "2026-01-01T00:00:02.000Z" }),
+    doc("d4", "SC-15490", { parentId: "d1", content: "B\n", createdAt: "2026-01-01T00:00:03.000Z" }),
   ] });
   const ticket = { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490", alt: "Gradual" };
-  const api = linear(both());
+  const A = { id: "d3", parentId: "d1", url: "https://linear.app/test/document/sc-15490-d3" };
+  const api = linear(state());
   try {
-    // The older one is under the project's document: it is the notes, and it is what a move takes.
-    assert.deepEqual([(await readNotes("key", { doc: ticket, team: "SOL" })).id], ["d4"]);
-    const moved = await moveNotes("key", { doc: ticket, team: "SOL" });
-    assert.deepEqual([moved.moved, moved.document.id, moved.document.parentDocument.title], [true, "d4", "SC"]);
-    assert.deepEqual(tree(api.state), ["SC", "SC/SC-15490", "Gradual", "SC/SC-15490"]);
-    // The notes are still that document, under the prefix now, and the newer copy is left where it is.
-    assert.equal((await readNotes("key", { doc: ticket, team: "SOL" })).id, "d4");
-    assert.equal(api.state.documents.find((d) => d.id === "d2").content, "under the prefix\n");
-    assert.deepEqual(await moveNotes("key", { doc: ticket, team: "SOL" }).then((m) => [m.moved, m.document.id]), [false, "d4"]);
+    // A was read and shown; archiving it makes the live B the one a title lookup would pick, and it must not be moved.
+    api.state.documents.find((d) => d.id === "d3").archivedAt = "2026-01-01T00:00:09.000Z";
+    await assert.rejects(moveNotes("key", { doc: ticket, from: A, team: "SOL" }), /is no longer in Linear — deleted or archived/);
+    assert.deepEqual(tree(api.state), ["Gradual", "Elsewhere", "Gradual/SC-15490", "Gradual/SC-15490"]);
+    // The same for one retitled, and for one someone filed under another document: both say what changed.
+    api.state.documents.find((d) => d.id === "d3").archivedAt = null;
+    api.state.documents.find((d) => d.id === "d3").title = "SC-15490 (old)";
+    await assert.rejects(moveNotes("key", { doc: ticket, from: A, team: "SOL" }), /is titled "SC-15490 \(old\)" now, not "SC-15490"/);
+    api.state.documents.find((d) => d.id === "d3").title = "SC-15490";
+    api.state.documents.find((d) => d.id === "d3").parentId = "d2";
+    await assert.rejects(moveNotes("key", { doc: ticket, from: A, team: "SOL" }), /is under "Elsewhere" now, not where these notes were read/);
+    // A live, unchanged A is moved, and B stays where it was.
+    api.state.documents.find((d) => d.id === "d3").parentId = "d1";
+    const moved = await moveNotes("key", { doc: ticket, from: A, team: "SOL" });
+    assert.deepEqual([moved.moved, moved.document.id, moved.document.content], [true, "d3", "A\n"]);
+    assert.equal(api.state.documents.find((d) => d.id === "d4").parentId, "d1");
   } finally { api.done(); }
 });
 

@@ -76,6 +76,11 @@ export function answer(state, query, variables = {}) {
     return { data: { issue: { documents: connection(state, found, variables) } } };
   }
 
+  if (/filter: \{ id: \{ eq: \$id \} \}/.test(query)) {
+    const found = docs.filter((d) => d.id === variables.id);
+    return { data: { documents: connection(state, found, variables) } };
+  }
+
   if (/filter: \{ parentDocument: \{ id: \{ eq: \$parent \} \}, title: \{ eq: \$title \} \}/.test(query)) {
     const found = docs.filter((d) => d.parentId === variables.parent && d.title === variables.title);
     return { data: { documents: connection(state, found, variables) } };

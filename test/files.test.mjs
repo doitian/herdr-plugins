@@ -23,7 +23,7 @@ test("an unmarked GitHub file is told apart by its title line before Linear answ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { notesArgs, clearArgs, promptOf, promptPath, notesRow, notesSection, notesAnswer, uploadAnswer, notesCached, saidAt, notesCacheId, summaryCacheId,
-  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, notesLookupOwns, notesElsewhere, moveAnswer } from "../mods/cc-tasks/files.js";
+  busyNotes, pickerDocIsCurrent, cacheMarkFile, unmarkedKind, firstPaintFile, notesLookupOwns, notesElsewhere, notesUnfound, moveAnswer } from "../mods/cc-tasks/files.js";
 
 const REMOTE = { root: "/Users/me/repo", key: "A-1", file: "A-1.md", heading: "A-1: Fix the thing", machine: "d9l" };
 const SPACE = { ...REMOTE, key: "t42", file: "api-t42.md", heading: "api · t42", terminal: "t42", prefix: "api-", legacy: "api.md" };
@@ -405,6 +405,29 @@ test("a ticket's document under the old project document says where it is, and o
   assert.match(here.notice.text, /^This file is the document's cache/);
   // Notes in files are no documents' notes: no move either, and nothing said of the document it would move.
   assert.deepEqual(notesSection({ body: DRAFT, missing: false, ...{ elsewhere } }), { open: true, upload: false, move: false, notice: null });
+});
+
+// A Jira ticket with no project's name to look under and no document read: the notes can still be in the document the old
+// rule named after that project, and making one now makes a second, empty one — so the section says so first. Only for a
+// ticket the panel knows is Jira's, only when nothing names its project, and only while it has no document.
+test("a Jira ticket whose project is unknown says its notes may be elsewhere before one is made", () => {
+  const ticket = { ...NOTE, doc: { parent: "SC", title: "SC-15490", notesId: "jira:SC-15490" } };
+  const unfound = notesUnfound(ticket, { documents: true, missing: true });
+  assert.deepEqual(unfound, { to: "SC" });
+  // A project's name known: the old place is looked for, and what is found there is notesElsewhere's to say.
+  assert.equal(notesUnfound({ ...ticket, doc: { ...ticket.doc, alt: "Gradual" } }, { documents: true, missing: true }), null);
+  // A document that was read, the notes in files, a Linear issue, and a task that is not a Jira ticket's: nothing to say.
+  assert.equal(notesUnfound(ticket, { documents: true, missing: false }), null);
+  assert.equal(notesUnfound(ticket, { documents: false, missing: true }), null);
+  assert.equal(notesUnfound({ ...NOTE, doc: { issue: "SOL-1", title: "notes", notesId: "linear:SOL-1" } }, { documents: true, missing: true }), null);
+  assert.equal(notesUnfound({ ...NOTE, doc: { parent: "alice", title: "alice/api#1", notesId: "github:alice/api#1" } },
+    { documents: true, missing: true }), null);
+  // The section says it before the action that would make the second document, and offers nothing else.
+  const sec = notesSection({ documents: true, missing: true, checked: true, unfound });
+  assert.deepEqual([sec.open, sec.upload, sec.move], [true, false, false]);
+  assert.match(sec.notice.text, /project is not named here.*cannot be looked for from this task/);
+  assert.match(sec.notice.text, /before Open in Linear makes a second, empty document/);
+  assert.match(notesSection({ documents: true, missing: true, checked: true, body: DRAFT, unfound }).notice.text, /before Upload makes/);
 });
 
 // What a move says where it was clicked: the document as it is now, that there was nothing to move, or what Linear got

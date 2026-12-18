@@ -979,20 +979,23 @@ async function notes(t) {
 }
 
 // A document as the panel keeps it: what it is, where it can be opened, and — for a child of an organization's document
-// — the title of the parent it is under, which is how the section knows that a ticket's notes still sit under the
-// document its item's project named, and can say so and offer to move them (files.js's notesElsewhere).
+// — the parent it is under, by title and id. The title is how the section knows that a ticket's notes still sit under
+// the document its item's project named, and can say so and offer to move them (files.js's notesElsewhere); the id is
+// what the move names, so that it moves the document that was read rather than whichever one has its title now.
 const lineOf = (document) => ({ id: document.id, title: document.title, url: document.url ?? null,
-  parent: document.parentDocument?.title ?? null });
+  parent: document.parentDocument?.title ?? null, parentId: document.parentDocument?.id ?? null });
 
 // The Notes section's Move: the ticket's document moved under the document its key's prefix names, from the one its
-// item's project named, where the rule this change replaces put it. It is asked for where it is found, and nothing is
-// moved without the click: a read, Open notes and Upload all leave the document where they found it. The team is the
-// one the action was drawn under, refused when it has changed since, as Open and Upload refuse theirs.
+// item's project named, where the rule this change replaces put it. `from` is the document the section was shown (its
+// id and the id of its parent), so that the move is about that document and not another of the same title. It is asked
+// for where it is found, and nothing is moved without the click: a read, Open notes and Upload all leave the document
+// where they found it. The team is the one the action was drawn under, refused when it has changed since, as Open and
+// Upload refuse theirs.
 async function docMove(t) {
   const linear = await documentsHere();
   if (t.team && t.team !== linear.team)
     throw new Error(`The notes' document was asked for in the team "${t.team}", and notes.documents.team names "${linear.team}" now: ask again to move it there.`);
-  const moved = await linear.moveNotes(linear.apiKey, { doc: t.doc, team: linear.team });
+  const moved = await linear.moveNotes(linear.apiKey, { doc: t.doc, from: t.from ?? null, team: linear.team });
   console.log(JSON.stringify({ doc: lineOf(moved.document), moved: moved.moved }));
 }
 
