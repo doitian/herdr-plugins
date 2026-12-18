@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, buildRows, arrange, clampScroll, keepSelection, newRows, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, buildRows, arrange, clampScroll, keepSelection, moveSelection, newRows, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -195,6 +195,73 @@ test("rows that match as well as each other keep Herdr's order", () => {
   const { rows } = arrange(buildRows(world(), { machines }), { query: "herdr-plugins" });
   const ids = rows.map((r) => r.id).filter((id) => id.startsWith("ctx:"));
   assert.deepEqual(ids, ["ctx:t1", "ctx:t2"]);
+});
+
+// ↑ ↓ and the vim keys ctrl+j ctrl+k are one step: the same direction from the same function, so one cannot move the
+// selection where the other would not.
+const key = (name, modifiers = {}) => ({ key: name, modifiers: { shift: false, control: false, alt: false, platform: false, function: false, ...modifiers } });
+const ctrl = { control: true };
+
+test("ctrl+j steps down and ctrl+k up, exactly where ↓ and ↑ step", () => {
+  assert.equal(selectionStep(key("down")), 1);
+  assert.equal(selectionStep(key("j", ctrl)), 1);
+  assert.equal(selectionStep(key("up")), -1);
+  assert.equal(selectionStep(key("k", ctrl)), -1);
+  // The arrows keep their old rule: a modifier held alongside does not stop them.
+  assert.equal(selectionStep(key("down", { control: true, alt: true })), 1);
+  assert.equal(selectionStep(key("up", { shift: true })), -1);
+});
+
+test("a plain j or k is typed into the box, and other chords are nobody's step", () => {
+  assert.equal(selectionStep(key("j")), 0);
+  assert.equal(selectionStep(key("k")), 0);
+  // ctrl+j and ctrl+k are the picker's only as the bare chord, as ctrl+p and ctrl+n are the history's.
+  assert.equal(selectionStep(key("j", { control: true, shift: true })), 0);
+  assert.equal(selectionStep(key("k", { control: true, alt: true })), 0);
+  assert.equal(selectionStep(key("j", { control: true, platform: true })), 0);
+  assert.equal(selectionStep(key("k", { platform: true })), 0);
+  assert.equal(selectionStep(key("escape")), 0);
+  assert.equal(selectionStep(key("p", ctrl)), 0, "the history's keys are not steps");
+  assert.equal(selectionStep(key("d", ctrl)), 0, "nor is close the tab's");
+  assert.equal(selectionStep({}), 0);
+});
+
+test("a step wraps at both ends, as the arrows always have", () => {
+  assert.equal(moveSelection({ at: 0, length: 3, by: 1 }), 1);
+  assert.equal(moveSelection({ at: 2, length: 3, by: 1 }), 0, "down from the last row is the first");
+  assert.equal(moveSelection({ at: 0, length: 3, by: -1 }), 2, "up from the first row is the last");
+  assert.equal(moveSelection({ at: 1, length: 3, by: -1 }), 0);
+  // A list of one row stays on it, and a list of none has nowhere to go.
+  assert.equal(moveSelection({ at: 0, length: 1, by: 1 }), 0);
+  assert.equal(moveSelection({ at: 0, length: 1, by: -1 }), 0);
+  assert.equal(moveSelection({ at: 0, length: 0, by: 1 }), 0);
+  assert.equal(moveSelection({ at: 4, length: 0, by: -1 }), 0);
+  assert.equal(moveSelection({}), 0);
+});
+
+// The folded `earlier` row and the new tab/new space rows are steps of the same list as the tabs, whichever key took them:
+// walking the whole list with ctrl+j or ctrl+k visits exactly the rows ↓ and ↑ visit, in the same order.
+test("ctrl+j and ctrl+k walk the tab rows, earlier and the rows for new work, as the arrows do", () => {
+  const { rows } = arrange(buildRows(world(), { machines }), {});
+  const pickable = rows.filter((r) => r.kind !== "head");
+  const kinds = pickable.map((r) => r.kind);
+  assert.ok(kinds.includes("earlier"), "the quiet space is folded under earlier: " + kinds);
+  assert.deepEqual(kinds.slice(-3), ["new", "space", "space"], "new work is at the end of the list");
+  const walk = (name) => {
+    const seen = [];
+    let at = 0;
+    for (let i = 0; i < pickable.length; i++) {
+      at = moveSelection({ at, length: pickable.length, by: selectionStep(key(name, ctrl)) });
+      seen.push(pickable[at].id);
+    }
+    // The last step is back on the first row, since the list is exactly one lap long.
+    assert.equal(at, 0, `${name} came back round to the first row`);
+    return seen;
+  };
+  assert.deepEqual(walk("j"), walk("down"));
+  assert.deepEqual(walk("k"), walk("up"));
+  const ids = walk("j");
+  for (const id of ["earlier", "new", "space", "space:d7l"]) assert.ok(ids.includes(id), `ctrl+j reaches ${id}`);
 });
 
 // A recalled search moves the query, not the selection: the row that was selected stays selected while the new list

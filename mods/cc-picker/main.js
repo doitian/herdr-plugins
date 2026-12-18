@@ -1,16 +1,16 @@
 // Cmd+P, fuzzy. Herdr's own Go to… in the same popup, with a search box that finds a tab by any part of what it is —
 // its name, its folder, its branch, its space or machine, its agents — instead of one exact substring, and picks the
 // best match first. It lists and does what Herdr's picker lists and does: a row per tab under the space it is in, busy
-// spaces first, quiet ones folded under "earlier", new tab and new space here or on a connected machine, ↑ ↓ and Enter,
-// ctrl+d closes the tab, ctrl+p and ctrl+n step through the last ten searches, Esc leaves. install.mjs binds cmd-p to
-// it and keeps Herdr's own picker on cmd-alt-p.
+// spaces first, quiet ones folded under "earlier", new tab and new space here or on a connected machine, ↑ ↓ (and, as in
+// vim, ctrl+j and ctrl+k) and Enter, ctrl+d closes the tab, ctrl+p and ctrl+n step through the last ten searches, Esc
+// leaves. install.mjs binds cmd-p to it and keeps Herdr's own picker on cmd-alt-p.
 //
 // The rows and the matching are rows.js and fuzzy.js, the searches it remembers history.js; this file draws them.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, props, closeOverlay, shared, setShared } from "herdr";
-import { buildRows, arrange, clampScroll, keepSelection, scrollToSelection, selectionAlongWheel, strip, visibleWindow } from "./rows.js";
+import { buildRows, arrange, clampScroll, keepSelection, moveSelection, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
@@ -112,8 +112,8 @@ export default class Picker extends View {
   // ctrl+p and ctrl+n: the box shows a remembered query, and the list is redrawn now, not on Enter. Only the query moves:
   // the selected row stays selected while the recalled list still has it, and the scroll stays where it was, redrawn only
   // as far as the new rows need — a row the list no longer has leaves the first one, the best match, as typing does. So
-  // neither key ever moves the selection, and ↑ ↓ stay the only way it does. Nothing changes when there is nowhere to go:
-  // no history, or the oldest entry going back.
+  // neither key ever moves the selection, which is ↑ ↓'s (and ctrl+j ctrl+k's) alone. Nothing changes when there is
+  // nowhere to go: no history, or the oldest entry going back.
   recall(by, cx) {
     const next = step({ history: this.history, at: this.histAt, draft: this.histDraft, query: this.query }, by);
     if (!next) return false;
@@ -222,15 +222,19 @@ export default class Picker extends View {
         const k = e.key;
         if (k === "escape") return this.close();
         // Herdr binds neither key, and the box's own keys don't either, so both are the history's while the picker is
-        // open — and the box keeps the keyboard, ↑ ↓ stay the only way the selection moves.
+        // open — and they only ever move the query: ↑ ↓, ctrl+j and ctrl+k are the selection's.
         if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && (k === "p" || k === "n")) {
           this.recall(k === "p" ? -1 : 1, cx);
           cx.stop_propagation();
           return;
         }
         if (!pickable.length) return;
-        if (k === "down") this.at = (this.at + 1) % pickable.length;
-        else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
+        // ↑ ↓ and ctrl+j ctrl+k are one step of one function, so the arrows and the vim keys cannot disagree: same ends
+        // (both wrap), same list (the folded `earlier` row and the new tab/new space rows included), and the render keeps
+        // the row they land on in the window exactly as the wheel does. Nothing else answers to the two letter keys in
+        // Herdr or in the box this Herdr ships, so they are the picker's while it is open; Enter is still the box's.
+        const by = selectionStep(e);
+        if (by) this.at = moveSelection({ at: this.at, length: pickable.length, by });
         else if (k === "d" && e.modifiers.control) {
           if (sel?.kind === "ctx") {
             this.close();

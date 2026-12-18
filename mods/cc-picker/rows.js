@@ -40,6 +40,26 @@ export function selectionAlongWheel({ rows, tops, selectable, at, scroll, height
   return Math.max(0, next);
 }
 
+// Which way a key moves the selection: ↓ and, as in vim, ctrl+j down (1), ↑ and ctrl+k up (-1), and 0 for anything else.
+// The arrows and the letter keys are one function, so the two cannot drift apart; ctrl is the letter keys' alone, since a
+// plain j or k is typed into the box. The arrows keep their old rule, that other modifiers don't matter to them.
+export function selectionStep({ key, modifiers = {} } = {}) {
+  if (key === "down") return 1;
+  if (key === "up") return -1;
+  if (!modifiers.control || modifiers.shift || modifiers.alt || modifiers.platform) return 0;
+  if (key === "j") return 1;
+  if (key === "k") return -1;
+  return 0;
+}
+
+// The row one step away, wrapping at both ends as Herdr's own picker wraps: down from the last row is the first, up from
+// the first is the last. Every selectable row is in the one list — the tabs, the folded `earlier` row and the rows for new
+// work — so a step reaches each of them, and the render's scrollToSelection keeps whichever it lands on in the window.
+export function moveSelection({ at = 0, length = 0, by = 0 }) {
+  if (length <= 0) return 0;
+  return (((at + by) % length) + length) % length;
+}
+
 // Where the selection stands once the list is made again for another query — a recalled search, which moves the query
 // and not the selection: the same row, found by its id, while the new list still has it, and the first row, the best
 // match, only when it doesn't (the row was filtered out, or it was a heading or the `earlier` fold).
