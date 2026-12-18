@@ -271,7 +271,8 @@ const ownsNotes = (lookup, id, doc, team) => {
 // Whether this task may write the place it planned against: it is still this task's notes, or still exactly the place
 // the action saw. A mark that names another task, and a body that changed under no mark at all (so whose it is cannot
 // be told), are left as they are: writing would stamp this task's mark on another task's notes. The check runs where
-// the file is, in the same command as the write, so no other cache can publish between them.
+// the file is, in the same command as the writes, and under the cache's publication lock, so no other cache can check
+// and write between them either.
 const mayPublish = (now, local, owns) => {
   if (!now) return false;
   const lookup = now.cache?.lookup ?? "";
@@ -282,22 +283,45 @@ const mayPublish = (now, local, owns) => {
 // The notes file a document's notes are cached in, written over whatever is there: the file is a cache, and Linear is
 // what it holds. The mark beside it names the notes it belongs to (`lookup`), and nothing else. A file or a draft
 // written in since the read is overwritten, as the next refresh would overwrite it — unless the place is another
-// task's now, or its body changed under no mark, which is refused here where the write is, so that a competing cache
-// is neither overwritten nor given this task's mark. `owner` is this task's identity; a write without one is the data
-// command's own, unguarded.
+// task's now, or its body changed under no mark, which is refused here where the write is and while the cache's
+// publication lock is held, so that a competing cache is neither overwritten nor given this task's mark. `owner` is
+// this task's identity; a write without one is the data command's own, unguarded.
 function docWrite({ root, file, text = null, cache = null, owner = null, expected = null }) {
   if (!root || !file) return { ok: false, written: false, foreign: false };
   const dir = join(root, ".agents", "tasks"), mark = docMark(dir, file), path = join(dir, file);
   mkdirSync(dirname(mark), { recursive: true });
   ensureIgnored(root);
-  const now = { text: isFile(path) ? readFileSync(path, "utf8") : null, cache: readJson(mark) };
-  if (owner) {
-    const owns = (lookup) => ownsNotes(lookup, owner.id, owner.doc, owner.team);
-    if (!mayPublish(now, expected ?? {}, owns)) return { ok: false, written: false, foreign: Boolean(now.cache?.lookup && !owns(now.cache.lookup)) };
+  // The check and the two writes are one publication: a lock beside the cache makes them indivisible on this host, so
+  // no other process's cache can be checked and written between them. It is held for the two renames only.
+  const release = lockPublication(dir, file);
+  if (!release) return { ok: false, written: false, foreign: false };
+  try {
+    const now = { text: isFile(path) ? readFileSync(path, "utf8") : null, cache: readJson(mark) };
+    if (owner) {
+      const owns = (lookup) => ownsNotes(lookup, owner.id, owner.doc, owner.team);
+      if (!mayPublish(now, expected ?? {}, owns)) return { ok: false, written: false, foreign: Boolean(now.cache?.lookup && !owns(now.cache.lookup)) };
+    }
+    if (text !== null) writeAside(path, text);
+    if (cache) writeAside(mark, `${JSON.stringify(cache)}\n`);
+    return { ok: true, written: text !== null, foreign: false };
+  } finally { release(); }
+}
+
+// One publisher at a time for a cache file, across processes on the host it is on: a lock made with `wx`, waited for a
+// little, and taken over from a process that died. `null` when it could not be had, which is no publication rather than
+// one over an unknown place. The lock carries no state and decides nothing about edits: it only keeps the ownership
+// check and the writes that follow it from being separated by another publisher.
+function lockPublication(dir, file) {
+  const lock = join(dir, ".doc", `${file}.lock`);
+  for (let attempt = 0; attempt < 500; attempt++) {
+    try { writeFileSync(lock, String(process.pid), { flag: "wx" }); return () => rmSync(lock, { force: true }); }
+    catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try { if (Date.now() - statSync(lock).mtimeMs > 10_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
-  if (text !== null) writeAside(path, text);
-  if (cache) writeAside(mark, `${JSON.stringify(cache)}\n`);
-  return { ok: true, written: text !== null, foreign: false };
+  return null;
 }
 
 // A file written whole under a name no other writer draws: written aside and renamed into place, so a reader sees the

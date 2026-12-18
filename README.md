@@ -489,7 +489,9 @@ one task — a GitHub issue's or review's name carries its owner, so two owners'
 one — and the mark beside it names the notes it was made for: the work item's own identity (its ticket or issue key, or
 a GitHub identifier), not the agent, terminal or machine whose read or upload left it, nor the place its document was
 found under. Every agent of one task — a second terminal on it, another Herdr window, another computer — reads the same
-notes as the task's, and uploads from them; a note's document is the task's, and a Jira item's project naming it while
+notes as the task's, and uploads from them. The ownership check and the write that follows it are one step on the
+computer the file is on, so two tasks' caches cannot interleave there; same-task edits are still overwritten. A note's
+document is the task's, and a Jira item's project naming it while
 the item is listed and its key's prefix naming it while it is not are the same document's two places, not two tasks'.
 A ticket whose item leaves the list keeps its notes even where the key's prefix is also another tracker's: the key is
 then its identity, and a Jira ticket's organization's document is the same notes — a Linear ticket's notes are its

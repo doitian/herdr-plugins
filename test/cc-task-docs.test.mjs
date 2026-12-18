@@ -1302,3 +1302,51 @@ test("a nested document under an organization's name is not the ticket's notes",
     assert.equal(linear().documents.find((d) => d.id === "d3").content, "the nested one\n");
   });
 });
+
+// The ownership check and the writes it guards are one publication on the file's host: a process paused inside it
+// holds the cache's lock, so another process's publication waits and then finds the pair it left. Without the lock the
+// second would check the vacant place, write, and leave two publishers' files mixed.
+const GATE_READ = `const fs = require("node:fs");
+const read = fs.readFileSync;
+let gated = false;
+fs.readFileSync = function (path, ...rest) {
+  if (!gated && String(path).includes("/.doc/") && String(path).endsWith(".json")) {
+    gated = true;
+    fs.writeFileSync(process.env.GATE_STARTED, "");
+    while (!fs.existsSync(process.env.GATE_RELEASE)) { /* hold the publication lock */ }
+  }
+  return read.call(fs, path, ...rest);
+};
+`;
+test("a publication holds the cache while it checks and writes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-lock-"));
+  try {
+    const root = join(dir, "repo"), file = "A-1.md", path = join(root, ".agents", "tasks", file),
+      mark = join(root, ".agents", "tasks", ".doc", `${file}.json`), gate = join(dir, "gate.cjs"),
+      started = join(dir, "started"), release = join(dir, "release");
+    mkdirSync(dirname(mark), { recursive: true });
+    writeFileSync(gate, GATE_READ);
+    const run = (notesId, body, env = {}) => new Promise((resolve) => {
+      const id = `SOL:notes:${notesId}`;
+      const child = spawn(process.execPath, [SCRIPT, "docwrite", JSON.stringify({ root, file, text: `# A-1\n\n${body}\n`,
+        cache: { lookup: id }, owner: { id, doc: { parent: "SC", title: notesId.slice(5), notesId }, team: "SOL" },
+        expected: { text: null, cache: null } })], { env: { ...process.env, ...env } });
+      let out = "", err = "";
+      child.stdout.on("data", (d) => { out += d; });
+      child.stderr.on("data", (d) => { err += d; });
+      child.on("close", () => { try { resolve(JSON.parse(out.trim().split("\n").pop())); } catch { resolve({ error: `${out}${err}` }); } });
+    });
+    // B takes the lock and pauses after checking the vacant place; A starts and must wait for it.
+    const b = run("jira:A-1", "B body", { NODE_OPTIONS: `--require=${gate}`, GATE_STARTED: started, GATE_RELEASE: release });
+    for (let i = 0; i < 500 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 10));
+    const a = run("jira:A-2", "A body");
+    await new Promise((r) => setTimeout(r, 300));
+    writeFileSync(release, "");
+    const [saidB, saidA] = [await b, await a];
+    // B published its pair; A, once the lock was free, found it and wrote nothing.
+    assert.deepEqual([saidB.ok, saidB.written], [true, true], JSON.stringify(saidB));
+    assert.deepEqual([saidA.ok, saidA.foreign], [false, true], JSON.stringify(saidA));
+    assert.equal(readFileSync(path, "utf8"), "# A-1\n\nB body\n");
+    assert.deepEqual(JSON.parse(readFileSync(mark, "utf8")), { lookup: "SOL:notes:jira:A-1" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
