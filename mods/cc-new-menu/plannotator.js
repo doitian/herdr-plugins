@@ -14,8 +14,8 @@ export const ICON = "mods/cc-new-menu/icons/plannotator.svg";
 export const UNSET = ["HC_TERMINAL_ID"];
 
 export const PLANNOTATOR = [
-  { action: "review", letter: "v", name: "Review", args: ["review", "--pick"] },
-  { action: "open", letter: "i", name: "Open", args: ["open"] },
+  { action: "review", letter: "r", name: "Review", args: ["review", "--pick"] },
+  { action: "open", letter: "f", name: "Open", args: ["open"] },
   { action: "last", letter: "l", name: "Last", args: ["last"] },
 ];
 

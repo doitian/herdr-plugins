@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ICON, PLANNOTATOR, UNSET, plannotatorArgv, plannotatorLaunch, onHost, terminalAt, reviewName, reviewAddress, runsReview, tabHolding } from "../mods/cc-new-menu/plannotator.js";
-import { launchArgv } from "../mods/cc-new-menu/apps.js";
+import { APPS, launchArgv, menuAction } from "../mods/cc-new-menu/apps.js";
 
 test("each entry names the terminal the menu was opened from, with the flags that command takes", () => {
   assert.deepEqual(plannotatorArgv("review", "t42"),
@@ -24,6 +24,26 @@ test("no terminal to point at runs nothing, rather than the tab it would run in"
     assert.equal(plannotatorArgv(action, ""), null);
   }
   assert.equal(plannotatorArgv("annotate", "t42"), null);
+});
+
+// The letters the menu was asked for, each to the command it starts: t is tuicr's own app row, and f is only the key
+// of the row still named Open. The letters these rows had before, v and i, start nothing now.
+test("t starts tuicr, and r, f and l are the plannotator commands", () => {
+  assert.equal(APPS.tuicr.letter, "t");
+  // The rows as main.js shows them, entry and all: the index t answers with is the tuicr row and no other, and that
+  // row is the one whose run the menu starts.
+  const apps = ["fa", "tuicr", "nvim", "lazygit", "yazi"].map((key) => ({ key, ...APPS[key] }));
+  const row = apps[menuAction("t", apps, 0).app];
+  assert.equal(row.key, "tuicr");
+  assert.deepEqual(row.run, ["tuicr"]);
+  assert.deepEqual(launchArgv(row.run, false), ["exec", "tuicr"]);
+  const runs = (letter) => menuAction(letter, [], 0)?.plannotator;
+  assert.deepEqual(plannotatorArgv(runs("r"), "t42"),
+    ["plannotator-tui", "hc", "review", "--pick", "--terminal", "t42"]);
+  assert.deepEqual(plannotatorArgv(runs("f"), "t42"), ["plannotator-tui", "hc", "open", "--terminal", "t42"]);
+  assert.deepEqual(plannotatorArgv(runs("l"), "t42"), ["plannotator-tui", "hc", "last", "--terminal", "t42"]);
+  assert.equal(PLANNOTATOR.find((p) => p.letter === "f").name, "Open");
+  for (const gone of ["v", "i"]) assert.equal(menuAction(gone, [], 0), null);
 });
 
 // The id arrives as one argv word whatever it reads like: the tab's shell is handed arguments, not text to split or
