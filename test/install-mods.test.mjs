@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 import { POSIX, appHome, install, root } from "./install-home.mjs";
@@ -56,4 +56,22 @@ test("the layout names only mods this repository installs", () => {
   walk(layout);
   assert.deepEqual([...new Set(named)].sort(), ["cc-sync", "cc-tasks"]);
   for (const mod of named) assert.ok(existsSync(join(root, "mods", mod)), `${mod} is in the layout but not in mods/`);
+});
+
+// A run killed between the two renames leaves a mod's folder missing and its replacement in the staging folder, and
+// `process.on("exit")` never runs on SIGKILL: the next run puts it back before it does anything else, so a start in
+// between is not a layout without the mod.
+test("a run killed between the renames has its mod put back on the next one", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    mkdirSync(join(app, ".install-staging"), { recursive: true });
+    renameSync(join(app, "mods", "cc-tasks"), join(app, ".install-staging", "cc-tasks"));
+    assert.equal(existsSync(join(app, "mods", "cc-tasks")), false);
+    // This run dies at the settings write (4 KB, before its mods), so only the recovery could have put the mod back.
+    const { status } = install(app, 8);
+    assert.notEqual(status, 0);
+    assert.equal(readFileSync(join(app, "mods", "cc-tasks", "main.js"), "utf8"), repo("main.js"));
+    assert.equal(existsSync(join(app, ".install-staging")), false);
+  } finally { rmSync(app, { recursive: true, force: true }); }
 });

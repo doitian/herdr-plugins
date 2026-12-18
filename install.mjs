@@ -270,7 +270,9 @@ const STAGING = join(app, ".install-staging");
 process.on("exit", () => rmSync(STAGING, { recursive: true, force: true }));
 
 function swapIn(staging, target) {
-  const old = `${target}.old-${process.pid}`;
+  // The old copy waits here too, not beside the target: a folder in mods/ is a mod to Herdr, and `cc-tasks.old-1234`
+  // would be one.
+  const old = join(STAGING, `${basename(target)}.old-${process.pid}`);
   rmSync(old, { recursive: true, force: true });
   if (existsSync(target)) renameSync(target, old);
   try { renameSync(staging, target); }
@@ -334,7 +336,17 @@ if (args.has("--uninstall")) {
 
 mkdirSync(join(app, "layouts"), { recursive: true });
 mkdirSync(join(app, "mods"), { recursive: true });
-rmSync(STAGING, { recursive: true, force: true });
+// A run killed between swapIn's two renames leaves a folder missing and its replacement here, and the app would start on
+// a layout without it. The next run puts it back before it touches anything, then starts clean. The new copy is put in
+// first, so a crash that also left the old one behind restores the replacement rather than the version it replaced.
+if (existsSync(STAGING)) {
+  const staged = readdirSync(STAGING).sort((a, b) => Number(a.includes(".old-")) - Number(b.includes(".old-")));
+  for (const name of staged) {
+    const target = name === `${LAYOUT}.json` ? join(app, "layouts", name) : join(app, "mods", name);
+    if (!existsSync(target)) renameSync(join(STAGING, name), target);
+  }
+  rmSync(STAGING, { recursive: true, force: true });
+}
 mkdirSync(STAGING, { recursive: true });
 cpSync(join(here, "layouts", `${LAYOUT}.svg`), join(app, "layouts", `${LAYOUT}.svg`));
 mkdirSync(THEMES, { recursive: true });
