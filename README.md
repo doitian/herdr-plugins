@@ -573,11 +573,12 @@ leave it. An edit made in Linear between the read the click makes and that write
 and then writes. A team changed under the click is refused before anything is written, as a create is.
 
 - **Upload** in the Notes section, while `notes.documents` is on, the task still has its notes file — or the section a
-  space's old file kept for the terminal — and Linear has no document for those notes yet: those notes, read where they
-  are — another machine's too — and sent into the document, appended to the end of it after a blank line, or into a new
-  document where the hierarchy puts it when Linear has none. A document that exists is written in Linear, the file being
-  its cache, so a task with one offers no Upload. Nothing is uploaded before the click: opening a task or its Notes
-  sends nothing. See Notes and summary above for the title line, the blank lines and where the result is said.
+  space's old file kept for the terminal — and a read has found that Linear has no document for those notes yet: those
+  notes, read where they are — another machine's too — and sent into the document, appended to the end of it after a
+  blank line, or into a new document where the hierarchy puts it when Linear has none. A document that exists is written
+  in Linear, the file being its cache, so a task with one offers no Upload; and nothing offers it before a read has
+  answered, so a lookup that failed offers none either. Nothing is uploaded before the click: opening a task or its
+  Notes sends nothing. See Notes and summary above for the title line, the blank lines and where the result is said.
 - **Open notes** opens the file in your editor, in a new tab on this computer even while another machine's space is
   shown; quitting the editor closes the tab. Notes on another computer open in the agent's space, or in a new space on
   that computer once that space is gone, and close the same way there: that computer's shell is asked once, with

@@ -1821,8 +1821,8 @@ export default class Tasks extends View {
     const docs = Boolean(n?.doc) && docOn();
     const making = busy === "create", uploading = busy === "docupload", keeping = busy === "docclaim";
     // Whether there is notes to send into Linear: a document's notes with the file they came from still beside them,
-    // which is the Notes section's Upload, and whether Upload is offered at all — while Linear has no document for the
-    // notes, and only then: a document that exists is written in Linear, and the local file is its cache.
+    // which is the Notes section's Upload, and whether Upload is offered at all — once a read has found that Linear has
+    // no document for the notes, and only then: a document that exists is written in Linear, and the file is its cache.
     const upBody = docs && files?.local && !files?.legacy && !files?.unknown && !files?.foreign
       ? uploadBody(files.local.text, { title: files.local.title }) : "";
     const acts = notesActions({ documents: docs, body: upBody, missing: files?.missing ?? null });
