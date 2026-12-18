@@ -155,10 +155,11 @@ letters never disagree about where you are.
 They work while the box has the keyboard, which is where your fingers are: they are the picker's own key handler's, the
 one that already takes Esc, ctrl+d and ctrl+p/ctrl+n from the box under it. Neither key does anything else here: Herdr's
 keymap binds neither, this mod binds neither (ctrl+d closes the tab, ctrl+p and ctrl+n are the searches'), and neither
-does the box this Herdr ships (0.1.21, `gpui-base` 0.11), which skips ctrl keys before its own editing entirely. Ctrl+K
-is kill-to-end-of-line in readline and in later versions of that widget, though, so if a Herdr update brings one, the box
-would delete to the end of the query as well as step up — worth saying now rather than finding later. Enter is the box's
-submit and still goes to the tab, a plain `j` or `k` is still typed, and ctrl with shift or alt is nobody's step.
+does the box in Herdr 0.1.21 (`gpui-base` 0.11), which binds neither ctrl+j nor ctrl+k and skips every ctrl key before
+its own text path. Should a Herdr update bring one, the box would take ctrl+k before the picker saw it: GPUI runs a bound
+action first and the key stops at the box unless that action hands it on, which kill-to-end-of-line (Ctrl+K in readline,
+and in later `gpui-base`) does not do — so the query would lose its tail instead of the selection moving up. Enter is the
+box's submit and still goes to the tab, a plain `j` or `k` is still typed, and ctrl with shift or alt is nobody's step.
 
 Ctrl+P and Ctrl+N step through the last ten searches, newest first: ctrl+p shows the newest and then one older each
 time, stopping at the oldest rather than wrapping round, and ctrl+n walks the same list back and, past the newest, puts
