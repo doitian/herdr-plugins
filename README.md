@@ -140,9 +140,26 @@ Everything ⌘P does today is still there and still works: a row per tab under t
 avatar, in the colour the Herdr mods give it), spaces that need you first, quiet spaces (no agent running) folded under
 `earlier: 3 quiet spaces ▾`, each tab's status (a spinner while an agent works, "needs you", "finished"), who is in it
 and how many agents work under them, then `new tab`, `new space` and `new space on <machine>` for each connected machine.
-↑ ↓ move, Enter goes to the tab, ctrl+d closes it, ctrl+p and ctrl+n walk the searches, `earlier` unfolds, Esc leaves,
-the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`, `tab.close`,
-`tab.new` and `space.new`.
+↑ ↓ and ctrl+j ctrl+k move, Enter goes to the tab, ctrl+d closes it, ctrl+p and ctrl+n walk the searches, `earlier`
+unfolds, Esc leaves, the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`,
+`tab.close`, `tab.new` and `space.new`.
+
+Ctrl+J moves the selection down and Ctrl+K moves it up, as vim's `j` and `k` do, beside ↑ ↓. They are not a second
+handler: `rows.js` has one step — `selectionStep` says which way a key goes, `moveSelection` takes the step — and the
+arrows and the two letters go through it, so they cannot disagree. Both wrap at the ends, as Herdr's picker's arrows do:
+down from the last row is the first, up from the first is the last. Both step the same one list of selectable rows, so
+the folded `earlier` row and `new tab`, `new space`, `new space on <machine>` are reached by any of the four keys. And
+whichever moved the selection, the render scrolls it into view the way the wheel's does, so the wheel, the arrows and the
+letters never disagree about where you are.
+
+They work while the box has the keyboard, which is where your fingers are: they are the picker's own key handler's, the
+one that already takes Esc, ctrl+d and ctrl+p/ctrl+n from the box under it. Neither key does anything else here: Herdr's
+keymap binds neither, this mod binds neither (ctrl+d closes the tab, ctrl+p and ctrl+n are the searches'), and neither
+does the box in Herdr 0.1.21 (`gpui-base` 0.11), which binds neither ctrl+j nor ctrl+k and skips every ctrl key before
+its own text path. Should a Herdr update bring one, the box would take ctrl+k before the picker saw it: GPUI runs a bound
+action first and the key stops at the box unless that action hands it on, which kill-to-end-of-line (Ctrl+K in readline,
+and in later `gpui-base`) does not do — so the query would lose its tail instead of the selection moving up. Enter is the
+box's submit and still goes to the tab, a plain `j` or `k` is still typed, and ctrl with shift or alt is nobody's step.
 
 Ctrl+P and Ctrl+N step through the last ten searches, newest first: ctrl+p shows the newest and then one older each
 time, stopping at the oldest rather than wrapping round, and ctrl+n walks the same list back and, past the newest, puts
@@ -153,19 +170,19 @@ taking a second slot, and the eleventh drops the oldest. A recalled query is put
 at once, so it can be edited and run again; an edit to a recalled query is not recorded, and stepping away from it loses
 the edit. A recall moves the query and nothing else: the selected row stays selected while the recalled list still lists
 it — where it now ranks, with the list scrolled no further than showing it takes — and a row the recalled query filters
-out leaves the first row, the best match, as typing does. So ctrl+p and ctrl+n only ever move the query, and ↑ ↓ stay the
-only way the selection moves. With no history yet both keys do nothing. The ten live in the mod's own localStorage
-(`data/cc-picker/` in the app home), so they are still there after a restart; a second window of the same app home reads
-them as they were when it started. Neither key is bound by Herdr or by the box, so nothing else answers to them while the picker is open, and the
-selection still moves with ↑ ↓ alone.
+out leaves the first row, the best match, as typing does. So ctrl+p and ctrl+n only ever move the query, and the
+selection is the arrows' and ctrl+j/ctrl+k's alone. With no history yet both keys do nothing. The ten live in the mod's
+own localStorage (`data/cc-picker/` in the app home), so they are still there after a restart; a second window of the same
+app home reads them as they were when it started. Neither key is bound by Herdr or by the box, so nothing else answers to
+them while the picker is open.
 
 Tab is deliberately not a key here. Peeking the selected tab's terminal before going to it would mean Herdr's own
 `terminal.peek` drawn over the picker, and that peek takes the keyboard from the picker: a Return pressed as it opens
 reaches the program in a terminal the person only meant to look at, and Esc then closes the peek instead of leaving
 (a mod cannot bind Esc there, and cannot name that overlay to close it alone). A read-only preview drawn inside the
 popup has none of those faults, but it is a screen of text rather than the terminal, and a peek of that kind is not what
-this picker is for. So Tab stays unbound: type, ↑ ↓, Enter to go, ctrl+d to close a tab, ctrl+p and ctrl+n for the
-last searches, Esc to leave.
+this picker is for. So Tab stays unbound: type, ↑ ↓ (or ctrl+j ctrl+k), Enter to go, ctrl+d to close a tab, ctrl+p and
+ctrl+n for the last searches, Esc to leave.
 
 A mod can't bind a key, so `node install.mjs` writes it into `~/.config/herdr-app/keys.json`: `cmd-p` opens
 `mod.open:cc-picker` on macOS, where Herdr's own picker moves to `cmd-alt-p` (⌘⌥P) first, so you are never left without
