@@ -479,12 +479,15 @@ a summary of its agent's work.
   `shared("layout")`: a window on another layout has no Tasks column and no Tasks button, which reads as a mod that
   didn't load when it is nothing of the kind. Herdr also drops the window to `main` with an empty `errors` list when a
   layout it starts on has a block whose mod is gone — an update that replaces Herdr's mods can leave that gap — so
-  `layout: main, errors: []` is a fallback too, not proof nothing failed. The column can also be hidden by a click,
-  which is saved for the layout and survives restarts. A clone of the layout draws the same panes, so visibility is
-  read from the shown layout's blocks and clicks, never from its name. `herdr-app status` says which layout is shown and
+  `layout: main, errors: []` is a fallback too, not proof nothing failed. The column can also be hidden by a click or
+  declared `"hidden": true` in the layout file (a saved click overrides the declared value either way); both survive
+  restarts. A clone of the layout draws the same panes, so visibility is read from the shown layout's blocks and their
+  effective hidden state (declared plus saved), never from its name. `herdr-app status` says which layout is shown and
   lists a mod the app couldn't load; `node install.mjs --check` says the same plus which mods this layout puts there
-  aren't on screen and why (Herdr's own `check` can't see the window); `layout.switch` (⌘⇧L) brings this one back,
-  `layout.show {id}` a hidden block, and an install leaves the window's own choice alone.
+  aren't on screen and why, and checks the generated `cc-sheet-tabs` when the layout references it (Herdr's own `check`
+  can't see the window); `layout.switch` (⌘⇧L) brings this one back, `layout.show {id}` a hidden block, and an install
+  leaves the window's own choice alone, gates the layout write on every referenced mod loading, and leaves a linked mod
+  path untraversed.
 - A mod copy starts the first time its block shows. The fetcher and the job runner are in the strip, not the Tasks
   column, so hiding the column stops nothing.
 - A dialog's tasks die with it: work that must outlive Start runs in `cc-sync`, asked through shared state, and is

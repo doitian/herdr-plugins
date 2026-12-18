@@ -5,7 +5,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 import { POSIX, appHome, install, installAsync, root } from "./install-home.mjs";
@@ -107,5 +108,122 @@ test("a linked layout stays a link, and its target is what gets the layout", onl
     const layout = JSON.parse(readFileSync(kept, "utf8"));
     assert.equal(layout.id, "root");
     assert.equal(typeof layout.children?.[0], "object");
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A mod path that is a link is the person's: their checkout, their files. The install must not follow it, write through it
+// or sweep in it — that deleted a personal file from a linked directory and reported success.
+test("a linked mod path is left alone, and nothing in its target is touched", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    const kept = join(app, "kept-cc-tasks");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, ".cc-managed"), "Installed from herdr-plugins; replaced on every install.\n");
+    writeFileSync(join(kept, "main.js"), "// the checkout's own main.js\n");
+    writeFileSync(join(kept, "personal.md"), "notes of mine\n");
+    mkdirSync(join(app, "mods"), { recursive: true });
+    symlinkSync(kept, join(app, "mods", "cc-tasks"));
+    const { said, status } = install(app);
+    assert.equal(status, 0);
+    assert.equal(lstatSync(join(app, "mods", "cc-tasks")).isSymbolicLink(), true);
+    assert.equal(readFileSync(join(kept, "main.js"), "utf8"), "// the checkout's own main.js\n");
+    assert.equal(readFileSync(join(kept, "personal.md"), "utf8"), "notes of mine\n");
+    assert.match(said, /cc-tasks: a link to .*; left it alone/);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A first install that dies leaves nothing at the mod's path: what is half-built waits in the staging folder, so a retry
+// installs it rather than finding an unmarked folder it must skip. The reviewer's run skipped Tasks, wrote the layout and
+// left a mod Herdr could not load.
+test("a failed first install leaves no mod folder, and the retry installs it", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    const first = install(app, SMALL_DISK);
+    assert.notEqual(first.status, 0);
+    assert.equal(existsSync(join(app, "mods", "cc-tasks")), false, "a half-built mod was left at its path");
+    assert.equal(existsSync(join(app, "layouts", "command-center.json")), false, "the layout was written anyway");
+    const retry = install(app);
+    assert.equal(retry.status, 0);
+    assert.equal(readFileSync(installed(app, "main.js"), "utf8"), repo("main.js"));
+    assert.ok(existsSync(join(app, "layouts", "command-center.json")));
+    // And the result is a mod Herdr really loads, not just files on disk.
+    let herdr = true;
+    try { execFileSync("herdr-app", ["--version"], { stdio: "ignore" }); } catch { herdr = false; }
+    if (herdr) execFileSync("herdr-app", ["check", join(app, "mods", "cc-tasks")], { encoding: "utf8", stdio: "pipe" });
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// The layout is the file that can leave the window on `main` for good: it must not be written while a mod it names has
+// no entry file, which is what a skipped folder leaves.
+test("the layout is not written while a mod it names cannot load", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    mkdirSync(join(app, "mods", "cc-tasks"), { recursive: true });
+    writeFileSync(join(app, "mods", "cc-tasks", "mod.json"), "{ \"place\": \"none\" }\n");
+    const { said, status } = install(app);
+    assert.notEqual(status, 0);
+    assert.equal(existsSync(join(app, "layouts", "command-center.json")), false);
+    assert.match(said, /layout: left as it is; cc-tasks doesn't load/);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A link inside a mod is the person's too: publishing never writes through one, and the sweep never removes it.
+test("a linked file inside a mod is left as a link", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    const kept = join(app, "kept-main.js");
+    writeFileSync(kept, "// my own main\n");
+    rmSync(installed(app, "main.js"));
+    symlinkSync(kept, installed(app, "main.js"));
+    assert.equal(install(app).status, 0);
+    assert.equal(lstatSync(installed(app, "main.js")).isSymbolicLink(), true);
+    assert.equal(readFileSync(kept, "utf8"), "// my own main\n");
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("a linked folder inside a mod is neither written into nor swept", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    const kept = join(app, "kept-assets");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, "personal.md"), "notes of mine\n");
+    symlinkSync(kept, join(app, "mods", "cc-tasks", "assets"));
+    assert.equal(install(app).status, 0);
+    assert.equal(lstatSync(join(app, "mods", "cc-tasks", "assets")).isSymbolicLink(), true);
+    assert.equal(readFileSync(join(kept, "personal.md"), "utf8"), "notes of mine\n");
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A linked mod the layout names is held to the same loadability gate as any other: a working checkout is fine, a link
+// to nothing is fatal and the layout stays as it was.
+test("a referenced mod linked to a working copy is left alone and the layout is written", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    const kept = join(app, "kept-cc-tasks");
+    cpSync(join(root, "mods", "cc-tasks"), kept, { recursive: true });
+    writeFileSync(join(kept, ".cc-managed"), "Installed from herdr-plugins; replaced on every install.\n");
+    mkdirSync(join(app, "mods"), { recursive: true });
+    symlinkSync(kept, join(app, "mods", "cc-tasks"));
+    const { said, status } = install(app);
+    assert.equal(status, 0);
+    assert.equal(lstatSync(join(app, "mods", "cc-tasks")).isSymbolicLink(), true);
+    assert.equal(existsSync(join(app, "layouts", "command-center.json")), true);
+    assert.match(said, /cc-tasks: a link to .*; left it alone/);
+    assert.equal(readFileSync(join(kept, "main.js"), "utf8"), repo("main.js"));
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("a referenced mod linked to nothing is fatal, and the layout is left alone", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    mkdirSync(join(app, "mods"), { recursive: true });
+    symlinkSync(join(app, "missing-checkout"), join(app, "mods", "cc-tasks"));
+    const { said, status } = install(app);
+    assert.notEqual(status, 0);
+    assert.equal(lstatSync(join(app, "mods", "cc-tasks")).isSymbolicLink(), true);
+    assert.equal(existsSync(join(app, "layouts", "command-center.json")), false);
+    assert.match(said, /layout: left as it is; cc-tasks doesn't load/);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });

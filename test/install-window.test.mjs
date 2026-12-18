@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 import { POSIX, appHome, check, install, installFailing, root, windowShows } from "./install-home.mjs";
@@ -154,5 +154,110 @@ test("--check says where a mod it can't find should be", only, () => {
     assert.equal(status, 1);
     assert.match(said, /cc-tasks: not installed at .*; node install\.mjs puts it there/);
     assert.match(said, /window: the command-center layout isn't installed/);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A layout can declare a node hidden in the file itself, with no saved click: `hidden: true` on the node or an ancestor
+// hides the block, and a saved click overrides it in either direction.
+function letEdit(node, edit) {
+  if (node && typeof node === "object") {
+    edit(node);
+    for (const child of node.children ?? []) letEdit(child, edit);
+    if (node.content) letEdit(node.content, edit);
+  }
+}
+const CLONED_HIDDEN = (app, id) => {
+  const layout = JSON.parse(readFileSync(join(root, "layouts", "command-center.json"), "utf8"));
+  letEdit(layout, (n) => { if (n.id === id) n.hidden = true; });
+  mkdirSync(join(app, "layouts"), { recursive: true });
+  writeFileSync(join(app, "layouts", "command-center-copy.json"), JSON.stringify(layout, null, 2) + "\n");
+};
+
+test("a block the layout declares hidden is named by --check, with no saved clicks", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    CLONED_HIDDEN(app, "tasks");
+    windowShows(app, { layout: "command-center-copy", errors: [] });
+    const { said, status } = check(app);
+    assert.equal(status, 0);
+    assert.deepEqual(windowLines(said), ["  window: cc-tasks: installed but not on screen — the tasks block is hidden in the command-center-copy layout; herdr-app do layout.show '{\"id\":\"tasks\"}' shows it"]);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A hide declared on an ancestor hides everything inside it: the reason names the ancestor the click command would show.
+test("a block hidden by a declared ancestor is named with that ancestor", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    CLONED_HIDDEN(app, "work");
+    windowShows(app, { layout: "command-center-copy", errors: [] });
+    const { said, status } = check(app);
+    assert.equal(status, 0);
+    assert.deepEqual(windowLines(said), [
+      "  window: cc-tasks: installed but not on screen — the work block is hidden in the command-center-copy layout; herdr-app do layout.show '{\"id\":\"work\"}' shows it",
+      "  window: cc-sync: installed but not on screen — the work block is hidden in the command-center-copy layout; herdr-app do layout.show '{\"id\":\"work\"}' shows it",
+    ]);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// A saved click that shows the block wins over the file's declared hide: the pane is on screen and --check says nothing.
+test("a saved click that shows a block declared hidden leaves it on screen", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    CLONED_HIDDEN(app, "tasks");
+    HIDDEN(app, { tasks: { hidden: false } }, "command-center-copy");
+    windowShows(app, { layout: "command-center-copy", errors: [] });
+    const { said, status } = check(app);
+    assert.equal(status, 0);
+    assert.deepEqual(windowLines(said), []);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// The generated tab-row copy is a required mod when the installed layout names it: --check must not miss it, and must
+// stay quiet about it when the layout keeps Herdr's own sheet-tabs.
+function referTabsCopy(app) {
+  const file = join(app, "layouts", "command-center.json");
+  const layout = JSON.parse(readFileSync(file, "utf8"));
+  letEdit(layout, (n) => { if (n.id === "tabs" && n.content?.mod === "sheet-tabs") n.content.mod = "cc-sheet-tabs"; });
+  writeFileSync(file, JSON.stringify(layout, null, 2) + "\n");
+}
+
+test("--check names the generated cc-sheet-tabs when the layout requires it and it is missing", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    referTabsCopy(app);
+    windowShows(app, { layout: "command-center", errors: [] });
+    const { said, status } = check(app);
+    assert.notEqual(status, 0);
+    assert.match(said, /cc-sheet-tabs: not installed at .*cc-sheet-tabs; node install\.mjs puts it there/);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+test("--check says nothing of the generated copy when the layout uses Herdr's own sheet-tabs", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    windowShows(app, { layout: "command-center", errors: [] });
+    const { said, status } = check(app);
+    assert.equal(status, 0);
+    assert.ok(!said.includes("cc-sheet-tabs"), said);
+  } finally { rmSync(app, { recursive: true, force: true }); }
+});
+
+// --check reads only: it takes no lock, and a lock someone holds (or a lock file left by a dead run) stays as it was.
+test("--check takes no lock and leaves the app home as it was", only, () => {
+  const app = appHome(SETTINGS);
+  try {
+    assert.equal(install(app).status, 0);
+    windowShows(app, { layout: "command-center", errors: [] });
+    mkdirSync(join(app, "layouts"), { recursive: true });
+    writeFileSync(join(app, ".install-lock"), "held by someone\n");
+    const { said, status } = check(app);
+    assert.equal(status, 0, said);
+    assert.equal(readFileSync(join(app, ".install-lock"), "utf8"), "held by someone\n");
+    assert.equal(existsSync(join(app, ".install-pause")), false);
   } finally { rmSync(app, { recursive: true, force: true }); }
 });

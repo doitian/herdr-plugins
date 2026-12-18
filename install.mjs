@@ -4,10 +4,10 @@
 //   node install.mjs --switch     also switch the window to the layout
 //   node install.mjs --uninstall  remove the layout, the mods, the themes, the keys and the program entries
 
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
@@ -263,47 +263,208 @@ const programEntry = (app) => Object.assign({}, ...["name", "icon", "tint", "til
 
 const findNode = (node, id) => node?.id === id ? node : (node?.children ?? []).reduce((found, c) => found ?? findNode(c, id), null);
 
-// Herdr watches mods/ while it runs, and a block whose mod is gone is a broken layout: an app that *starts* on one drops
-// the whole window to `main` with an empty `errors` list. So a mod is never taken out of `mods/`: its files are published
-// into the folder it already has — each one whole, beside itself and renamed over — and the folder is never absent, not
-// even for the length of one rename. The entry file goes last, so a killed install leaves the main.js the app has beside
-// the files it imports (a mod that is a mix of two versions at worst breaks a feature and is reported; a missing one
-// costs the pane). Files the new version no longer has go after that, and a `.cc-tmp-<pid>` file is no mod file Herdr
-// reads, so nothing of a half-finished write is ever loaded.
+// One install per app home. Everything below reads, writes and sweeps the app home, and two runs doing that at once is
+// how one install deletes another's half-written file. So a mutating run (an install or an uninstall) holds a lock in
+// the app home for its whole length, and --check, which writes nothing, takes none.
+//
+// The lock is a hard link to a file that already holds this run's pid and a token: creating a link is atomic and fails
+// if the name is taken, and the file is complete before it has a name, so a crash can never leave a lock with no owner
+// in it. A dead owner's lock is taken over by renaming it aside — one run wins the rename — and a lock that changed
+// under the renamer is put back. A live or ambiguous owner is never treated as dead: pid 0 being allowed (EPERM) is
+// alive, and a lock file this installer can't read is a reason to stop and say so, not to delete it.
+const LOCK = join(app, ".install-lock");
+const STAGING = join(app, ".install-staging");
+const LOCK_TMP = `${LOCK}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
+const LOCK_PAYLOAD = JSON.stringify({ pid: process.pid, token: Math.random().toString(36).slice(2) }) + "\n";
+
+// Only "no such process" is dead: EPERM is someone else's live process, and any other answer is ambiguous and alive.
+const pidAlive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code !== "ESRCH"; }
+};
+// { missing: true } for a lock that isn't there (a takeover in progress is not an unreadable lock), null for a file
+// that is there and isn't this installer's.
+const readLock = (file) => {
+  let raw;
+  try { raw = readFileSync(file, "utf8"); } catch (e) { return e.code === "ENOENT" ? { missing: true } : null; }
+  try {
+    const read = JSON.parse(raw);
+    return read && Number.isInteger(read.pid) && read.pid > 0 && typeof read.token === "string" ? { raw, ...read } : null;
+  } catch { return null; }
+};
+
+function releaseLock() {
+  const held = readLock(LOCK);
+  if (held && !held.missing && held.raw === LOCK_PAYLOAD) rmSync(LOCK, { force: true });
+}
+
+function takeLock() {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    writeFileSync(LOCK_TMP, LOCK_PAYLOAD);
+    try {
+      try { linkSync(LOCK_TMP, LOCK); } finally { rmSync(LOCK_TMP, { force: true }); }
+      process.on("exit", releaseLock);
+      return;
+    } catch (e) { if (e.code !== "EEXIST") throw e; }
+    const held = readLock(LOCK);
+    if (held?.missing) continue;
+    if (!held) {
+      console.log(`  ${LOCK} is there and isn't a lock this installer writes; left it, so nothing is installed`);
+      process.exit(1);
+    }
+    if (pidAlive(held.pid)) {
+      console.log(`  another install is running (pid ${held.pid}); it holds ${LOCK}`);
+      process.exit(1);
+    }
+    // Read once more before moving it aside: the lock seen a moment ago may already be a new owner's.
+    const again = readLock(LOCK);
+    if (!again?.missing && again && again.raw !== held.raw) continue;
+    if (again?.missing) continue;
+    const stale = `${LOCK}.stale-${process.pid}-${attempt}-${Math.random().toString(36).slice(2)}`;
+    try { renameSync(LOCK, stale); }
+    catch (e) { if (e.code === "ENOENT") continue; throw e; }
+    const moved = readLock(stale);
+    if (moved && !moved.missing && moved.raw === held.raw) { rmSync(stale, { force: true }); continue; }
+    try { if (!lstatOrNull(LOCK)) renameSync(stale, LOCK); else rmSync(stale, { force: true }); }
+    catch { rmSync(stale, { force: true }); }
+  }
+  console.log(`  couldn't take ${LOCK}; run the install again`);
+  process.exit(1);
+}
+
+// A test hook: CC_INSTALL_PAUSE=<step> writes <app>/.install-pause and waits for it to go, so a test can look at the app
+// home at a named point instead of racing the install.
+function pause(step) {
+  if (process.env.CC_INSTALL_PAUSE !== step) return;
+  const file = join(app, ".install-pause");
+  writeFileSync(file, `${step}\n`);
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  while (existsSync(file)) Atomics.wait(sleeper, 0, 0, 20);
+}
+
+// Under the lock every `.cc-tmp-*` in mods/, everything in the staging folder, and any lock temp of a pid that is gone
+// is what a run that died left behind: nothing else is running, so sweeping them cannot take a live install's work.
+function sweepStale() {
+  rmSync(STAGING, { recursive: true, force: true });
+  mkdirSync(STAGING, { recursive: true });
+  for (const name of readdirSync(app)) {
+    if (!name.startsWith(".install-lock.")) continue;
+    const pid = Number.parseInt(name.slice(".install-lock.".length).split("-")[1], 10);
+    if (!Number.isInteger(pid) || !pidAlive(pid)) rmSync(join(app, name), { force: true });
+  }
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) { walk(path); continue; }
+      if (entry.name.includes(".cc-tmp-")) rmSync(path, { force: true });
+    }
+  };
+  if (existsSync(join(app, "mods"))) walk(join(app, "mods"));
+}
+
+// What this installer owns inside mods/, and the two ways a mod is put there:
+//   - one that is already installed is published into the folder it has, file by file, each written beside itself as a
+//     hidden `.cc-tmp-<pid>` and renamed over: the folder is never absent and no file is ever read half-written, and the
+//     entry file goes last so a killed install leaves the main.js the app runs beside the files it imports. An update
+//     of an existing mod is therefore not version-atomic: a kill mid-update leaves a mix of the two versions;
+//   - one that isn't there yet is built whole in `.install-staging/` — outside mods/, on the same disk — and renamed
+//     into its absent path once complete, so nothing incomplete ever appears at a path a layout can name.
+// Nothing is written or deleted through a link: a mod path that is a symlink, and any linked file or folder under a
+// mod path, is the person's and is left as it is.
+function lstatOrNull(path) {
+  try { return lstatSync(path); } catch { return null; }
+}
+
+function ownedFolder(path) {
+  return Boolean(lstatOrNull(path)?.isDirectory() && lstatOrNull(join(path, MARKER))?.isFile());
+}
+
+// Every regular file under `dir`, by its path relative to it. Links are not files here: they are neither copied nor
+// removed, so nothing reaches a target outside the folder.
 function filesUnder(dir, base = dir) {
   const found = new Map();
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
+    if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) for (const [relative, file] of filesUnder(path, base)) found.set(relative, file);
     else found.set(path.slice(base.length + 1), path);
   }
   return found;
 }
 
-function publishMod(from, target, { edits = {}, marker }) {
+// Whether any folder between `root` and `relative`'s own folder is a link: such a write would land in its target.
+function linkedOnWay(root, relative) {
+  const parts = relative.split(sep);
+  parts.pop();
+  let cursor = root;
+  for (const part of parts) {
+    cursor = join(cursor, part);
+    const held = lstatOrNull(cursor);
+    if (!held) return false;
+    if (held.isSymbolicLink() || !held.isDirectory()) return true;
+  }
+  return false;
+}
+
+function publishFiles(from, target, { edits = {}, marker }) {
   const source = filesUnder(from);
   for (const relative of Object.keys(edits)) source.set(relative, null);
   for (const relative of [...source.keys()].sort((a, b) => Number(a === "main.js") - Number(b === "main.js"))) {
     const bytes = edits[relative] === undefined ? readFileSync(source.get(relative)) : Buffer.from(edits[relative]);
-    const destination = join(target, relative);
-    if (existsSync(destination) && readFileSync(destination).equals(bytes)) continue;
+    const destination = join(target, relative), held = lstatOrNull(destination);
+    if (held && !held.isFile()) continue;
+    if (linkedOnWay(target, relative)) continue;
+    if (held && readFileSync(destination).equals(bytes)) continue;
     mkdirSync(dirname(destination), { recursive: true });
     const staged = join(dirname(destination), `.${basename(destination)}.cc-tmp-${process.pid}`);
-    try { writeFileSync(staged, bytes); renameSync(staged, destination); }
-    catch (e) { rmSync(staged, { force: true }); throw e; }
+    try {
+      writeFileSync(staged, bytes);
+      pause(`publish:${basename(target)}:${relative}`);
+      renameSync(staged, destination);
+    } catch (e) { rmSync(staged, { force: true }); throw e; }
   }
   // What this version no longer ships, and the folders that held it: after the entry file, which may not import them.
   const emptied = new Set();
-  for (const relative of filesUnder(target).keys()) {
-    if (source.has(relative) || relative === MARKER || relative.endsWith(`.cc-tmp-${process.pid}`)) continue;
+  for (const [relative] of filesUnder(target)) {
+    if (source.has(relative) || relative === MARKER || relative.includes(".cc-tmp-")) continue;
     rmSync(join(target, relative), { force: true });
     emptied.add(dirname(relative));
   }
   for (const dir of [...emptied].sort((a, b) => b.length - a.length)) {
     if (dir === ".") continue;
+    if (!lstatOrNull(join(target, dir))?.isDirectory()) continue;
     try { rmSync(join(target, dir)); } catch { /* still holds something */ }
   }
-  if (!existsSync(join(target, MARKER)) || readFileSync(join(target, MARKER), "utf8") !== marker) writeFileSync(join(target, MARKER), marker);
+  const mark = lstatOrNull(join(target, MARKER));
+  if (!mark?.isFile() || readFileSync(join(target, MARKER), "utf8") !== marker) {
+    if (!mark || mark.isFile()) writeFileSync(join(target, MARKER), marker);
+  }
+}
+
+// Installs one mod and says what it did: "installed"; "left" for a link this installer must not touch (the person's
+// checkout); "foreign" for a folder of someone else's. A path that isn't there is built in staging first, so a first
+// install that dies leaves nothing at the mod's path to be mistaken for an installed mod and skipped by a retry.
+function installMod(from, target, options) {
+  const held = lstatOrNull(target), name = basename(target);
+  if (held?.isSymbolicLink()) {
+    console.log(`  ${name}: a link to ${readlinkSync(target)}; left it alone, so its target is yours to write`);
+    return "left";
+  }
+  if (held && !held.isDirectory()) { console.log(`  ${name}: not a folder; left it alone`); return "foreign"; }
+  if (held && !ownedFolder(target)) { console.log(`  ${name}: a folder of that name exists and isn't ours; left it alone`); return "foreign"; }
+  if (held) { publishFiles(from, target, options); return "installed"; }
+  const staged = join(STAGING, name);
+  rmSync(staged, { recursive: true, force: true });
+  mkdirSync(staged, { recursive: true });
+  try { publishFiles(from, staged, options); }
+  catch (e) { rmSync(staged, { recursive: true, force: true }); throw e; }
+  if (lstatOrNull(target)) {
+    rmSync(staged, { recursive: true, force: true });
+    console.log(`  ${name}: something took that name while it was being installed; left it alone`);
+    return "foreign";
+  }
+  renameSync(staged, target);
+  return "installed";
 }
 
 // Herdr's sheet-tabs, from this app's own copy, with the window's buttons left to the Tasks button. Done on every
@@ -313,10 +474,11 @@ function copySheetTabs() {
   const anchor = "w = window();";
   const main = existsSync(join(from, "main.js")) ? readFileSync(join(from, "main.js"), "utf8") : "";
   if (main.split(anchor).length !== 2) return null;
-  mkdirSync(target, { recursive: true });
-  publishMod(from, target, { edits: { "main.js": main.replace(anchor, "w = window() && { ...window(), buttons: false };") },
+  const how = installMod(from, target, { edits: { "main.js": main.replace(anchor, "w = window() && { ...window(), buttons: false };") },
     marker: "Made from Herdr's sheet-tabs by herdr-plugins' install.mjs; replaced on every install.\n" });
-  return TABS_COPY;
+  if (how === "installed" || how === "left") return TABS_COPY;
+  console.log(`  ${TABS_COPY}: left as it is, so the tab row keeps Herdr's own buttons`);
+  return null;
 }
 
 function writeLayout(tabs) {
@@ -327,10 +489,25 @@ function writeLayout(tabs) {
     button.content.props = { ...button.content.props, captions: true };
     button.size = { px: button.size.px + CAPTION_WIDTH };
   }
-  // Written in place, as a layout file may be a link to one kept somewhere else: a rename would replace the link with a
-  // plain file and leave the file it pointed at stale. A read of a half-written one is a layout error the app reports,
-  // and it keeps the last good layout.
+  // The one file that can leave the window on `main` for good: a block whose mod cannot load is the fallback this
+  // installer exists to keep away from. So it is written only when every mod it names really loads — the app's own
+  // check, the same gate as any mod, a linked one too — and left as it is otherwise. Nothing is deleted on the strength
+  // of a layout that wasn't written. Written in place, as a layout file may be a link to one kept elsewhere: a rename
+  // would replace the link with a plain file and leave its target stale.
+  const named = [...new Set(blocksOf(layout, MINE).map((b) => b.mod))];
+  const broken = named.filter((mod) => !modLoads(mod));
+  if (broken.length) {
+    console.log(`  layout: left as it is; ${broken.join(", ")} ${broken.length === 1 ? "doesn't" : "don't"} load`);
+    return false;
+  }
   writeFileSync(join(app, "layouts", `${LAYOUT}.json`), JSON.stringify(layout, null, 2) + "\n");
+  return true;
+}
+
+// The app's own load check for one installed mod: the one gate that knows a mod from a folder, and the same one the
+// checks at the end of an install use.
+function modLoads(mod) {
+  try { herdr("check", join(app, "mods", mod)); return true; } catch { return false; }
 }
 
 checkLetters();
@@ -341,7 +518,11 @@ checkLetters();
 // window in it.
 if (args.has("--check")) {
   let failed = false;
-  for (const m of mods) {
+  // The tab-row copy is generated on Windows and Linux, and only when the installed layout names it; a layout that keeps
+  // Herdr's own `sheet-tabs` has nothing to say about it either way.
+  const layout = layoutNamed(LAYOUT);
+  const named = layout ? new Set(blocksOf(layout, MINE).map((b) => b.mod)) : new Set();
+  for (const m of [...mods, ...(named.has(TABS_COPY) ? [TABS_COPY] : [])]) {
     const folder = join(app, "mods", m);
     if (!existsSync(folder)) { failed = true; console.log(`  ${m}: not installed at ${folder}; node install.mjs puts it there`); continue; }
     try { herdr("check", folder); console.log(`  ${m}: ok`); }
@@ -353,8 +534,12 @@ if (args.has("--check")) {
 }
 
 if (args.has("--uninstall")) {
+  mkdirSync(app, { recursive: true });
+  takeLock();
+  pause("lock");
+  sweepStale();
   for (const f of [`${LAYOUT}.json`, `${LAYOUT}.svg`]) rmSync(join(app, "layouts", f), { force: true });
-  for (const m of [...mods, TABS_COPY]) if (existsSync(join(app, "mods", m, MARKER))) rmSync(join(app, "mods", m), { recursive: true });
+  for (const m of [...mods, TABS_COPY]) if (ownedFolder(join(app, "mods", m))) rmSync(join(app, "mods", m), { recursive: true });
   // Only a theme file we copied, still byte-for-byte ours: yours, and any you edited, stay.
   for (const t of themes) {
     const target = join(THEMES, t);
@@ -368,6 +553,10 @@ if (args.has("--uninstall")) {
   process.exit(0);
 }
 
+mkdirSync(app, { recursive: true });
+takeLock();
+pause("lock");
+sweepStale();
 mkdirSync(join(app, "layouts"), { recursive: true });
 mkdirSync(join(app, "mods"), { recursive: true });
 cpSync(join(here, "layouts", `${LAYOUT}.svg`), join(app, "layouts", `${LAYOUT}.svg`));
@@ -389,29 +578,38 @@ fixCursor(true);
 const appMods = join(app, "mods");
 const installed = new Set();
 for (const m of mods) {
-  const target = join(app, "mods", m);
-  if (existsSync(target) && !existsSync(join(target, MARKER))) {
-    console.log(`  ${m}: a folder of that name exists and isn't ours; skipped`);
-    failed = true;
-    continue;
-  }
-  mkdirSync(target, { recursive: true });
-  publishMod(join(here, "mods", m), target, { marker: "Installed from herdr-plugins; replaced on every install.\n" });
-  installed.add(m);
+  pause(`before:${m}`);
+  // A link is the person's: left alone. Whether the layout may name it is settled by the loadability gate below, not
+  // here. A folder of someone else's is a failure of the install's own promise but does not block the layout.
+  const how = installMod(join(here, "mods", m), join(appMods, m), { marker: "Installed from herdr-plugins; replaced on every install.\n" });
+  if (how !== "foreign") installed.add(m);
+  if (how === "foreign") failed = true;
+  pause(`after:${m}`);
 }
-// The tab row's copy is published before the layout names it, and a mod this version no longer ships is removed only
-// after the layout written here stops naming it: at no point does the installed layout want a mod that isn't there.
-const tabs = CAPTIONS && !(existsSync(join(appMods, TABS_COPY)) && !existsSync(join(appMods, TABS_COPY, MARKER))) ? copySheetTabs() : null;
+// The tab row's copy is published before the layout names it, and the layout itself only once every mod it names is
+// there. A mod this version no longer ships is removed only after that layout stops naming it.
+const tabsAbsent = !lstatOrNull(join(appMods, TABS_COPY));
+const tabsOurs = ownedFolder(join(appMods, TABS_COPY));
+const tabsLinked = lstatOrNull(join(appMods, TABS_COPY))?.isSymbolicLink() ?? false;
+const tabs = CAPTIONS && (tabsAbsent || tabsOurs || tabsLinked) ? copySheetTabs() : null;
 if (CAPTIONS && !tabs) console.log("  sheet-tabs: couldn't make a copy without the window's buttons, so Tasks comes after them");
-writeLayout(tabs);
-for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
-  const target = join(appMods, m);
-  if (m.startsWith("cc-") && !mods.includes(m) && m !== TABS_COPY && existsSync(join(target, MARKER))) {
-    rmSync(target, { recursive: true, force: true });
-    console.log(`  ${m}: removed (no longer shipped)`);
+const previousLayout = layoutNamed(LAYOUT);
+const wroteLayout = writeLayout(tabs);
+if (!wroteLayout) failed = true;
+if (wroteLayout) {
+  pause("sweep");
+  // A mod still referenced by the layout that was there before, or by the one just written, is not removed even if this
+  // version no longer ships it: the window may be showing a layout that needs it.
+  const stillNeeded = new Set([...layoutMods(previousLayout), ...layoutMods(layoutNamed(LAYOUT))]);
+  for (const m of existsSync(appMods) ? readdirSync(appMods) : []) {
+    const target = join(appMods, m);
+    if (m.startsWith("cc-") && !mods.includes(m) && m !== TABS_COPY && ownedFolder(target) && !stillNeeded.has(m)) {
+      rmSync(target, { recursive: true, force: true });
+      console.log(`  ${m}: removed (no longer shipped)`);
+    }
   }
+  if (!tabs && ownedFolder(join(appMods, TABS_COPY)) && !stillNeeded.has(TABS_COPY)) rmSync(join(appMods, TABS_COPY), { recursive: true, force: true });
 }
-if (!tabs && existsSync(join(appMods, TABS_COPY, MARKER))) rmSync(join(appMods, TABS_COPY), { recursive: true, force: true });
 editKeys(true);
 editPrograms(true);
 
@@ -447,12 +645,24 @@ else if (mods.includes(PICKER_MOD)) {
 function blocksOf(layout, mine, nodes = {}) {
   const seen = [];
   const walk = (node, hiddenBy) => {
-    const hidden = hiddenBy ?? (nodes[node?.id]?.hidden === true ? String(node?.id ?? "") : null);
+    const saved = nodes[node?.id]?.hidden, declared = node?.hidden === true;
+    const hidden = hiddenBy ?? ((saved === undefined ? declared : saved === true) ? String(node?.id ?? "") : null);
     const mod = node?.content?.mod;
     if (typeof mod === "string" && mine.has(mod)) seen.push({ id: String(node?.id ?? ""), mod, button: Boolean(node?.content?.props?.button), hiddenBy: hidden });
     for (const child of node?.children ?? []) walk(child, hidden);
   };
   walk(layout, null);
+  return seen;
+}
+
+// Every mod a layout names, whoever owns it: the obsolete sweep must not remove one an older layout still references.
+function layoutMods(layout) {
+  const seen = new Set();
+  const walk = (node) => {
+    if (typeof node?.content?.mod === "string") seen.add(node.content.mod);
+    for (const child of node?.children ?? []) walk(child);
+  };
+  if (layout) walk(layout);
   return seen;
 }
 
