@@ -9,7 +9,7 @@ import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, Scrollbar, 
 import { spaces, panes, props, theme, knownAgents, closeOverlay, shared, setShared, home, appHome, notify, readTextFile, writeTextFile, machines, settings } from "herdr";
 import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.js";
 import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
-import { agentRows, startAgent } from "./agents.js";
+import { agentPlan, startAgent } from "./agents.js";
 import { effortLevels } from "./effort.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 import { guarded } from "./errors.js";
@@ -18,6 +18,8 @@ import { guarded } from "./errors.js";
 const { click, spawn } = guarded({ mod: "cc-start", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const SHELL = { key: "shell", name: "Shell", run: null };
+// The agents Start starts from before a host answers, and what it shows for a host with no agent of its own.
+const FIRST_AGENTS = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
 // The models to offer when settings name none: Claude Code's aliases for its latest ones.
 const MODELS = { claude: ["fable", "opus", "sonnet", "haiku"] };
 const SOURCE = { linear: "Linear", jira: "Jira", github: "GitHub", review: "GitHub" };
@@ -84,7 +86,7 @@ export default class Start extends View {
     this.step = 1;
     // The agents this computer starts from, and the one the dialog starts on: the one it started on last, unless that
     // program retired from the menus, which starts it on the first agent here (agents.js).
-    this.agents = [{ key: "claude", name: "Claude Code", run: ["claude"] }, SHELL];
+    this.agents = [...FIRST_AGENTS];
     this.agent = startAgent(last.agent, this.agents[0].key);
     // Never remembered, and never taken from the `last` record: the effort starts at Default, and only a level picked
     // here reaches the job.
@@ -170,20 +172,22 @@ export default class Start extends View {
     return Math.max(80, Math.round(room * 0.84) - 180);
   }
 
-  // The agents installed on the host the work starts on: knownAgents asks that machine's own shell. A machine that
-  // didn't answer, or has none installed, leaves this computer's list. Only the latest ask counts, so an answer for a
-  // host that is no longer picked is dropped.
+  // The agents installed on the host the work starts on: knownAgents asks that machine's own shell, and what it says
+  // decides the seg and which agent is picked (agents.js). A machine that didn't answer, or has none installed, leaves
+  // this computer's list; one that has programs installed but no agent Start starts has the shell alone. Only the latest
+  // ask counts, so an answer for a host that is no longer picked is dropped.
   async loadAgents(host) {
     const mine = ++this.asked;
     const menu = await menuApps();
-    const found = agentRows(await knownAgents(host ? { on: host } : undefined).catch(() => []), menu);
+    const answer = await knownAgents(host ? { on: host } : undefined).catch(() => null);
     if (mine !== this.asked) return;
-    if (found.length) {
-      this.agents = [...found, SHELL];
-      if (!this.agents.some((a) => a.key === this.agent)) this.pick(this.agents[0].key);
+    const plan = agentPlan({ reported: answer, menuApps: menu, shell: SHELL, remembered: this.agent });
+    if (!plan) {
+      if (host) await this.loadAgents("");
       return;
     }
-    if (host) await this.loadAgents("");
+    this.agents = plan.agents;
+    if (plan.key !== this.agent) this.pick(plan.key);
   }
 
   pick(agent) {
