@@ -397,39 +397,30 @@ test("every column of a row is at one x, and the name takes what the others leav
   assert.equal(grouped.marker + grouped.name + grouped.status + grouped.who + 3 * ROW.gap, inner);
 });
 
-test("a narrow popup gives up whole columns rather than squeezing the name", () => {
-  const cols = (list, searching = true) => rowColumns(list, { searching });
-  const inner = (list) => list - 2 * (ROW.pad + ROW.margin);
-  // Wide enough: every column.
-  assert.ok(cols(LIST).where > 0 && cols(LIST).who > 0);
-  // Narrower: the match gives way first — the space stays, since it is what tells two rows apart.
-  const noMatch = cols(LIST - 40);
-  assert.equal(noMatch.whereMatch, 0);
-  assert.equal(noMatch.whereSpace, ROW.whereSpace);
-  assert.equal(noMatch.who, ROW.who);
-  assert.ok(noMatch.name >= ROW.name, `the name has ${noMatch.name} px`);
-  assert.equal(noMatch.marker + noMatch.name + noMatch.status + noMatch.whereSpace + noMatch.who + 4 * ROW.gap, inner(LIST - 40));
-  const lastWithMatch = () => { let w = LIST; while (cols(w - 1).whereMatch > 0) w--; return w; };
-  assert.ok(cols(lastWithMatch()).name >= ROW.name, `the name keeps ${ROW.name} px down to a list of ${lastWithMatch()} px`);
-  assert.equal(cols(lastWithMatch() - 1).whereMatch, 0);
-  // Narrower still: the space goes, then who is in the tab, and the name is all that is left to flex.
-  const lastWithSpace = () => { let w = LIST; while (cols(w - 1).whereSpace > 0) w--; return w; };
-  assert.ok(lastWithSpace() < lastWithMatch());
-  const noSpace = cols(lastWithSpace() - 1);
-  assert.equal(noSpace.where, 0);
-  assert.equal(noSpace.whereSpace, 0);
-  assert.ok(noSpace.name >= ROW.name);
-  const lastWithWho = () => { let w = LIST; while (cols(w - 1).who > 0) w--; return w; };
-  assert.ok(lastWithWho() < lastWithSpace());
-  const nameOnly = cols(lastWithWho() - 1);
-  assert.equal(nameOnly.where, 0);
-  assert.equal(nameOnly.who, 0);
-  assert.ok(nameOnly.name >= ROW.name);
-  assert.equal(nameOnly.marker + nameOnly.name + nameOnly.status + 2 * ROW.gap, inner(lastWithWho() - 1));
+test("a narrow popup gives up whole cells rather than squeezing the name", () => {
+  const at = (popup) => rowColumns(popup - 36, { searching: true });
+  const inner = (popup) => popup - 36 - 2 * (ROW.pad + ROW.margin);
+  // The widths `README.md` states, so the drawing and the documentation cannot drift apart: the match goes first,
+  // then who is in the tab, and the space — what tells a row in one space from a row in another — last.
+  assert.equal(at(604).whereMatch, ROW.whereMatch);
+  assert.equal(at(603).whereMatch, 0);
+  assert.equal(at(536).who, ROW.who);
+  assert.equal(at(535).who, 0);
+  assert.equal(at(414).whereSpace, ROW.whereSpace);
+  assert.equal(at(413).whereSpace, 0);
+  // The space survives a width where who does not: a narrow popup still tells two spaces apart.
+  assert.ok(at(500).whereSpace > 0 && at(500).who === 0);
+  // Each step keeps the name at its minimum while there is a cell left to give, and the columns are the row's width.
+  for (const popup of [640, 604, 603, 536, 535, 438, 414, 413, 316]) {
+    const c = at(popup);
+    const gaps = 2 + (c.whereSpace ? 1 : 0) + (c.who ? 1 : 0);
+    assert.equal(c.marker + c.name + c.status + c.where + c.who + ROW.gap * gaps, inner(popup), `the columns are the row at ${popup}`);
+    assert.ok(c.name >= ROW.name, `the name has ${c.name} px at ${popup}`);
+  }
   // Nothing ever has a negative width, however narrow the popup is.
-  for (const list of [0, 80, 200, 400]) {
-    const c = cols(list);
-    assert.ok(Object.values(c).every((w) => w >= 0), `no negative column at ${list}: ${JSON.stringify(c)}`);
+  for (const popup of [0, 80, 200, 300, 315]) {
+    const c = at(popup);
+    assert.ok(Object.values(c).every((w) => w >= 0), `no negative column at ${popup}: ${JSON.stringify(c)}`);
   }
 });
 
@@ -445,6 +436,11 @@ test("the space/path column says where a row is, or what it was found by when th
   nested.spaces.push(space("s4", "quiet", [tab("t5", "5")]));
   nested.panes.push(pane("t5", { cwd: "/Users/ian/codebase/quiet/notes" }));
   assert.deepEqual(arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows[0].where, { space: "quiet", match: "notes" });
+  // A path whose remainder is the tab's own name says the space alone: the name column already shows it.
+  nested.spaces[3].tabs.push(tab("t6", "notes"));
+  nested.panes.push(pane("t6", { cwd: "/Users/ian/codebase/quiet/notes" }));
+  const byPath = arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows;
+  assert.deepEqual(byPath.find((r) => r.tab?.id === "t6").where, { space: "quiet", match: null });
   // Found by an agent: the space, since the who column already names the agent.
   const claude = arrange(base, { query: "claude" }).rows[0];
   assert.equal(claude.who, "Claude Code");

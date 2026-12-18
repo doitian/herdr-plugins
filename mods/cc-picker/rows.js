@@ -24,8 +24,9 @@ export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSp
 
 // The width of each column in a list `width` wide, and 0 for the cells a narrow popup leaves out: the name is the row's
 // own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has two: the space, then
-// what the row matched. The match goes first (the space is what tells two rows apart), then the space, then who is in
-// the tab; below that the name alone is left. `where` is the whole column, both cells and the gap between them.
+// what the row matched. In that order they give way — the match first, then who is in the tab, last the space, which is
+// what tells a row in one space from a row in another; below that the name alone is left. `where` is the whole column,
+// both cells and the gap between them.
 export function rowColumns(width, { searching = false } = {}) {
   const inner = Math.max(0, width - 2 * (ROW.pad + ROW.margin));
   let whereSpace = searching ? ROW.whereSpace : 0;
@@ -34,8 +35,8 @@ export function rowColumns(width, { searching = false } = {}) {
   const where = () => (whereSpace ? whereSpace + (whereMatch ? ROW.whereGap + whereMatch : 0) : 0);
   const name = () => inner - MARKER - ROW.status - where() - who - ROW.gap * (2 + (whereSpace ? 1 : 0) + (who ? 1 : 0));
   if (name() < ROW.name) whereMatch = 0;
-  if (name() < ROW.name) whereSpace = 0;
   if (name() < ROW.name) who = 0;
+  if (name() < ROW.name) whereSpace = 0;
   return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMatch, who };
 }
 
@@ -231,8 +232,10 @@ function whyOf(field, space) {
 function whereOf(row, why) {
   const space = row.space.name;
   if (!why || why === row.who) return { space, match: null };
-  if (String(why).startsWith(`${space}/`)) return { space, match: String(why).slice(space.length + 1) };
-  return { space, match: why };
+  const match = String(why).startsWith(`${space}/`) ? String(why).slice(space.length + 1) : why;
+  // What is left of a path may be the tab's own name — a worktree under its space's folder, say — and then the name
+  // column already shows it: the column says the space alone rather than the same string twice.
+  return { space, match: match === row.tab.name ? null : match };
 }
 
 // Rows whose every typed word is found somewhere in them, best first; a tie keeps the order they came in, which is
