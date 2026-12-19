@@ -37,6 +37,14 @@ test("a start folder expands ~ and $HOME on the machine it opens on", () => {
   assert.equal(expandStart("codebase", "/Users/me"), "/Users/me/codebase");
   assert.equal(expandStart("~/a/b", "/Users/me"), "/Users/me/a/b");
   assert.equal(expandStart("", "/Users/me"), "/Users/me/codebase");
+  // Dot components in a configured start resolve on the target filesystem without needing the folder to exist.
+  assert.equal(expandStart("./codebase", "/home/me"), "/home/me/codebase");
+  assert.equal(expandStart("../codebase", "/home/me"), "/home/codebase");
+  assert.equal(expandStart("$HOME/../work", "/home/me"), "/home/work");
+  assert.equal(expandStart("../../..", "/home/me"), "/");
+  assert.equal(expandStart("./codebase", "C:\\Users\\me"), "C:\\Users\\me\\codebase");
+  assert.equal(expandStart("..\\codebase", "C:\\Users\\me"), "C:\\Users\\codebase");
+  assert.equal(expandStart("C:\\Users\\me\\..\\codebase", "C:\\Users\\me"), "C:\\Users\\codebase");
 });
 
 test("paths join and walk up on Unix and Windows, stopping at the root", () => {
@@ -178,6 +186,17 @@ test("an opened folder focuses a space already there on the same machine, else m
   ];
   assert.equal(findOpenSpace(odd, [], "/tmp/foo\\", null).id, "slash");
   assert.equal(findOpenSpace(odd, [], "/tmp/foo", null).id, "plain");
+  // A relative start with "." resolves before matching an existing space, so it focuses it instead of duplicating it.
+  const home = "/home/me";
+  const start = expandStart("./codebase", home);
+  const existing = [{ id: "codebase", machine: null, active: false, folder: "/home/me/codebase", tabs: [] }];
+  assert.equal(start, "/home/me/codebase");
+  assert.deepEqual(openFolderAction(existing, [], start, null), ["space.select", { id: "codebase" }]);
+  // A "../" start resolves to the real parent, so Backspace goes to its parent and never back down into home.
+  const above = expandStart("../codebase", home);
+  assert.equal(above, "/home/codebase");
+  assert.equal(parentFolder(above), "/home");
+  assert.deepEqual(backspaceAction({ folder: above, query: "" }), { kind: "parent", folder: "/home" });
 });
 
 test("the popup's Enter and Backspace transitions use the actual input value", () => {

@@ -17,35 +17,71 @@ export const LIST_PS = "$ErrorActionPreference='Stop'; try { Get-ChildItem -Forc
 // filename character.
 const isWindowsPath = (path) => /^[A-Za-z]:[\\/]/.test(String(path ?? "")) || /^\\\\/.test(String(path ?? ""));
 
-export function cleanPath(path) {
-  const s = String(path ?? "");
-  if (!s) return "";
-  if (isWindowsPath(s)) {
-    let out = s;
-    while (out.length > 3 && /[\\/]$/.test(out)) out = out.slice(0, -1);
-    return out;
-  }
-  let out = s;
-  while (out.length > 1 && out.endsWith("/")) out = out.slice(0, -1);
-  return out;
-}
-
 export function sepOf(path) {
   const s = String(path ?? "");
   if (!isWindowsPath(s)) return "/";
   return /^[A-Za-z]:\//.test(s) || (!s.includes("\\") && s.includes("/")) ? "/" : "\\";
 }
 
+// A path with its "." and ".." components resolved lexically on the target filesystem, without requiring the
+// intermediate folders to exist. POSIX paths split only at "/", so a backslash stays part of a name; Windows paths
+// split at both separators and stop at the drive root or UNC share root.
+export function normalizePath(path) {
+  const raw = String(path ?? "");
+  if (!raw) return "";
+  if (!isWindowsPath(raw)) {
+    const absolute = raw.startsWith("/");
+    const out = [];
+    for (const part of raw.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === "..") {
+        if (out.length && out[out.length - 1] !== "..") out.pop();
+        else if (!absolute) out.push("..");
+        continue;
+      }
+      out.push(part);
+    }
+    if (absolute) return out.length ? `/${out.join("/")}` : "/";
+    return out.length ? out.join("/") : ".";
+  }
+  const sep = sepOf(raw);
+  const value = raw.replace(/\//g, "\\");
+  const unc = /^\\\\[^\\]+\\[^\\]+/.exec(value);
+  if (unc) {
+    const root = unc[0].replace(/\\/g, sep);
+    const out = [];
+    for (const part of value.slice(unc[0].length).split("\\")) {
+      if (!part || part === ".") continue;
+      if (part === "..") { if (out.length) out.pop(); continue; }
+      out.push(part);
+    }
+    return out.length ? `${root}${sep}${out.join(sep)}` : root;
+  }
+  const drive = /^([A-Za-z]:)(.*)$/.exec(value);
+  if (drive) {
+    const root = `${drive[1]}${sep}`;
+    const out = [];
+    for (const part of drive[2].replace(/^\\+/, "").split("\\")) {
+      if (!part || part === ".") continue;
+      if (part === "..") { if (out.length) out.pop(); continue; }
+      out.push(part);
+    }
+    return out.length ? `${root}${out.join(sep)}` : root;
+  }
+  return raw;
+}
+
+export function cleanPath(path) {
+  return normalizePath(path);
+}
+
 export function joinFolder(parent, child) {
   const base = cleanPath(parent);
   const name = String(child ?? "");
-  if (!base) return name;
-  if (!isWindowsPath(base)) {
-    if (base === "/") return `/${name}`;
-    return base.endsWith("/") ? `${base}${name}` : `${base}/${name}`;
-  }
-  if (/[\\/]$/.test(base)) return `${base}${name}`;
-  return `${base}${sepOf(base)}${name}`;
+  if (!base) return cleanPath(name);
+  if (!isWindowsPath(base)) return cleanPath(base === "/" ? `/${name}` : `${base}/${name}`);
+  const joined = /[\\/]$/.test(base) ? `${base}${name}` : `${base}${sepOf(base)}${name}`;
+  return cleanPath(joined);
 }
 
 export function parentFolder(folder) {
