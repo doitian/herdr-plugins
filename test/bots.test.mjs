@@ -3,6 +3,7 @@
 // (mods/cc-bots/bots.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { CACHE_MS, addressMachine, addressOf, cacheHit, cachePut, combineBots, dueHosts, markRunning, parseBots, parseCache, startedAddress, stateOf, tabForTerminal, terminalForBot, visibleBots } from "../mods/cc-bots/bots.js";
 
 const row = (name, more = {}) => ({ name, command: ["pi"], error: null, hc_error: null, terminal: null, ...more });
@@ -60,6 +61,33 @@ test("the query finds bots by name, machine, state or command", () => {
   assert.deepEqual(visibleBots(bots, "d7l blocked").map((b) => b.name), ["reviewer"]);
   assert.deepEqual(visibleBots(bots, "claude").map((b) => b.name), ["reviewer"]);
   assert.deepEqual(visibleBots(bots, "nothing"), []);
+});
+
+test("the query matches bots fuzzily, best first, every word in any field", () => {
+  const bots = [
+    { name: "triage-backup", machine: "d7l", command: ["pi"], address: null },
+    { name: "reviewer", machine: "d7l", command: ["claude"], address: "d7l/t9", status: "blocked" },
+    { name: "triage", machine: null, command: ["pi"], address: null },
+  ];
+  // The characters have to come in order, anywhere in the text, without finishing a word.
+  assert.deepEqual(visibleBots(bots, "trbk").map((b) => b.name), ["triage-backup"]);
+  assert.deepEqual(visibleBots(bots, "tbg"), []);
+  // Case is not part of it, and words may land in different fields.
+  assert.deepEqual(visibleBots(bots, "D7L BLOCKED").map((b) => b.name), ["reviewer"]);
+  // A tighter match and the bot's own name rank above a scattered or command-only one.
+  assert.deepEqual(visibleBots(bots, "triage").map((b) => b.name), ["triage", "triage-backup"]);
+  const command = [
+    { name: "reviewer", machine: null, command: ["claude"], address: null },
+    { name: "claude-bot", machine: null, command: ["pi"], address: null },
+  ];
+  assert.deepEqual(visibleBots(command, "claude").map((b) => b.name), ["claude-bot", "reviewer"]);
+  // Ties keep the order the bots came in.
+  assert.deepEqual(visibleBots(bots, "pi").map((b) => b.name), ["triage-backup", "triage"]);
+});
+
+test("the bot picker carries the same fuzzy matcher as the tab picker", () => {
+  const read = (mod) => readFileSync(new URL(`../mods/${mod}/fuzzy.js`, import.meta.url), "utf8");
+  assert.equal(read("cc-bots"), read("cc-picker"));
 });
 
 test("remote machines are asked only when their cached list is missing or stale", () => {
