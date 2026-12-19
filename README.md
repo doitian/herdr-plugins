@@ -32,8 +32,8 @@ Edit here, then run `node install.mjs` again: Herdr reloads the mods in place. T
 it installed itself (marked `.cc-managed`), removes the mods earlier versions shipped, adds and takes away options in
 `command-center.json` to match this version (see Settings), and binds ⌘⌥T (the toggle
 of the Tasks sidebar: the list when the sidebar is hidden or shows a task, hidden when the list shows), ⌘⌃T for the
-same toggle, ⌘⇧T (the new-tab menu) and ⌘P (Go to, below) in `keys.json`, leaving a key you already use. On Windows and Linux the toggle
-is Ctrl+Alt+T, the menu Alt+Shift+T and Go to Ctrl+Shift+K: ⌘ is the Windows key there, where ⌘P is the system's
+same toggle, ⌘⇧T (the new-tab menu), ⌘P (Go to, below) and ⌘⇧G (Open folder, below) in `keys.json`, leaving a key you already use. On Windows and Linux the toggle
+is Ctrl+Alt+T, the menu Alt+Shift+T, Go to Ctrl+Shift+K and Open folder Alt+Shift+G: ⌘ is the Windows key there, where ⌘P is the system's
 projection switcher, Ctrl+P is every shell's history, and Ctrl+Shift+T is Herdr's new tab. Ctrl+Alt is
 AltGr on Windows, so Ctrl+Alt+T takes AltGr+T from typing, and a Linux desktop that opens its terminal on Ctrl+Alt+T
 takes the key before Herdr sees it.
@@ -141,8 +141,8 @@ still byte-for-byte the ones it copied.
 When something in a mod fails, it is said: a click that throws or a background task that rejects shows Herdr's
 notification (`Command Center: a click failed`, `Command Center: a background task failed`) and writes the message and
 the stack to that mod's log in the app home — `cc-errors-cc-tasks.log`, `cc-errors-cc-sync.log`, `cc-errors-cc-start.log`,
-`cc-errors-cc-new-menu.log`, `cc-errors-cc-picker.log` and `cc-errors-cc-bots.log` (`~/.config/herdr-app` by default;
-`HERDR_APP_HOME` moves them with the rest). Each mod has a log of its own, so six failing at once cannot contend for
+`cc-errors-cc-new-menu.log`, `cc-errors-cc-picker.log`, `cc-errors-cc-bots.log` and `cc-errors-cc-folders.log`
+(`~/.config/herdr-app` by default; `HERDR_APP_HOME` moves them with the rest). Each mod has a log of its own, so seven failing at once cannot contend for
 one file, and a
 notification says when its line could not be recorded. The same failure from the same place is written at most once a
 minute, and one place says a failure on screen at most once a minute whatever its message, so a loop cannot flood the
@@ -257,6 +257,23 @@ bound to something of your own is left alone and the install says so; the picker
 `"cmd-p": "mod.open:cc-picker"` (`"ctrl-shift-k": "mod.open:cc-picker"` on Windows and Linux). To go back to Herdr's
 picker, `node install.mjs --uninstall` gives `⌘P` back to it and takes `⌘⌥P` away, and takes `ctrl-shift-k` away where
 that was the key; putting `"cmd-p": "mod.open:picker"` in `keys.json` does the same by hand.
+
+## Open folder (⌘⇧G, Alt+Shift+G on Windows and Linux)
+
+A folder picker for the machine the focused terminal is on (`mods/cc-folders`; also in the command palette as
+**Folders: go to or open a folder** and `herdr-app do mod.open --name cc-folders`). It opens on the current folder
+followed by a text box: type part of a subfolder's name to narrow the list under it, ↑ ↓ to choose, Enter to go into
+the chosen subfolder and make it the current folder, and Enter on an empty box to use the current folder. Backspace in
+an empty box goes up to its parent folder. Esc leaves.
+
+The picker starts at `$HOME/codebase` on that machine, configurable with `folders.start` in `command-center.json`
+(below); a machine with its own `command-center.json` uses that file's. `~` and `$HOME` mean that machine's home, and a
+relative path is taken from it. The configured path is resolved on that machine (including symlinks and `..`) before it
+is listed, focused or opened; a space opened under the selected spelling still matches, and a missing folder keeps its
+error while Backspace walks back up it. A folder that is already open as a space on that machine focuses its space; otherwise
+a new space with a shell terminal in that folder is opened there, on the same machine as the terminal you were in. A
+key bound to something of your own is left alone and the install says so, so the palette entry and
+`herdr-app do mod.open --name cc-folders` always open it too.
 
 ## Tasks
 
@@ -888,6 +905,7 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 | Key | Default | |
 |---|---|---|
 | `repoRoots` | `null` | folders Start lists repos from, three levels deep, here and on each machine Herdr reaches (a machine with its own `command-center.json` uses that file's); `null`: the parent folders of the repos open in Herdr |
+| `folders.start` | `"$HOME/codebase"` | where Open folder starts on the machine the focused terminal is on; `~` and `$HOME` mean that machine's home, a relative path is from it (a machine with its own `command-center.json` uses that file's) |
 | `ignore` | `[]` | tasks to leave out of the sidebar, by key as it shows them: `["SC-1234", "fiber#931"]` |
 | `ignoreLabels` | `["hc-bot"]` | agents to leave out of the sidebar: one whose terminal has any of these labels, whatever its value; `[]` lists them all |
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |
@@ -960,12 +978,14 @@ new, then twice as long after each run in a row that failed or brought nothing n
 | `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees, and with `sync` on keeps stages and parents the same between hosts |
 | `cc-start` | dialog | Start: repo, agent, model, effort, first message |
 | `cc-bots` | overlay | The bot picker: every machine's `hc-bot` bots in one list; focus a running bot or start it first |
+| `cc-folders` | overlay | Open folder: pick a subfolder on the focused terminal's machine; focus its space or start a shell space there |
 
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`), of how an install brings `command-center.json` up to date and
 where it puts ⌘P (`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home), of the picker's
-matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), and of the bot list, fuzzy matching, remote cache and focus
-target (`mods/cc-bots/bots.js`, `fuzzy.js`). `node scripts/check-syntax.mjs`
+matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), of the bot list, fuzzy matching, remote cache and focus
+target (`mods/cc-bots/bots.js`, `fuzzy.js`), and of the folder picker's start path, folder matching and space target
+(`mods/cc-folders/folders.js`). `node scripts/check-syntax.mjs`
 checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26

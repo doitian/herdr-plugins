@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULTS, settleSettings } from "./mods/cc-sync/settings.js";
 import { APPS, checkLetters } from "./mods/cc-new-menu/apps.js";
 import { bindPicker, pickerKey, unbindPicker } from "./mods/cc-picker/keys.js";
+import { folderKey } from "./mods/cc-folders/folders.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
@@ -25,13 +26,13 @@ const KEY_SECTION = `layout:${LAYOUT}`;
 // cmd is the Windows key on Windows, and Linux desktops keep most Super keys for themselves, so there the menu is on
 // Alt+Shift+T, like Herdr's own Alt+1-9; Ctrl+Shift+T is Herdr's new tab. The toggle is Ctrl+Alt+T, AltGr+T on
 // Windows; macOS toggles on Cmd+Alt+T and, as an extra, Cmd+Ctrl+T.
-const MAC_KEYS = { tasks: ["cmd-alt-t", "cmd-ctrl-t"], menu: "cmd-shift-t" };
-const PC_KEYS = { tasks: ["ctrl-alt-t"], menu: "alt-shift-t" };
+const MAC_KEYS = { tasks: ["cmd-alt-t", "cmd-ctrl-t"], menu: "cmd-shift-t", folders: folderKey("darwin") };
+const PC_KEYS = { tasks: ["ctrl-alt-t"], menu: "alt-shift-t", folders: folderKey("linux") };
 const KEY = process.platform === "darwin" ? MAC_KEYS : PC_KEYS;
 const OTHER_KEY = KEY === MAC_KEYS ? PC_KEYS : MAC_KEYS;
 const bindings = (keys) => ({
   [KEY_SECTION]: Object.fromEntries(keys.tasks.map((key) => [key, "cc-tasks.toggle"])),
-  global: { [keys.menu]: "mod.open:cc-new-menu" },
+  global: { [keys.menu]: "mod.open:cc-new-menu", [keys.folders]: "mod.open:cc-folders" },
 });
 const KEYS = bindings(KEY), OTHER_KEYS = bindings(OTHER_KEY);
 // The picker mod's key is written last, once the mod is installed and its check passed. What that install took — the key

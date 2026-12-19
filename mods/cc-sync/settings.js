@@ -12,6 +12,9 @@ export const DEFAULTS = {
   // Agents to leave out: one whose terminal has any of these labels, whatever its value (hc label <terminal> hc-bot=triage).
   // cc-tasks has this as its default until this file is read.
   ignoreLabels: ["hc-bot"],
+  // Where the folder picker (cmd-shift-g, alt-shift-g off macOS) starts on the machine the focused terminal is on; ~
+  // and $HOME mean that machine's home. A relative path is taken from that home.
+  folders: { start: "$HOME/codebase" },
   // The stages you can move a task to by hand, in the order they follow, each { id, name, color }: the first is where a
   // task goes when its work comes back to be reviewed, and the others hold until one of its agents works again. `id` is
   // what shared state keeps, so edit the name and keep the id to rename a stage, and take a stage out to move its tasks
@@ -128,7 +131,7 @@ function settle(current, defaults, at, added, removed) {
 // readiness beside its own settings (`sources`: { name: { ready } }). The tokens and keys stay out, and so does
 // everything only cc-sync uses.
 export function publishedSettings(s, { file = "", error = null, sources = {} } = {}) {
-  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, ignoreLabels: s.ignoreLabels, models: s.models,
+  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, folders: s.folders, ignore: s.ignore, ignoreLabels: s.ignoreLabels, models: s.models,
     create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch, standup: s.standup,
     ...Object.fromEntries(Object.entries(sources).map(([name, src]) => [name, { enabled: s[name]?.enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name]?.everyMin }])) };
 }
