@@ -5,33 +5,56 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking } from "herdr";
-import { DEFAULT_START, LIST_JS, LIST_SH, backspaceAction, descendFolder, displayPath, enterAction, joinFolder, matchFolders, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, startPath, targetMachine } from "./folders.js";
+import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking, machines, window as appWindow, settings as appSettings } from "herdr";
+import { DEFAULT_START, LIST_JS, LIST_SH, backspaceAction, descendFolder, displayPath, enterAction, isWindowsPath, joinFolder, matchFolders, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, shortcutAction, startFromText, startPath, targetMachine, windowsFromUname } from "./folders.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
 const { click, spawn } = guarded({ mod: "cc-folders", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
-const DIRS_JS = 'const p=require("path"),o=require("os"),h=o.homedir();process.stdout.write(h+"\\n"+(process.env.HERDR_APP_HOME||p.join(h,".config","herdr-app")))';
-const DIRS_SH = 'printf "%s\\n%s" "$HOME" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"';
+const DIRS_JS = 'const p=require("path"),o=require("os"),h=o.homedir();process.stdout.write(JSON.stringify({home:h,appHome:process.env.HERDR_APP_HOME||p.join(h,".config","herdr-app"),platform:process.platform}))';
+const DIRS_SH = 'printf "%s\\n%s\\n%s" "$HOME" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" "$(uname -s 2>/dev/null)"';
 const DIRS_PS = "[Console]::Write($HOME + \"`n\" + $(if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME '.config/herdr-app' }))";
 const BACKSPACE_ACTION = "cc-folders_backspace";
 
-// The home and app folder of `machine` (this computer's for null), or null when it didn't answer.
+// The home and app folder of `machine` (this computer's for null) and whether it runs Windows, or null when it
+// didn't answer.
 async function hostDirs(machine) {
-  if (!machine) return { home: home(), appHome: appHome() };
+  if (!machine) {
+    const platform = appWindow()?.platform, localHome = home();
+    const windows = platform ? platform === "windows" && !appSettings()?.wsl : isWindowsPath(localHome);
+    return { home: localHome, appHome: appHome(), windows };
+  }
   const ask = async (program, args) => {
     const r = await exec(program, args, { on: machine, timeout: 20_000 }).catch(() => null);
     return r?.code === 0 ? r.stdout : "";
   };
   const lines = (text) => String(text ?? "").trim().split(/\r?\n/);
-  const node = lines(await ask("node", ["-e", DIRS_JS]));
-  if (node.length >= 2 && node[0] && node[1]) return { home: node[0].trim(), appHome: node[1].trim() };
+  let info = null;
+  try {
+    const parsed = JSON.parse(String(await ask("node", ["-e", DIRS_JS])).trim());
+    if (parsed && typeof parsed.home === "string" && parsed.home && typeof parsed.appHome === "string" && parsed.appHome) {
+      info = { home: parsed.home, appHome: parsed.appHome, windows: parsed.platform === "win32" };
+    }
+  } catch { /* fall back to sh and PowerShell */ }
+  if (info) return info;
   const sh = lines(await ask("sh", ["-c", DIRS_SH]));
-  if (sh.length >= 2 && sh[0] && sh[1]) return { home: sh[0].trim(), appHome: sh[1].trim() };
+  if (sh.length >= 2 && sh[0] && sh[1]) {
+    return { home: sh[0].trim(), appHome: sh[1].trim(), windows: windowsFromUname(sh[2]) };
+  }
   const ps = lines(await ask("powershell.exe", ["-NoProfile", "-Command", DIRS_PS]));
-  if (ps.length >= 2 && ps[0] && ps[1]) return { home: ps[0].trim(), appHome: ps[1].trim() };
+  if (ps.length >= 2 && ps[0] && ps[1]) return { home: ps[0].trim(), appHome: ps[1].trim(), windows: true };
   return null;
+}
+
+function machineGroups() {
+  const ready = [], unavailable = [];
+  for (const m of (machines() ?? [])) {
+    if (!m?.name) continue;
+    if (m.layout === "ready") ready.push(m.name);
+    else unavailable.push(m.name);
+  }
+  return { machines: ready, unavailable };
 }
 
 // The folder picker's start setting from this computer's file, or from `machine`'s own command-center.json when it
@@ -82,6 +105,8 @@ export default class Folders extends View {
   init(_props, cx) {
     this.machine = targetMachine(spaces(), focused());
     this.home = this.machine ? "" : home();
+    this.windows = false;
+    this.ready = false;
     this.folder = "";
     this.spelling = "";
     this.query = "";
@@ -90,6 +115,8 @@ export default class Folders extends View {
     this.seq = 0;
     this.loading = true;
     this.error = "";
+    this.startSeq = 0;
+    this.driveSeq = 0;
     this.backspaceAt = 0;
     this.scroll = ScrollHandle.new();
     this.inputFocused = true;
@@ -98,6 +125,7 @@ export default class Folders extends View {
       this.query = this.input.value();
       this.at = 0;
       cx.notify();
+      this.tryShortcut(this.query, cx);
     });
     this.input.on("submit", (_e, cx) => this.submit(cx));
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
@@ -133,18 +161,109 @@ export default class Folders extends View {
   }
 
   async start(cx) {
-    const info = await hostDirs(this.machine);
+    const seq = ++this.startSeq;
+    const machine = this.machine;
+    this.loading = true;
+    this.ready = false;
+    const info = await hostDirs(machine);
+    if (seq !== this.startSeq || this.closed) return;
     if (!info) {
       this.loading = false;
-      this.error = `${this.machine} didn't answer`;
+      this.error = `${machine} didn't answer`;
       cx.notify();
       return;
     }
     this.home = info.home;
-    const value = await startOn(this.machine, info);
+    this.windows = info.windows;
+    const value = await startOn(machine, info);
+    if (seq !== this.startSeq || this.closed) return;
     this.folder = startPath(value, info.home);
     this.spelling = this.folder;
+    this.ready = true;
     await this.load(cx);
+  }
+
+  switchMachine(machine, cx) {
+    const token = ++this.startSeq;
+    const wasLoading = this.loading;
+    this.ready = false;
+    this.loading = true;
+    this.query = "";
+    this.at = 0;
+    this.driveSeq++;
+    this.input.set_value("");
+    cx.notify();
+    spawn(cx, async (cx) => {
+      const info = await hostDirs(machine);
+      if (token !== this.startSeq || this.closed) return;
+      if (!info) {
+        this.ready = true;
+        this.loading = wasLoading ? this.loading : false;
+        cx.notify();
+        notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
+        return;
+      }
+      const value = await startOn(machine, info);
+      if (token !== this.startSeq || this.closed) return;
+      this.machine = machine;
+      this.home = info.home;
+      this.windows = info.windows;
+      this.folder = startPath(value, info.home);
+      this.spelling = this.folder;
+      this.children = [];
+      this.query = "";
+      this.at = 0;
+      this.error = "";
+      this.loading = true;
+      this.ready = true;
+      this.seq++;
+      this.input.set_value("");
+      this.scroll.scroll_to_item(0);
+      cx.notify();
+      await this.load(cx);
+    });
+  }
+
+  refuseMachine(machine, cx) {
+    this.query = "";
+    this.at = 0;
+    this.input.set_value("");
+    cx.notify();
+    notify({ title: `${machine} can't be reached now`, level: "error", timeout: 5000 });
+  }
+
+  applyMachine(action, cx) {
+    if (action.kind === "unavailable") {
+      this.refuseMachine(action.machine, cx);
+      return true;
+    }
+    this.switchMachine(action.machine, cx);
+    return true;
+  }
+
+  tryShortcut(query, cx) {
+    const groups = machineGroups();
+    const action = shortcutAction({ query, windows: this.windows, ready: this.ready, ...groups });
+    if (!action) return false;
+    if (action.kind === "home") {
+      if (!this.home) return false;
+      this.goTo(this.home, cx);
+      return true;
+    }
+    if (action.kind === "root") {
+      this.goTo("/", cx);
+      return true;
+    }
+    if (action.kind === "machine" || action.kind === "unavailable") return this.applyMachine(action, cx);
+    const token = ++this.driveSeq;
+    const machine = this.machine;
+    spawn(cx, async (cx) => {
+      const result = await listDirs(machine, action.folder).catch(() => null);
+      if (token !== this.driveSeq || this.closed || this.machine !== machine || this.input.value() !== query) return;
+      if (result) return this.goTo(result.path, cx);
+      if (action.fallback) this.applyMachine(action.fallback, cx);
+    });
+    return true;
   }
 
   async load(cx) {
@@ -199,6 +318,7 @@ export default class Folders extends View {
 
   submit(cx) {
     this.query = this.input.value();
+    if (this.tryShortcut(this.query, cx)) return;
     const action = enterAction({ folder: this.folder, query: this.query, matches: this.matches(), at: this.at, loading: this.loading, error: this.error });
     if (!action) return;
     if (action.kind === "open") return this.openFolder(action.folder);

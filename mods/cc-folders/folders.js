@@ -93,7 +93,7 @@ export function parsePsList(stdout) {
 
 // Windows paths are a drive letter or a UNC share; everything else is a POSIX path, where a backslash is an ordinary
 // filename character.
-const isWindowsPath = (path) => /^[A-Za-z]:[\\/]/.test(String(path ?? "")) || /^\\\\/.test(String(path ?? ""));
+export const isWindowsPath = (path) => /^[A-Za-z]:[\\/]/.test(String(path ?? "")) || /^\\\\/.test(String(path ?? ""));
 
 export function sepOf(path) {
   const s = String(path ?? "");
@@ -358,4 +358,34 @@ export function backspaceAction({ folder, query }) {
   const parent = parentRaw(folder);
   if (!parent || parent === folder) return null;
   return { kind: "parent", folder: parent };
+}
+
+export function machineShortcut(name, { machines = [], unavailable = [] } = {}) {
+  const value = String(name ?? "");
+  if (!value) return null;
+  if ((machines ?? []).includes(value)) return { kind: "machine", machine: value };
+  if ((unavailable ?? []).includes(value)) return { kind: "unavailable", machine: value };
+  return null;
+}
+
+// Typed shortcuts in the picker's box: `~/` for that machine's home, `/` for the filesystem root on Linux and
+// macOS, `X:` for a drive root on Windows, and `name:` for another machine Herdr knows. A drive is chosen before a
+// machine of the same one-letter name; its fallback is the machine that name would have chosen when the drive can't
+// be listed. Nothing fires until the current machine's home and platform are known.
+export function shortcutAction({ query, windows = false, machines = [], unavailable = [], ready = true } = {}) {
+  if (!ready) return null;
+  const text = String(query ?? "");
+  if (text === "~/") return { kind: "home" };
+  if (text === "/") return windows ? null : { kind: "root" };
+  if (windows && /^[A-Za-z]:$/.test(text)) {
+    return { kind: "drive", folder: `${text[0].toUpperCase()}:\\`, fallback: machineShortcut(text.slice(0, -1), { machines, unavailable }) };
+  }
+  if (text.endsWith(":")) return machineShortcut(text.slice(0, -1), { machines, unavailable });
+  return null;
+}
+
+const UNIX_UNAME = /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/;
+export function windowsFromUname(text) {
+  const name = String(text ?? "").trim();
+  return Boolean(name) && !UNIX_UNAME.test(name);
 }

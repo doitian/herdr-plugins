@@ -264,7 +264,11 @@ A folder picker for the machine the focused terminal is on (`mods/cc-folders`; a
 **Folders: go to or open a folder** and `herdr-app do mod.open --name cc-folders`). It opens on the current folder
 followed by a text box: type part of a subfolder's name to narrow the list under it, ↑ ↓ to choose, Enter to go into
 the chosen subfolder and make it the current folder, and Enter on an empty box to use the current folder. Backspace in
-an empty box goes up to its parent folder. Esc leaves.
+an empty box goes up to its parent folder. Esc leaves. Typing a whole shortcut in the box goes there at once: `~/`
+to that machine's home, `/` to the filesystem root on Linux and macOS, `X:` to a drive root on Windows when that
+drive is a readable disk, and `<machine>:` to switch to another machine Herdr knows and can reach, starting afresh
+there. There is no shortcut back to this computer; reopen the picker from a terminal here to come back. On Windows a
+readable drive wins over a machine whose name is the same single letter.
 
 The picker starts at `$HOME/codebase` on that machine, configurable with `folders.start` in `command-center.json`
 (below); a machine with its own `command-center.json` uses that file's. `~` and `$HOME` mean that machine's home, and a
