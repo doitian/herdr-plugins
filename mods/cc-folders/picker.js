@@ -12,8 +12,10 @@ export class Picker {
     home = "",
     hostDirs,
     startOn,
+    switchStartOn = null,
     listDirs,
     machineGroups = () => ({ machines: [], unavailable: [] }),
+    refreshMachines = null,
     notify = () => {},
     open = () => {},
     focus = () => {},
@@ -36,12 +38,15 @@ export class Picker {
     this.closed = false;
     this.startSeq = 0;
     this.switchSeq = 0;
+    this.retrySeq = 0;
     this.loadSeq = 0;
     this.driveSeq = 0;
     this.hostDirs = hostDirs;
     this.startOn = startOn;
+    this.switchStartOn = switchStartOn ?? startOn;
     this.listDirs = listDirs;
     this.machineGroups = machineGroups;
+    this.refreshMachines = refreshMachines;
     this.notify = notify;
     this.open = open;
     this.focus = focus;
@@ -54,6 +59,7 @@ export class Picker {
     this.closed = true;
     this.startSeq++;
     this.switchSeq++;
+    this.retrySeq++;
     this.loadSeq++;
     this.driveSeq++;
   }
@@ -134,6 +140,7 @@ export class Picker {
   change(value) {
     this.query = String(value ?? "");
     this.at = 0;
+    this.retrySeq++;
     this.changed();
     if (this.closed || this.switching) return null;
     const action = shortcutAction({
@@ -149,6 +156,7 @@ export class Picker {
 
   submit(value) {
     this.query = String(value ?? "");
+    this.retrySeq++;
     if (this.closed || this.switching) return null;
     const action = shortcutAction({
       query: this.query,
@@ -157,7 +165,12 @@ export class Picker {
       submit: true,
       ...this.machineGroups(),
     });
-    if (action) return this.runShortcut(action, this.query);
+    if (action) {
+      if (action.kind === "unavailable" && this.refreshMachines && this.query.length > 1 && this.query.endsWith(":")) {
+        return this.retryMachineShortcut(this.query);
+      }
+      return this.runShortcut(action, this.query);
+    }
     const enter = enterAction({
       folder: this.folder,
       query: this.query,
@@ -166,12 +179,32 @@ export class Picker {
       loading: this.loading,
       error: this.error,
     });
-    if (!enter) return null;
+    if (!enter) {
+      if (this.refreshMachines && this.query.length > 1 && this.query.endsWith(":")) {
+        return this.retryMachineShortcut(this.query);
+      }
+      return null;
+    }
     if (enter.kind === "open") {
       this.openFolder(enter.folder);
       return null;
     }
     return this.descend(enter.name);
+  }
+
+  async retryMachineShortcut(query) {
+    const token = ++this.retrySeq;
+    await this.refreshMachines().catch(() => null);
+    if (token !== this.retrySeq || this.closed || this.switching || this.query !== query) return null;
+    const action = shortcutAction({
+      query,
+      windows: this.windows,
+      ready: this.ready,
+      submit: true,
+      ...this.machineGroups(),
+    });
+    if (!action) return null;
+    return this.runShortcut(action, query);
   }
 
   runShortcut(action, query) {
@@ -215,7 +248,7 @@ export class Picker {
       this.notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
       return;
     }
-    const value = await this.startOn(machine, info).catch(() => null);
+    const value = await this.switchStartOn(machine, info).catch(() => null);
     if (token !== this.switchSeq || this.closed) return;
     if (value === null) {
       this.switching = null;

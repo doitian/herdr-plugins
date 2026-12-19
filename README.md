@@ -268,16 +268,18 @@ followed by a text box: type part of a subfolder's name to narrow the list under
 the chosen subfolder and make it the current folder, and Enter on an empty box to use the current folder. Backspace in
 an empty box goes up to its parent folder. Esc leaves. Typing `~/`, `/` or `X:` as the whole box goes there at once:
 `~/` to that machine's home, `/` to the filesystem root on Linux and macOS, and `X:` to a drive root on Windows when
-that drive is a readable disk. `<machine>:` switches to another machine Herdr knows and can reach on Enter, starting
-afresh there, so a folder query that starts with that prefix can still be typed. There is no shortcut back to this
-computer; reopen the picker from a terminal here to come back. On Windows a readable drive wins over a machine whose
-name is the same single letter; when the drive isn't readable, Enter still switches to that machine.
+that drive is a readable disk. `<machine>:` switches to another machine Herdr or herdr-core knows (`hc machine ls`)
+and can reach on Enter, starting afresh there, so a folder query that starts with that prefix can still be typed. There
+is no shortcut back to this computer; reopen the picker from a terminal here to come back. On Windows a readable drive
+wins over a machine whose name is the same single letter; when the drive isn't readable, Enter still switches to that
+machine.
 
 The picker starts at `$HOME/codebase` on that machine, configurable with `folders.start` in `command-center.json`
-(below); a machine with its own `command-center.json` uses that file's. `~` and `$HOME` mean that machine's home, and a
-relative path is taken from it. The configured path is resolved on that machine (including symlinks and `..`) before it
-is listed, focused or opened; a space opened under the selected spelling still matches, and a missing folder keeps its
-error while Backspace walks back up it. A folder that is already open as a space on that machine focuses its space; otherwise
+(below); a machine with its own `command-center.json` uses that file's when the picker is opened on it, while switching
+to another machine with `<machine>:` uses this computer's `folders.start`, resolved on the target. `~` and `$HOME` mean
+that machine's home, and a relative path is taken from it. The configured path is resolved on that machine (including
+symlinks and `..`) before it is listed, focused or opened; a space opened under the selected spelling still matches, and
+a missing folder keeps its error while Backspace walks back up it. A folder that is already open as a space on that machine focuses its space; otherwise
 a new space with a shell terminal in that folder is opened there, on the same machine as the terminal you were in. A
 key bound to something of your own is left alone and the install says so, so the palette entry and
 `herdr-app do mod.open --name cc-folders` always open it too.
@@ -912,7 +914,7 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 | Key | Default | |
 |---|---|---|
 | `repoRoots` | `null` | folders Start lists repos from, three levels deep, here and on each machine Herdr reaches (a machine with its own `command-center.json` uses that file's); `null`: the parent folders of the repos open in Herdr |
-| `folders.start` | `"$HOME/codebase"` | where Open folder starts on the machine the focused terminal is on; `~` and `$HOME` mean that machine's home, a relative path is from it (a machine with its own `command-center.json` uses that file's) |
+| `folders.start` | `"$HOME/codebase"` | where Open folder starts on the machine the focused terminal is on, and on a machine switched to with `<machine>:`; `~` and `$HOME` mean that machine's home, a relative path is from it (opening the picker on a machine with its own `command-center.json` uses that file's) |
 | `ignore` | `[]` | tasks to leave out of the sidebar, by key as it shows them: `["SC-1234", "fiber#931"]` |
 | `ignoreLabels` | `["hc-bot"]` | agents to leave out of the sidebar: one whose terminal has any of these labels, whatever its value; `[]` lists them all |
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -303,6 +303,30 @@ test("the popup's Enter and Backspace transitions use the actual input value", (
   query = ""; at = 0;
   assert.deepEqual(enterAction({ folder: "/tmp/work/a b", query, matches: matchFolders(["child"], ""), at: 0 }),
     { kind: "open", folder: "/tmp/work/a b" });
+});
+
+test("machines come from Herdr's layouts and herdr-core, without temporary sandboxes", () => {
+  const groups = groupMachines(
+    [
+      { name: null, layout: "ready" },
+      { name: "loading", layout: "loading" },
+      { name: "downloading", layout: "loading" },
+      { name: "off", layout: "unavailable" },
+      { name: "stale", layout: "ready" },
+      { name: "temp", layout: "ready", temporary: true },
+    ],
+    [
+      { name: "d9l", state: "connected" },
+      { name: "loading", state: "connected" },
+      { name: "downloading", state: "unreachable" },
+      { name: "off", state: "unreachable" },
+      { name: "stale", state: "unreachable" },
+      { name: "away", state: "unreachable" },
+      { name: "sandbox", state: "connected", temporary: true },
+    ],
+  );
+  assert.deepEqual(groups.machines.sort(), ["d9l", "loading", "stale"]);
+  assert.deepEqual(groups.unavailable.sort(), ["away", "downloading", "off"]);
 });
 
 test("typed shortcuts go home, to a root, to a Windows drive or to another machine", () => {

@@ -360,6 +360,33 @@ export function backspaceAction({ folder, query }) {
   return { kind: "parent", folder: parent };
 }
 
+// Which machines the picker accepts as shortcuts: Herdr's own layout entries plus the machines herdr-core knows from
+// `hc machine ls`, since a connected machine can be absent from `machines()` until its layout has loaded. Temporary
+// agent sandboxes are left out. A machine still loading its layout is switchable rather than refused.
+export function groupMachines(herdr = [], core = []) {
+  const layout = new Map();
+  for (const machine of herdr ?? []) {
+    if (!machine?.name || machine.temporary) continue;
+    layout.set(machine.name, machine.layout);
+  }
+  const ready = new Set(), unavailable = new Set();
+  for (const [name, state] of layout) {
+    if (state === "unavailable") unavailable.add(name);
+    else ready.add(name);
+  }
+  for (const machine of core ?? []) {
+    if (!machine?.name || machine.temporary) continue;
+    if (machine.state === "connected") {
+      unavailable.delete(machine.name);
+      ready.add(machine.name);
+    } else if (layout.get(machine.name) !== "ready") {
+      ready.delete(machine.name);
+      unavailable.add(machine.name);
+    }
+  }
+  return { machines: [...ready], unavailable: [...unavailable] };
+}
+
 export function machineShortcut(name, { machines = [], unavailable = [] } = {}) {
   const value = String(name ?? "");
   if (!value) return null;

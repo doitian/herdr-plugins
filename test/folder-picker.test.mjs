@@ -11,7 +11,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, listDirs, machineGroups, open } = {}) {
+function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, switchStartOn, listDirs, machineGroups, refreshMachines, open } = {}) {
   const notes = [];
   const opened = [];
   const inputs = [];
@@ -22,8 +22,10 @@ function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, list
       ? { home: `/home/${m}`, appHome: `/home/${m}/.config/herdr-app`, windows: false }
       : { home, appHome: `${home}/.config/herdr-app`, windows: false }),
     startOn: startOn ?? (async (m) => m ? `/home/${m}/codebase` : "/home/me/work"),
+    switchStartOn,
     listDirs: listDirs ?? (async (_m, folder) => ({ path: folder, names: [] })),
     machineGroups: machineGroups ?? (() => ({ machines: [], unavailable: [] })),
+    refreshMachines,
     notify: (note) => notes.push(note),
     open: open ?? ((...args) => opened.push(args)),
     focus: () => {},
@@ -277,5 +279,92 @@ test("typing a Windows drive letter with no readable drive doesn't switch machin
   assert.equal(picker.folder, "/srv/z");
   assert.deepEqual(picker.children, ["z-child"]);
   assert.equal(picker.switching, null);
+  assert.deepEqual(notes, []);
+});
+
+test("a machine switch uses this computer's start setting, not the target machine's own", async () => {
+  const { picker } = makePicker({
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "box"
+      ? { home: "/home/box", appHome: "/home/box/.config/herdr-app", windows: false }
+      : { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false },
+    startOn: async (m) => m === "box" ? "/srv/box-own-start" : "/home/me/work",
+    switchStartOn: async () => "$HOME/codebase",
+    listDirs: async (m, folder) => ({ path: folder, names: [] }),
+  });
+  await picker.start();
+  assert.equal(picker.folder, "/home/me/work");
+  await picker.submit("box:");
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.folder, "/home/box/codebase");
+  assert.equal(picker.error, "");
+});
+
+test("a machine known only to herdr-core is found after refreshing machines on Enter", async () => {
+  let core = [];
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: core, unavailable: [] }),
+    refreshMachines: async () => {
+      core = ["d9l"];
+      return core;
+    },
+    hostDirs: async (m) => m === "d9l"
+      ? { home: "/home/d9l", appHome: "/home/d9l/.config/herdr-app", windows: false }
+      : { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true },
+    startOn: async (m) => m === "d9l" ? "/srv/d9l" : "$HOME/work",
+    listDirs: async (m, folder) => ({ path: m === "d9l" ? "/srv/d9l" : folder, names: m === "d9l" ? ["d9l-child"] : ["child"] }),
+  });
+  await picker.start();
+  assert.equal(picker.machine, null);
+  await picker.submit("d9l:");
+  assert.equal(picker.machine, "d9l");
+  assert.equal(picker.folder, "/srv/d9l");
+  assert.deepEqual(picker.children, ["d9l-child"]);
+  assert.equal(picker.switching, null);
+  assert.deepEqual(notes, []);
+});
+
+test("a pending machine lookup is dropped when the input changes or the picker closes", async () => {
+  const pending = deferred();
+  let group = { machines: [], unavailable: [] };
+  const { picker } = makePicker({
+    machineGroups: () => group,
+    refreshMachines: async () => { await pending.promise; group = { machines: ["d9l"], unavailable: [] }; return group; },
+    hostDirs: async (m) => m === "d9l"
+      ? { home: "/home/d9l", appHome: "/home/d9l/.config/herdr-app", windows: false }
+      : { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true },
+    startOn: async (m) => m === "d9l" ? "/srv/d9l" : "$HOME/work",
+    listDirs: async (m, folder) => ({ path: folder, names: [] }),
+  });
+  await picker.start();
+  const task = picker.submit("d9l:");
+  assert.ok(task);
+  picker.change("d9l");
+  pending.resolve();
+  await task;
+  assert.equal(picker.machine, null);
+  assert.equal(picker.switching, null);
+
+  const again = picker.submit("d9l:");
+  picker.close();
+  await again;
+  assert.equal(picker.machine, null);
+});
+
+test("an unavailable machine is looked up again before it is refused", async () => {
+  let group = { machines: [], unavailable: ["d9l"] };
+  const { picker, notes } = makePicker({
+    machineGroups: () => group,
+    refreshMachines: async () => { group = { machines: ["d9l"], unavailable: [] }; return group; },
+    hostDirs: async (m) => m === "d9l"
+      ? { home: "/home/d9l", appHome: "/home/d9l/.config/herdr-app", windows: false }
+      : { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false },
+    startOn: async (m) => m === "d9l" ? "/srv/d9l" : "/home/me/work",
+    listDirs: async (m, folder) => ({ path: folder, names: [] }),
+  });
+  await picker.start();
+  await picker.submit("d9l:");
+  assert.equal(picker.machine, "d9l");
+  assert.equal(picker.folder, "/srv/d9l");
   assert.deepEqual(notes, []);
 });
