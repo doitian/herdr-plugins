@@ -6,7 +6,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings, notify, appHome, readTextFile, writeTextFile } from "herdr";
+import { theme, spaces, panes, terminals, knownAgents, run, exec, openOverlay, closeOverlay, props, shared, setShared, focused, window as appWindow, settings, notify, appHome, readTextFile, writeTextFile, checking } from "herdr";
 import { APPS, menuRows, menuAction, launchArgv } from "./apps.js";
 import { ICON, PLANNOTATOR, UNSET, plannotatorLaunch, onHost, terminalAt, reviewAddress, tabHolding } from "./plannotator.js";
 import { setupArgv } from "./setup.js";
@@ -47,11 +47,16 @@ export default class NewMenu extends View {
     // opening and before the menu takes the keyboard, since the command runs in a new tab whose own terminal is
     // another one. Named as the machine that tab starts on knows it.
     this.terminal = onHost(terminalAt(focused()), machine);
+    // Whether hc-bot is installed on the space's host: its bot picker row is offered only where there is something
+    // to list.
+    this.hasBots = false;
     // This computer's shell is PowerShell on Windows outside WSL; a remote one is asked below.
     this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
     this.handle.focus();
     spawn(cx, async (cx) => {
+      const bots = checking() ? Promise.resolve(false)
+        : exec("hc-bot", ["--version"], { on: machine ?? null, timeout: 10_000 }).then((r) => r.code === 0, () => false);
       try {
         this.known = await knownAgents({ on: machine });
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.known });
@@ -61,6 +66,7 @@ export default class NewMenu extends View {
         this.windows = r?.code === 0 && !/^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/.test(r.stdout.trim());
         setShared(OS, { ...shared(OS), [machine]: this.windows });
       }
+      this.hasBots = await bots;
       cx.notify();
     });
   }
@@ -146,6 +152,11 @@ export default class NewMenu extends View {
         if (action.app !== undefined) return start(apps[action.app].run);
         if (action.agent !== undefined) return start(agents[action.agent].run);
         if (action.plannotator) return launch(action.plannotator, cx);
+        if (action.bots) {
+          if (!this.hasBots) return;
+          closeOverlay(props().overlay);
+          return run("mod.open", { name: "cc-bots" });
+        }
         if (action.worktree) return worktree(action.worktree, cx);
         if (action.space) { closeOverlay(props().overlay); return run("space.new"); }
         return terminal();
@@ -154,6 +165,10 @@ export default class NewMenu extends View {
       .when(apps.length > 0, (el) => el
         .child(heading("APPS"))
         .children(apps.map((a) => this.row(a.key, glyph(a), a.name, APPS[a.key].letter, () => start(a.run)))))
+      .when(this.hasBots, (el) => el
+        .child(heading("BOTS"))
+        .child(this.row("bots", svg("icons/agent.svg").size(14).text_color(t.foreground), "Bots", "b",
+          () => { closeOverlay(props().overlay); run("mod.open", { name: "cc-bots" }); })))
       .when(agents.length > 0, (el) => el
         .child(heading("START AN AGENT"))
         .children(agents.map((a, i) => this.row(a.key, glyph(a), a.name, i < 9 ? String(i + 1) : "", () => start(a.run)))))

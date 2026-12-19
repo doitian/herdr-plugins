@@ -59,6 +59,8 @@ test("digits pick agents, only as many as are shown", () => {
 });
 
 test("the menu's own keys, and the ones it ignores", () => {
+  assert.deepEqual(menuAction("b", [], 0), { bots: true });
+  assert.deepEqual(menuAction("B", [], 0), { bots: true });
   assert.deepEqual(menuAction("enter", [], 0), { terminal: true });
   assert.deepEqual(menuAction("return", [], 0), { terminal: true });
   assert.deepEqual(menuAction("n", [], 0), { space: true });
@@ -143,7 +145,8 @@ test("letters must be one per app and not the menu's own keys", () => {
   assert.doesNotThrow(() => checkLetters());
   assert.throws(() => checkLetters({ one: { letter: "x" }, two: { letter: "x" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: { letter: "n" } }), /needs a letter/);
-  // The plannotator entries' letters are taken too.
+  // The plannotator entries' letters and the bot picker's are taken too.
+  assert.throws(() => checkLetters({ one: { letter: "b" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: { letter: "r" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: { letter: "A" } }), /needs a letter/);
   assert.throws(() => checkLetters({ one: {} }), /needs a letter/);
