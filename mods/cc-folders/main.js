@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking } from "herdr";
-import { DEFAULT_START, LIST_JS, LIST_SH, LIST_PS, backspaceAction, displayPath, enterAction, expandStart, joinFolder, matchFolders, openFolderAction, startFromText, targetMachine } from "./folders.js";
+import { DEFAULT_START, LIST_JS, LIST_SH, backspaceAction, displayPath, enterAction, joinFolder, matchFolders, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, startPath, targetMachine } from "./folders.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
@@ -51,23 +51,28 @@ async function startOn(machine, info) {
   return DEFAULT_START;
 }
 
-// Immediate subdirectories of `folder` on `machine`, as names. Node is asked first, so paths and names with spaces or
-// newlines survive on every OS; sh and PowerShell are the fallbacks for a machine without Node. A fallback that
-// cannot read the folder exits non-zero rather than reporting an empty one.
+// The resolved folder and its immediate subdirectories on `machine`. Node is asked first, so paths and names with
+// spaces or newlines survive on every OS and a symlinked path resolves on the target filesystem; sh and PowerShell are
+// the fallbacks for a machine without Node. A fallback that cannot resolve/read the folder exits non-zero rather than
+// reporting an empty one.
 async function listDirs(machine, folder) {
   const on = machine ?? null;
   const failed = (error) => ({ error, code: 1, stdout: "", stderr: String(error?.message ?? error ?? "") });
   const node = await exec("node", ["-e", LIST_JS, folder], { on, timeout: 20_000 }).catch(failed);
   if (!node.error && node.code === 0) {
-    try {
-      const names = JSON.parse(node.stdout || "[]");
-      if (Array.isArray(names)) return names.filter((name) => typeof name === "string" && name);
-    } catch { /* try the shell fallbacks */ }
+    const result = parseNodeList(node.stdout);
+    if (result) return result;
   }
   const sh = await exec("sh", ["-c", LIST_SH, "sh", folder], { on, timeout: 20_000 }).catch(failed);
-  if (!sh.error && sh.code === 0) return sh.stdout.split("\0").filter(Boolean);
-  const ps = await exec("powershell.exe", ["-NoProfile", "-Command", LIST_PS], { cwd: folder, on, timeout: 20_000 }).catch(failed);
-  if (!ps.error && ps.code === 0) return ps.stdout.split(/\r?\n/).filter(Boolean);
+  if (!sh.error && sh.code === 0) {
+    const result = parseShList(sh.stdout);
+    if (result) return result;
+  }
+  const ps = await exec("powershell.exe", ["-NoProfile", "-Command", powershellListCommand(folder)], { on, timeout: 20_000 }).catch(failed);
+  if (!ps.error && ps.code === 0) {
+    const result = parsePsList(ps.stdout);
+    if (result) return result;
+  }
   const why = [node.error?.message, node.stderr, sh.error?.message, sh.stderr, ps.error?.message, ps.stderr, "Couldn't read this folder"]
     .map((line) => String(line ?? "").trim()).find(Boolean);
   throw new Error(why.split("\n")[0]);
@@ -136,7 +141,7 @@ export default class Folders extends View {
     }
     this.home = info.home;
     const value = await startOn(this.machine, info);
-    this.folder = expandStart(value, info.home);
+    this.folder = startPath(value, info.home);
     await this.load(cx);
   }
 
@@ -149,11 +154,13 @@ export default class Folders extends View {
     this.error = "";
     cx.notify();
     try {
-      const names = await listDirs(this.machine, folder);
+      const result = await listDirs(this.machine, folder);
       if (seq !== this.seq) return;
-      this.children = names;
+      this.folder = result.path;
+      this.children = result.names;
     } catch (error) {
       if (seq !== this.seq) return;
+      this.folder = folder;
       this.children = [];
       this.error = String(error?.message ?? error).split("\n")[0].slice(0, 200);
     }

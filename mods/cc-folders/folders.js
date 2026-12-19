@@ -6,12 +6,90 @@ export const FOLDER_ACTION = "mod.open:cc-folders";
 export const folderKey = (platform) => (platform === "darwin" ? "cmd-shift-g" : "alt-shift-g");
 export const HOME_TOKEN = /^(~|\$HOME|\$\{HOME\}|%USERPROFILE%)(.*)$/i;
 
-// The scripts that list a folder's immediate subdirectories: Node where it is there, for any OS and any name; sh
-// and PowerShell as fallbacks. The folder is always data: an argument or the process folder, never part of the
-// script. Both fallbacks fail rather than report an empty folder they couldn't read.
-export const LIST_JS = 'const fs=require("fs"),p=require("path");try{const d=process.argv[1],n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(p.join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify(n))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}';
-export const LIST_SH = 'if [ ! -d "$1" ] || [ ! -r "$1" ] || [ ! -x "$1" ]; then printf "not a readable folder: %s\\n" "$1" >&2; exit 1; fi; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -d "$p" ] || continue; b=${p##*/}; printf "%s\\0" "$b"; done';
-export const LIST_PS = "$ErrorActionPreference='Stop'; try { Get-ChildItem -Force -Directory | ForEach-Object { $_.Name } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+// The scripts that resolve a folder on the target filesystem and list its immediate subdirectories: Node where it is
+// there, for any OS and any name; sh and PowerShell as fallbacks. The folder is always data (an argument, or base64
+// text inside PowerShell), never executable source. Each returns the resolved folder path with the names, so a
+// configured ../.. is walked by that filesystem rather than collapsed lexically.
+export const LIST_JS = 'const fs=require("fs"),p=require("path");try{const d=fs.realpathSync(process.argv[1]),n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(p.join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}';
+export const LIST_SH = 'd=$(CDPATH= cd -P "$1" 2>/dev/null && pwd -P) || { printf "not a readable folder: %s\\n" "$1" >&2; exit 1; }; if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ]; then printf "not a readable folder: %s\\n" "$1" >&2; exit 1; fi; printf "%s\\0" "$d"; for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do [ -d "$p" ] || continue; b=${p##*/}; printf "%s\\0" "$b"; done';
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function utf8Bytes(text) {
+  const bytes = [];
+  for (const ch of String(text ?? "")) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x80) bytes.push(cp);
+    else if (cp < 0x800) bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    else if (cp < 0x10000) bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    else bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+  }
+  return bytes;
+}
+export function base64Utf8(text) {
+  const bytes = utf8Bytes(text);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += B64[a >> 2] + B64[((a & 3) << 4) | (b >> 4)]
+      + (i + 1 < bytes.length ? B64[((b & 15) << 2) | (c >> 6)] : "=")
+      + (i + 2 < bytes.length ? B64[c & 63] : "=");
+  }
+  return out;
+}
+export function fromBase64Utf8(text) {
+  const bytes = [];
+  let buffer = 0, bits = 0;
+  for (const ch of String(text ?? "")) {
+    if (ch === "=") break;
+    const v = B64.indexOf(ch);
+    if (v < 0) continue;
+    buffer = (buffer << 6) | v;
+    bits += 6;
+    if (bits >= 8) { bits -= 8; bytes.push((buffer >> bits) & 255); }
+  }
+  let out = "";
+  for (let i = 0; i < bytes.length;) {
+    const b = bytes[i++];
+    let cp;
+    if (b < 0x80) cp = b;
+    else if ((b & 0xe0) === 0xc0) cp = ((b & 0x1f) << 6) | (bytes[i++] & 0x3f);
+    else if ((b & 0xf0) === 0xe0) cp = ((b & 0x0f) << 12) | ((bytes[i++] & 0x3f) << 6) | (bytes[i++] & 0x3f);
+    else cp = ((b & 0x07) << 18) | ((bytes[i++] & 0x3f) << 12) | ((bytes[i++] & 0x3f) << 6) | (bytes[i++] & 0x3f);
+    out += String.fromCodePoint(cp);
+  }
+  return out;
+}
+
+export function powershellListCommand(folder) {
+  const encoded = base64Utf8(folder);
+  return "$ErrorActionPreference='Stop'; try { "
+    + `$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')); `
+    + "$d=(Resolve-Path -LiteralPath $p).Path; "
+    + "if (-not (Test-Path -LiteralPath $d -PathType Container)) { throw 'not a folder' }; "
+    + "$o=[Text.Encoding]::UTF8; "
+    + "[Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($d))); "
+    + "Get-ChildItem -LiteralPath $d -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } "
+    + "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+}
+
+export function parseNodeList(stdout) {
+  try {
+    const data = JSON.parse(stdout ?? "");
+    if (!data || typeof data.path !== "string" || !Array.isArray(data.names)) return null;
+    return { path: data.path, names: data.names.filter((name) => typeof name === "string" && name) };
+  } catch { return null; }
+}
+export function parseShList(stdout) {
+  const parts = String(stdout ?? "").split("\0");
+  const path = parts.shift() ?? "";
+  return path ? { path, names: parts.filter(Boolean) } : null;
+}
+export function parsePsList(stdout) {
+  const lines = String(stdout ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  const path = fromBase64Utf8(lines[0]);
+  return path ? { path, names: lines.slice(1).map(fromBase64Utf8).filter(Boolean) } : null;
+}
 
 // Windows paths are a drive letter or a UNC share; everything else is a POSIX path, where a backslash is an ordinary
 // filename character.
@@ -23,9 +101,21 @@ export function sepOf(path) {
   return /^[A-Za-z]:\//.test(s) || (!s.includes("\\") && s.includes("/")) ? "/" : "\\";
 }
 
-// A path with its "." and ".." components resolved lexically on the target filesystem, without requiring the
-// intermediate folders to exist. POSIX paths split only at "/", so a backslash stays part of a name; Windows paths
-// split at both separators and stop at the drive root or UNC share root.
+function trimTrailing(path) {
+  const s = String(path ?? "");
+  if (!s) return "";
+  if (isWindowsPath(s)) {
+    let out = s;
+    while (out.length > 3 && /[\\/]$/.test(out)) out = out.slice(0, -1);
+    return out;
+  }
+  let out = s;
+  while (out.length > 1 && out.endsWith("/")) out = out.slice(0, -1);
+  return out;
+}
+
+// A path with its "." and ".." components resolved lexically, without requiring the folders to exist. Only for
+// comparing paths and for showing; the configured start is resolved on the target filesystem by the listing backend.
 export function normalizePath(path) {
   const raw = String(path ?? "");
   if (!raw) return "";
@@ -84,8 +174,10 @@ export function joinFolder(parent, child) {
   return cleanPath(joined);
 }
 
-export function parentFolder(folder) {
-  const s = cleanPath(folder);
+// The parent of a path as written, without resolving "." or ".." or symlinks, so an unresolved start can walk back
+// component by component and let the target filesystem resolve each step.
+export function parentRaw(folder) {
+  const s = trimTrailing(folder);
   if (!s) return s;
   if (!isWindowsPath(s)) {
     if (s === "/") return s;
@@ -101,6 +193,10 @@ export function parentFolder(folder) {
   if (at < floor) return s.slice(0, floor);
   if (at === 2 && /^[A-Za-z]:/.test(s)) return s.slice(0, 3);
   return s.slice(0, at);
+}
+
+export function parentFolder(folder) {
+  return parentRaw(cleanPath(folder));
 }
 
 export function samePath(a, b) {
@@ -127,22 +223,36 @@ export function startFromText(text) {
   } catch { return null; }
 }
 
-export function expandStart(value, home) {
+function joinRaw(base, rest) {
+  if (!rest) return base;
+  if (!base) return rest;
+  if (!isWindowsPath(base) && base === "/") return `/${rest.replace(/^\/+/, "")}`;
+  return /[\\/]$/.test(base) ? `${base}${rest}` : `${base}${sepOf(base)}${rest}`;
+}
+
+// The configured start as an absolute path with its "." and ".." components left in place for the target filesystem
+// to resolve (so ".." after a symlink follows the real directory, not a lexical shortcut).
+export function startPath(value, home) {
   const raw = typeof value === "string" && value.trim() ? value.trim() : DEFAULT_START;
-  const userHome = cleanPath(home);
-  if (!userHome) return cleanPath(raw);
+  const userHome = trimTrailing(home);
+  if (!userHome) return raw;
   const windowsHome = isWindowsPath(userHome);
-  const fromHome = (rest) => (windowsHome ? rest.split(/[\\/]+/) : rest.split("/")).filter(Boolean)
-    .reduce((at, part) => joinFolder(at, part), userHome);
   const token = HOME_TOKEN.exec(raw);
-  if (token) return fromHome(token[2]);
-  if (raw.startsWith("/") || isWindowsPath(raw)) return cleanPath(raw);
-  return fromHome(raw);
+  if (token) {
+    const rest = token[2].replace(windowsHome ? /^[\\/]+/ : /^\/+/, "");
+    return trimTrailing(rest ? joinRaw(userHome, rest) : userHome);
+  }
+  if (raw.startsWith("/") || isWindowsPath(raw)) return trimTrailing(raw);
+  return trimTrailing(joinRaw(userHome, raw));
+}
+
+export function expandStart(value, home) {
+  return normalizePath(startPath(value, home));
 }
 
 export function displayPath(folder, home) {
-  const f = cleanPath(folder);
-  const h = cleanPath(home);
+  const f = trimTrailing(folder);
+  const h = trimTrailing(home);
   if (h && isWindowsPath(h)) {
     const ff = f.replace(/\\/g, "/"), hh = h.replace(/\\/g, "/");
     if (ff === hh) return "~";
@@ -219,12 +329,12 @@ export function enterAction({ folder, query, matches, at = 0, loading = false, e
   return { kind: "descend", name: list[Math.min(Math.max(0, at), list.length - 1)] };
 }
 
-// What Backspace does: in an empty input it goes to the parent folder (nothing at the root); with text it is the input's
-// own native backward-delete.
+// What Backspace does: in an empty input it goes to the parent folder as written (nothing at the root); with text it is
+// the input's own native backward-delete.
 export function backspaceAction({ folder, query }) {
   if (query !== "") return { kind: "native" };
   if (!folder) return null;
-  const parent = parentFolder(folder);
-  if (!parent || samePath(parent, folder)) return null;
+  const parent = parentRaw(folder);
+  if (!parent || parent === folder) return null;
   return { kind: "parent", folder: parent };
 }

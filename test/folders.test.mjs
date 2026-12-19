@@ -4,9 +4,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, LIST_PS, backspaceAction, cleanPath, displayPath, enterAction, expandStart, findOpenSpace, folderKey, joinFolder, matchFolders, openFolderAction, parentFolder, samePath, startFromText, startOf, targetMachine } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, startFromText, startOf, startPath, targetMachine } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { POSIX, appHome, install, read, uninstall } from "./install-home.mjs";
@@ -93,43 +93,94 @@ test("the folder listers return subfolders with spaces, quotes, $, backticks and
   try {
     for (const name of names) mkdirSync(join(dir, name));
     symlinkSync(join(dir, "one"), join(dir, "linked"));
-    const node = JSON.parse(execFileSync(process.execPath, ["-e", LIST_JS, dir], { encoding: "utf8" }));
-    assert.deepEqual(node.sort(), [...names, "linked"].sort());
+    const node = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, dir], { encoding: "utf8" }));
+    assert.ok(node);
+    assert.equal(node.path, realpathSync(dir));
+    assert.deepEqual(node.names.sort(), [...names, "linked"].sort());
     const missingNode = spawnSync(process.execPath, ["-e", LIST_JS, join(dir, "missing")], { encoding: "utf8" });
     assert.notEqual(missingNode.status, 0);
     if (process.platform !== "win32") {
       const runSh = (where) => spawnSync("sh", ["-c", LIST_SH, "sh", where], { encoding: "utf8" });
-      const sh = execFileSync("sh", ["-c", LIST_SH, "sh", dir], { encoding: "utf8" }).split("\0").filter(Boolean);
-      assert.deepEqual(sh.sort(), [...names, "linked"].sort());
+      const sh = parseShList(execFileSync("sh", ["-c", LIST_SH, "sh", dir], { encoding: "utf8" }));
+      assert.ok(sh);
+      assert.equal(sh.path, realpathSync(dir));
+      assert.deepEqual(sh.names.sort(), [...names, "linked"].sort());
       const empty = mkdtempSync(join(tmpdir(), "cc-folders-empty-"));
       try {
         const ok = runSh(empty);
         assert.equal(ok.status, 0);
-        assert.equal(ok.stdout, "");
+        assert.deepEqual(parseShList(ok.stdout), { path: realpathSync(empty), names: [] });
         const missing = runSh(join(empty, "missing"));
         assert.notEqual(missing.status, 0);
         assert.match(missing.stderr, /not a readable folder/);
       } finally { rmSync(empty, { recursive: true, force: true }); }
     }
+    assert.equal(fromBase64Utf8(base64Utf8("it's \u2019 \u9879\u76ee")), "it's \u2019 \u9879\u76ee");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("listing resolves .. after a symlink on the target filesystem and keeps an unresolved path walkable", { skip: process.platform === "win32" }, () => {
+  const base = mkdtempSync(join(tmpdir(), "cc-folders-symlink-"));
+  const home = join(base, "home"), team = join(base, "team"), project = join(team, "project"), codebase = join(team, "codebase");
+  try {
+    mkdirSync(home);
+    mkdirSync(project, { recursive: true });
+    mkdirSync(join(codebase, "child"), { recursive: true });
+    mkdirSync(join(home, "codebase"));
+    symlinkSync(project, join(home, "link"));
+    const raw = startPath("link/../codebase", home);
+    assert.equal(raw, `${home}/link/../codebase`);
+    // Lexical collapsing would choose the wrong folder; the backend resolves through the symlink on the target.
+    assert.equal(expandStart("link/../codebase", home), `${home}/codebase`);
+    const node = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, raw], { encoding: "utf8" }));
+    assert.ok(node);
+    assert.equal(node.path, realpathSync(codebase));
+    assert.deepEqual(node.names, ["child"]);
+    const sh = parseShList(execFileSync("sh", ["-c", LIST_SH, "sh", raw], { encoding: "utf8" }));
+    assert.ok(sh);
+    assert.equal(sh.path, realpathSync(codebase));
+    assert.deepEqual(sh.names, ["child"]);
+    // Focus uses the resolved folder, not the lexically collapsed folder that also exists.
+    const spaces = [
+      { id: "wrong", machine: null, active: true, folder: join(home, "codebase"), tabs: [] },
+      { id: "right", machine: null, active: false, folder: realpathSync(codebase), tabs: [] },
+    ];
+    assert.deepEqual(openFolderAction(spaces, [], node.path, null), ["space.select", { id: "right" }]);
+    // A missing component fails resolution; Backspace keeps the uncollapsed parent so the next attempt resolves it.
+    const missing = startPath("link/../missing", home);
+    assert.notEqual(spawnSync(process.execPath, ["-e", LIST_JS, missing], { encoding: "utf8" }).status, 0);
+    assert.equal(parentRaw(missing), `${home}/link/..`);
+    assert.deepEqual(backspaceAction({ folder: missing, query: "" }), { kind: "parent", folder: `${home}/link/..` });
+    const recovered = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, `${home}/link/..`], { encoding: "utf8" }));
+    assert.equal(recovered.path, realpathSync(team));
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 const POWERSHELL = ["powershell.exe", "powershell", "pwsh"].find((name) => spawnSync(name, ["-NoProfile", "-Command", "exit 0"], { stdio: "ignore" }).status === 0);
-test("the PowerShell lister takes the folder as its working directory, so smart apostrophes are data", { skip: POWERSHELL ? false : "needs PowerShell" }, () => {
+test("the PowerShell lister resolves and lists data paths, including smart apostrophes", { skip: POWERSHELL ? false : "needs PowerShell" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-folders-ps-"));
   try {
     const names = ["plain", "it's", "it\u2019s", "two words"];
     for (const name of names) mkdirSync(join(dir, name));
-    const run = (where) => spawnSync(POWERSHELL, ["-NoProfile", "-Command", LIST_PS], { cwd: where, encoding: "utf8" });
+    const run = (where) => spawnSync(POWERSHELL, ["-NoProfile", "-Command", powershellListCommand(where)], { encoding: "utf8" });
     const out = run(dir);
     assert.equal(out.status, 0, out.stderr);
-    assert.deepEqual(out.stdout.split(/\r?\n/).filter(Boolean).sort(), [...names].sort());
+    const parsed = parsePsList(out.stdout);
+    assert.ok(parsed);
+    assert.equal(samePath(parsed.path, dir), true);
+    assert.deepEqual(parsed.names.sort(), [...names].sort());
     const empty = join(dir, "empty");
     mkdirSync(empty);
     const emptyOut = run(empty);
     assert.equal(emptyOut.status, 0, emptyOut.stderr);
-    assert.equal(emptyOut.stdout.trim(), "");
+    const emptyParsed = parsePsList(emptyOut.stdout);
+    assert.ok(emptyParsed);
+    assert.equal(samePath(emptyParsed.path, empty), true);
+    assert.deepEqual(emptyParsed.names, []);
     assert.notEqual(run(join(dir, "missing")).status, 0);
+    const cmd = powershellListCommand("C:\\a'b \u2019 $x");
+    assert.match(cmd, /FromBase64String\('[A-Za-z0-9+/=]+'\)/);
+    assert.equal(cmd.includes("a'b"), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -188,6 +239,7 @@ test("an opened folder focuses a space already there on the same machine, else m
   assert.equal(findOpenSpace(odd, [], "/tmp/foo", null).id, "plain");
   // A relative start with "." resolves before matching an existing space, so it focuses it instead of duplicating it.
   const home = "/home/me";
+  assert.equal(startPath("./codebase", home), "/home/me/./codebase");
   const start = expandStart("./codebase", home);
   const existing = [{ id: "codebase", machine: null, active: false, folder: "/home/me/codebase", tabs: [] }];
   assert.equal(start, "/home/me/codebase");
