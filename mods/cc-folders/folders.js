@@ -1,6 +1,8 @@
 // Folder picking apart from Herdr: where it starts, how paths move, what the typed text matches, and which space an
 // opened folder belongs to. No Herdr imports, so test/folders.test.mjs runs it under Node.
 
+import { score } from "./fuzzy.js";
+
 export const DEFAULT_START = "$HOME/codebase";
 export const FOLDER_ACTION = "mod.open:cc-folders";
 export const folderKey = (platform) => (platform === "darwin" ? "cmd-shift-g" : "alt-shift-g");
@@ -293,19 +295,22 @@ export function displayPath(folder, home) {
   return f;
 }
 
+// The subfolders `query` keeps, best first: the query's characters have to come in order, anywhere in the name,
+// scored the same way as the tab picker's search (`fuzzy.js`), with an exact or starting name first. A folder name is
+// one string and spaces are part of it, so the query is scored whole rather than split into words. Ties are
+// alphabetical; an empty query lists every subfolder alphabetically.
 export function matchFolders(names, query) {
   const all = [...new Set((names ?? []).filter((name) => typeof name === "string" && name))];
-  const q = String(query ?? "").toLowerCase();
+  const q = String(query ?? "");
   const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
   if (!q) return all.sort(byName);
   const hits = [];
   for (const name of all) {
-    const lower = name.toLowerCase();
-    const at = lower.indexOf(q);
-    if (at < 0) continue;
-    hits.push({ name, rank: at === 0 ? (lower === q ? 0 : 1) : 2, at, length: name.length });
+    const rank = score(q, name);
+    if (rank === null) continue;
+    hits.push({ name, rank });
   }
-  hits.sort((a, b) => a.rank - b.rank || a.at - b.at || a.length - b.length || byName(a.name, b.name));
+  hits.sort((a, b) => b.rank - a.rank || byName(a.name, b.name));
   return hits.map((hit) => hit.name);
 }
 

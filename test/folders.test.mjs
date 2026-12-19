@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
 import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { POSIX, appHome, install, read, uninstall } from "./install-home.mjs";
@@ -80,16 +80,29 @@ test("paths join and walk up on Unix and Windows, stopping at the root", () => {
   assert.equal(displayPath("/tmp/foo\\/bar", "/tmp"), "~/foo\\/bar");
 });
 
-test("subfolders match what is typed, case-insensitively, with starts and exact names first", () => {
+test("subfolders match what is typed fuzzily, case-insensitively, with starts and exact names first", () => {
   const names = ["backend", "my-api", "api-docs", "API", "other", "backend-old"];
   assert.deepEqual(matchFolders(names, ""), ["API", "api-docs", "backend", "backend-old", "my-api", "other"]);
   assert.deepEqual(matchFolders(names, "api"), ["API", "api-docs", "my-api"]);
   assert.deepEqual(matchFolders(names, "back"), ["backend", "backend-old"]);
   assert.deepEqual(matchFolders(names, "zzz"), []);
   assert.deepEqual(matchFolders(["a", "a", ""], ""), ["a"]);
+  // The query's characters have to come in order, anywhere in the name, without finishing a word.
+  const fuzzy = ["backoffice-feature-flag", "my-api", "api-docs", "backend", "API"];
+  assert.deepEqual(matchFolders(fuzzy, "bfc"), ["backoffice-feature-flag"]);
+  assert.deepEqual(matchFolders(fuzzy, "cbf"), []);
+  assert.deepEqual(matchFolders(fuzzy, "API"), ["API", "api-docs", "my-api"]);
+  // A tighter match ranks above a scattered one, and a tie is alphabetical.
+  assert.deepEqual(matchFolders(["a123456789b123456789c", "xabc", "abc"], "abc"), ["abc", "xabc", "a123456789b123456789c"]);
+  assert.deepEqual(matchFolders(["ac", "ab"], "a"), ["ab", "ac"]);
   // A space is a query of its own, not trimmed away.
   assert.deepEqual(matchFolders(["a b", "ab", "a"], " "), ["a b"]);
   assert.deepEqual(matchFolders(["ab"], " "), []);
+});
+
+test("the folder picker carries the same fuzzy matcher as the tab picker", () => {
+  const read = (mod) => readFileSync(new URL(`../mods/${mod}/fuzzy.js`, import.meta.url), "utf8");
+  assert.equal(read("cc-folders"), read("cc-picker"));
 });
 
 test("the folder listers return subfolders with spaces, quotes, $, backticks and (on POSIX) backslashes in their names", () => {

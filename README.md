@@ -264,8 +264,10 @@ hand.
 
 A folder picker for the machine the focused terminal is on (`mods/cc-folders`; also in the command palette as
 **Folders: go to or open a folder** and `herdr-app do mod.open --name cc-folders`). It opens on the current folder
-followed by a text box: type part of a subfolder's name to narrow the list under it, ↑ ↓ to choose, Enter to go into
-the chosen subfolder and make it the current folder, and Enter on an empty box to use the current folder. Backspace in
+followed by a text box: type any part of a subfolder's name to narrow the list under it, fuzzy like Go to… — its
+characters in order, anywhere in the name, without finishing a word, with an exact or starting name first, and the
+best match on Enter — ↑ ↓ to choose, Enter to go into the chosen subfolder and make it the current folder, and Enter
+on an empty box to use the current folder. Backspace in
 an empty box goes up to its parent folder. Esc leaves. Typing `~/`, `/` or `X:` as the whole box goes there at once:
 `~/` to that machine's home, `/` to the filesystem root on Linux and macOS, and `X:` to a drive root on Windows when
 that drive is a readable disk. `<machine>:` switches to another machine Herdr or herdr-core knows (`hc machine ls`)
@@ -996,8 +998,8 @@ stages and parents are merged (`mods/cc-sync/state.js`), of how an install bring
 where it puts the picker's key (`mods/cc-sync/settings.js`, `mods/cc-picker/keys.js`, and `install.mjs` itself against a
 throwaway app home), of the picker's matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), of the bot list, fuzzy
 matching, remote cache and focus
-target (`mods/cc-bots/bots.js`, `fuzzy.js`), and of the folder picker's start path, folder matching and space target
-(`mods/cc-folders/folders.js`). `node scripts/check-syntax.mjs`
+target (`mods/cc-bots/bots.js`, `fuzzy.js`), and of the folder picker's start path, fuzzy folder matching and space
+target (`mods/cc-folders/folders.js`, `fuzzy.js`). `node scripts/check-syntax.mjs`
 checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26

@@ -126,7 +126,7 @@ export default class Folders extends View {
     this.backspaceAt = 0;
     this.scroll = ScrollHandle.new();
     this.inputFocused = true;
-    this.input = InputState.new({ placeholder: "Type part of a subfolder name" });
+    this.input = InputState.new({ placeholder: "Type any part of a subfolder's name" });
     this.picker = new Picker({
       machine: targetMachine(spaces(), focused()),
       home: home(),
