@@ -427,6 +427,15 @@ test("a switch to another platform does not list an incompatible absolute local 
   assert.match(picker.error, /not a readable folder on this machine: C:\/work/);
   assert.deepEqual(listed, []);
   assert.deepEqual(notes, []);
+
+  const up = picker.backspace("");
+  assert.ok(up);
+  await up.task;
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.folder, "/home/box");
+  assert.equal(picker.error, "");
+  assert.deepEqual(picker.children, []);
+  assert.deepEqual(listed, [["box", "/home/box"]]);
 });
 
 test("a configured UNC start with forward slashes still works on a Windows machine", async () => {

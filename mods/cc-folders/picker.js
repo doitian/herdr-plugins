@@ -35,6 +35,7 @@ export class Picker {
     this.loading = true;
     this.error = "";
     this.switching = null;
+    this.incompatibleFolder = "";
     this.closed = false;
     this.startSeq = 0;
     this.switchSeq = 0;
@@ -281,6 +282,7 @@ export class Picker {
     this.folder = result ? result.path : folder;
     this.spelling = folder;
     this.children = result ? result.names : [];
+    this.incompatibleFolder = style ? folder : "";
     this.error = failure ? failureLine(failure) : "";
     this.loading = false;
     this.ready = true;
@@ -315,6 +317,18 @@ export class Picker {
 
   goTo(folder) {
     if (!folder || this.switching) return null;
+    if (this.incompatibleFolder) {
+      const style = folderStyleError(folder, this.home);
+      if (style) {
+        this.folder = folder;
+        this.spelling = folder;
+        this.children = [];
+        this.error = style;
+        this.changed();
+        return null;
+      }
+      this.incompatibleFolder = "";
+    }
     this.folder = folder;
     this.spelling = folder;
     this.clearInput();
@@ -336,6 +350,10 @@ export class Picker {
   backspace(value) {
     this.query = String(value ?? this.query);
     if (this.closed || this.switching) return null;
+    if (this.incompatibleFolder && this.query === "") {
+      this.incompatibleFolder = "";
+      return { kind: "parent", task: this.goTo(this.home) };
+    }
     const action = backspaceAction({ folder: this.folder, query: this.query });
     if (!action) return null;
     if (action.kind === "native") return { kind: "native" };
