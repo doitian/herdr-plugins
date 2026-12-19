@@ -63,6 +63,15 @@ test("the query finds bots by name, machine, state or command", () => {
   assert.deepEqual(visibleBots(bots, "nothing"), []);
 });
 
+test("an exact name still matches when lowercasing a character expands it", () => {
+  const bots = [
+    { name: "İstanbul", machine: null, command: ["pi"], address: null },
+    { name: "other", machine: null, command: ["pi"], address: null },
+  ];
+  assert.deepEqual(visibleBots(bots, "İstanbul").map((b) => b.name), ["İstanbul"]);
+  assert.deepEqual(visibleBots(bots, "i̇stanbul").map((b) => b.name), ["İstanbul"]);
+});
+
 test("the query matches bots fuzzily, best first, every word in any field", () => {
   const bots = [
     { name: "triage-backup", machine: "d7l", command: ["pi"], address: null },
