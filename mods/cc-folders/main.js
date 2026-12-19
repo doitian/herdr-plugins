@@ -5,8 +5,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking, machines, window as appWindow, settings as appSettings } from "herdr";
-import { DEFAULT_START, LIST_JS, LIST_SH, displayPath, isWindowsPath, joinFolder, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, targetMachine, unreachableAnswers, windowsFromUname } from "./folders.js";
+import { spaces, panes, focused, run, exec, hc, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking, machines, window as appWindow, settings as appSettings } from "herdr";
+import { DEFAULT_START, LIST_JS, LIST_SH, displayPath, groupMachines, isWindowsPath, joinFolder, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, targetMachine, unreachableAnswers, windowsFromUname } from "./folders.js";
 import { Picker } from "./picker.js";
 import { guarded } from "./errors.js";
 
@@ -48,14 +48,31 @@ async function hostDirs(machine) {
   return null;
 }
 
+// Machines herdr-core reports from `hc machine ls`, including ones Herdr has no layout for yet, refreshed on demand.
+let coreMachines = [];
+async function refreshCoreMachines() {
+  try {
+    const result = await hc(["machine", "ls", "--json"]);
+    if (result?.code === 0) {
+      const list = JSON.parse(result.stdout).machines;
+      if (Array.isArray(list)) coreMachines = list;
+    }
+  } catch { /* keep the last known list */ }
+  return coreMachines;
+}
+
 function machineGroups() {
-  const ready = [], unavailable = [];
-  for (const m of (machines() ?? [])) {
-    if (!m?.name) continue;
-    if (m.layout === "ready") ready.push(m.name);
-    else unavailable.push(m.name);
-  }
-  return { machines: ready, unavailable };
+  return groupMachines(machines(), coreMachines);
+}
+
+// Switching machines starts from this computer's folders.start (by default the target's ~/codebase), not the target's
+// own command-center.json.
+async function switchStartOn() {
+  try {
+    const own = startFromText(await readTextFile(joinFolder(appHome(), "command-center.json")));
+    if (own !== null) return own;
+  } catch { /* fall back to the default */ }
+  return DEFAULT_START;
 }
 
 // The folder picker's start setting from this computer's file, or from `machine`'s own command-center.json when it
@@ -115,8 +132,10 @@ export default class Folders extends View {
       home: home(),
       hostDirs,
       startOn,
+      switchStartOn,
       listDirs,
       machineGroups: () => machineGroups(),
+      refreshMachines: refreshCoreMachines,
       notify: (note) => notify(note),
       open: (folder, machine, spelling) => {
         const [command, args] = openFolderAction(spaces(), panes(), folder, machine, spelling);
@@ -147,6 +166,7 @@ export default class Folders extends View {
         ]);
       } catch { /* the root key handler still covers an empty box */ }
       cx.timer.after(100, () => { if (!this.picker.closed) this.input.focus(); });
+      spawn(cx, async () => { await refreshCoreMachines(); });
       spawn(cx, async () => { await this.picker.start(); });
     }
   }

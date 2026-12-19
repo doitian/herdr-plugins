@@ -244,6 +244,21 @@ function joinRaw(base, rest) {
 
 // The configured start as an absolute path with its "." and ".." components left in place for the target filesystem
 // to resolve (so ".." after a symlink follows the real directory, not a lexical shortcut).
+const isForwardUnc = (path) => /^\/\/[^/\\]+[/\\][^/\\]+/.test(String(path ?? ""));
+
+// An absolute path written for the other path style cannot be opened on this machine; the listing backends would
+// otherwise resolve it against their own cwd. Returns the folder error, or null when the folder suits the machine.
+// Windows accepts a UNC path written with forward slashes, which is not a POSIX path on a Windows target.
+export function folderStyleError(folder, home) {
+  if (!folder || !home) return null;
+  if (isWindowsPath(home)) {
+    if (isWindowsPath(folder) || isForwardUnc(folder)) return null;
+    return `not a readable folder on this machine: ${folder}`;
+  }
+  if (isWindowsPath(folder)) return `not a readable folder on this machine: ${folder}`;
+  return null;
+}
+
 export function startPath(value, home) {
   const raw = typeof value === "string" && value.trim() ? value.trim() : DEFAULT_START;
   const userHome = trimTrailing(home);
@@ -358,6 +373,33 @@ export function backspaceAction({ folder, query }) {
   const parent = parentRaw(folder);
   if (!parent || parent === folder) return null;
   return { kind: "parent", folder: parent };
+}
+
+// Which machines the picker accepts as shortcuts: Herdr's own layout entries plus the machines herdr-core knows from
+// `hc machine ls`, since a connected machine can be absent from `machines()` until its layout has loaded. Temporary
+// agent sandboxes are left out. A machine still loading its layout is switchable rather than refused.
+export function groupMachines(herdr = [], core = []) {
+  const layout = new Map();
+  for (const machine of herdr ?? []) {
+    if (!machine?.name || machine.temporary) continue;
+    layout.set(machine.name, machine.layout);
+  }
+  const ready = new Set(), unavailable = new Set();
+  for (const [name, state] of layout) {
+    if (state === "unavailable") unavailable.add(name);
+    else ready.add(name);
+  }
+  for (const machine of core ?? []) {
+    if (!machine?.name || machine.temporary) continue;
+    if (machine.state === "connected") {
+      unavailable.delete(machine.name);
+      ready.add(machine.name);
+    } else if (layout.get(machine.name) !== "ready") {
+      ready.delete(machine.name);
+      unavailable.add(machine.name);
+    }
+  }
+  return { machines: [...ready], unavailable: [...unavailable] };
 }
 
 export function machineShortcut(name, { machines = [], unavailable = [] } = {}) {

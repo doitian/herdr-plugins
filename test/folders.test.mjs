@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -303,6 +303,40 @@ test("the popup's Enter and Backspace transitions use the actual input value", (
   query = ""; at = 0;
   assert.deepEqual(enterAction({ folder: "/tmp/work/a b", query, matches: matchFolders(["child"], ""), at: 0 }),
     { kind: "open", folder: "/tmp/work/a b" });
+});
+
+test("machines come from Herdr's layouts and herdr-core, without temporary sandboxes", () => {
+  const groups = groupMachines(
+    [
+      { name: null, layout: "ready" },
+      { name: "loading", layout: "loading" },
+      { name: "downloading", layout: "loading" },
+      { name: "off", layout: "unavailable" },
+      { name: "stale", layout: "ready" },
+      { name: "temp", layout: "ready", temporary: true },
+    ],
+    [
+      { name: "d9l", state: "connected" },
+      { name: "loading", state: "connected" },
+      { name: "downloading", state: "unreachable" },
+      { name: "off", state: "unreachable" },
+      { name: "stale", state: "unreachable" },
+      { name: "away", state: "unreachable" },
+      { name: "sandbox", state: "connected", temporary: true },
+    ],
+  );
+  assert.deepEqual(groups.machines.sort(), ["d9l", "loading", "stale"]);
+  assert.deepEqual(groups.unavailable.sort(), ["away", "downloading", "off"]);
+});
+
+test("an absolute path in the other platform's style is a folder error, not a relative path", () => {
+  assert.equal(folderStyleError("C:/work", "/home/me"), "not a readable folder on this machine: C:/work");
+  assert.equal(folderStyleError("\\\\server\\share\\work", "/home/me"), "not a readable folder on this machine: \\\\server\\share\\work");
+  assert.equal(folderStyleError("/work", "C:\\Users\\me"), "not a readable folder on this machine: /work");
+  assert.equal(folderStyleError("C:\\work", "C:\\Users\\me"), null);
+  assert.equal(folderStyleError("//server/share/work", "C:\\Users\\me"), null);
+  assert.equal(folderStyleError("/work", "/home/me"), null);
+  assert.equal(folderStyleError("", "/home/me"), null);
 });
 
 test("typed shortcuts go home, to a root, to a Windows drive or to another machine", () => {

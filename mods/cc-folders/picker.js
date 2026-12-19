@@ -2,7 +2,7 @@
 // staged machine switches. The view passes the host, listing and UI callbacks in, so test/folder-picker.test.mjs runs
 // these transitions under Node.
 
-import { backspaceAction, descendFolder, enterAction, matchFolders, shortcutAction, startPath } from "./folders.js";
+import { backspaceAction, descendFolder, enterAction, folderStyleError, machineShortcut, matchFolders, shortcutAction, startPath } from "./folders.js";
 
 const failureLine = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 200);
 
@@ -12,8 +12,10 @@ export class Picker {
     home = "",
     hostDirs,
     startOn,
+    switchStartOn = null,
     listDirs,
     machineGroups = () => ({ machines: [], unavailable: [] }),
+    refreshMachines = null,
     notify = () => {},
     open = () => {},
     focus = () => {},
@@ -33,15 +35,19 @@ export class Picker {
     this.loading = true;
     this.error = "";
     this.switching = null;
+    this.incompatibleFolder = "";
     this.closed = false;
     this.startSeq = 0;
     this.switchSeq = 0;
+    this.retrySeq = 0;
     this.loadSeq = 0;
     this.driveSeq = 0;
     this.hostDirs = hostDirs;
     this.startOn = startOn;
+    this.switchStartOn = switchStartOn ?? startOn;
     this.listDirs = listDirs;
     this.machineGroups = machineGroups;
+    this.refreshMachines = refreshMachines;
     this.notify = notify;
     this.open = open;
     this.focus = focus;
@@ -54,6 +60,7 @@ export class Picker {
     this.closed = true;
     this.startSeq++;
     this.switchSeq++;
+    this.retrySeq++;
     this.loadSeq++;
     this.driveSeq++;
   }
@@ -134,6 +141,7 @@ export class Picker {
   change(value) {
     this.query = String(value ?? "");
     this.at = 0;
+    this.retrySeq++;
     this.changed();
     if (this.closed || this.switching) return null;
     const action = shortcutAction({
@@ -149,6 +157,7 @@ export class Picker {
 
   submit(value) {
     this.query = String(value ?? "");
+    this.retrySeq++;
     if (this.closed || this.switching) return null;
     const action = shortcutAction({
       query: this.query,
@@ -157,7 +166,12 @@ export class Picker {
       submit: true,
       ...this.machineGroups(),
     });
-    if (action) return this.runShortcut(action, this.query);
+    if (action) {
+      if (action.kind === "unavailable" && this.refreshMachines && this.query.length > 1 && this.query.endsWith(":")) {
+        return this.retryMachineShortcut(this.query);
+      }
+      return this.runShortcut(action, this.query, true);
+    }
     const enter = enterAction({
       folder: this.folder,
       query: this.query,
@@ -166,7 +180,12 @@ export class Picker {
       loading: this.loading,
       error: this.error,
     });
-    if (!enter) return null;
+    if (!enter) {
+      if (this.refreshMachines && this.query.length > 1 && this.query.endsWith(":")) {
+        return this.retryMachineShortcut(this.query);
+      }
+      return null;
+    }
     if (enter.kind === "open") {
       this.openFolder(enter.folder);
       return null;
@@ -174,14 +193,29 @@ export class Picker {
     return this.descend(enter.name);
   }
 
-  runShortcut(action, query) {
+  async retryMachineShortcut(query) {
+    const token = ++this.retrySeq;
+    await this.refreshMachines().catch(() => null);
+    if (token !== this.retrySeq || this.closed || this.switching || this.query !== query) return null;
+    const action = shortcutAction({
+      query,
+      windows: this.windows,
+      ready: this.ready,
+      submit: true,
+      ...this.machineGroups(),
+    });
+    if (!action) return null;
+    return this.runShortcut(action, query, true);
+  }
+
+  runShortcut(action, query, submit = false) {
     if (action.kind === "home") {
       if (!this.home) return null;
       return this.goTo(this.home);
     }
     if (action.kind === "root") return this.goTo("/");
     if (action.kind === "machine" || action.kind === "unavailable") return this.applyMachine(action);
-    if (action.kind === "drive") return this.tryDrive(action, query);
+    if (action.kind === "drive") return this.tryDrive(action, query, submit);
     return null;
   }
 
@@ -215,7 +249,7 @@ export class Picker {
       this.notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
       return;
     }
-    const value = await this.startOn(machine, info).catch(() => null);
+    const value = await this.switchStartOn(machine, info).catch(() => null);
     if (token !== this.switchSeq || this.closed) return;
     if (value === null) {
       this.switching = null;
@@ -224,12 +258,15 @@ export class Picker {
       return;
     }
     const folder = startPath(value, info.home);
+    const style = folderStyleError(folder, info.home);
     let result = null;
-    let failure = null;
-    try {
-      result = await this.listDirs(machine, folder);
-    } catch (error) {
-      failure = error;
+    let failure = style ? new Error(style) : null;
+    if (!failure) {
+      try {
+        result = await this.listDirs(machine, folder);
+      } catch (error) {
+        failure = error;
+      }
     }
     if (token !== this.switchSeq || this.closed) return;
     if (failure && failure.unreachable) {
@@ -245,6 +282,7 @@ export class Picker {
     this.folder = result ? result.path : folder;
     this.spelling = folder;
     this.children = result ? result.names : [];
+    this.incompatibleFolder = style ? folder : "";
     this.error = failure ? failureLine(failure) : "";
     this.loading = false;
     this.ready = true;
@@ -256,18 +294,41 @@ export class Picker {
     this.changed();
   }
 
-  async tryDrive(action, query) {
+  async tryDrive(action, query, submit = false) {
     const token = ++this.driveSeq;
     const machine = this.machine;
     const result = await this.listDirs(machine, action.folder).catch(() => null);
     if (token !== this.driveSeq || this.closed || this.machine !== machine || this.query !== query || this.switching) return null;
     if (result) return this.goTo(result.path);
-    if (action.fallback) return this.applyMachine(action.fallback);
-    return null;
+    if (!submit) return null;
+    return this.resolveMachine(query.slice(0, -1), () => token === this.driveSeq && this.machine === machine && this.query === query);
+  }
+
+  async resolveMachine(name, guard = () => true) {
+    const known = machineShortcut(name, this.machineGroups());
+    if (known?.kind === "machine") return this.applyMachine(known);
+    if (!this.refreshMachines) return known ? this.applyMachine(known) : null;
+    const token = ++this.retrySeq;
+    await this.refreshMachines().catch(() => null);
+    if (token !== this.retrySeq || this.closed || this.switching || !guard()) return null;
+    const found = machineShortcut(name, this.machineGroups());
+    return found ? this.applyMachine(found) : null;
   }
 
   goTo(folder) {
     if (!folder || this.switching) return null;
+    if (this.incompatibleFolder) {
+      const style = folderStyleError(folder, this.home);
+      if (style) {
+        this.folder = folder;
+        this.spelling = folder;
+        this.children = [];
+        this.error = style;
+        this.changed();
+        return null;
+      }
+      this.incompatibleFolder = "";
+    }
     this.folder = folder;
     this.spelling = folder;
     this.clearInput();
@@ -289,6 +350,10 @@ export class Picker {
   backspace(value) {
     this.query = String(value ?? this.query);
     if (this.closed || this.switching) return null;
+    if (this.incompatibleFolder && this.query === "") {
+      this.incompatibleFolder = "";
+      return { kind: "parent", task: this.goTo(this.home) };
+    }
     const action = backspaceAction({ folder: this.folder, query: this.query });
     if (!action) return null;
     if (action.kind === "native") return { kind: "native" };
