@@ -34,10 +34,11 @@ export function startsWord(text, at) {
 // characters are not all there in that order. An empty pattern matches anything with 0.
 export function score(pattern, text) {
   if (!pattern) return 0;
-  if (!text || pattern.length > text.length) return null;
+  if (!text) return null;
   const want = pattern.toLowerCase();
   const have = text.toLowerCase();
   const n = have.length, m = want.length;
+  if (m > n) return null;
   // row[j]: the best score with the last character of `want` matched so far landing at `have[j]`.
   let row = new Array(n).fill(-Infinity);
   for (let i = 0; i < m; i++) {
