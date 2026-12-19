@@ -269,7 +269,7 @@ an empty box goes up to its parent folder. Esc leaves. Typing `~/`, `/` or `X:` 
 that drive is a readable disk. `<machine>:` switches to another machine Herdr knows and can reach on Enter, starting
 afresh there, so a folder query that starts with that prefix can still be typed. There is no shortcut back to this
 computer; reopen the picker from a terminal here to come back. On Windows a readable drive wins over a machine whose
-name is the same single letter.
+name is the same single letter; when the drive isn't readable, Enter still switches to that machine.
 
 The picker starts at `$HOME/codebase` on that machine, configurable with `folders.start` in `command-center.json`
 (below); a machine with its own `command-center.json` uses that file's. `~` and `$HOME` mean that machine's home, and a

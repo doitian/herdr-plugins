@@ -212,3 +212,70 @@ test("a reachable target with a missing start folder switches and shows that fol
   assert.equal(picker.switching, null);
   assert.deepEqual(notes, []);
 });
+
+test("a failed switch leaves an in-flight startup on the current host alive", async () => {
+  const hostA = deferred();
+  const { picker, notes } = makePicker({
+    machine: "a",
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => {
+      if (m === "a") return hostA.promise;
+      if (m === "box") return null;
+      return { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false };
+    },
+    startOn: async (m) => m === "a" ? "/srv/a" : "/srv/box",
+    listDirs: async (m, folder) => ({ path: folder, names: m === "a" ? ["a-child"] : [] }),
+  });
+  const startTask = picker.start();
+  assert.equal(picker.loading, true);
+  assert.equal(picker.ready, false);
+  await picker.submit("box:");
+  assert.equal(picker.switching, null);
+  assert.equal(picker.machine, "a");
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].title, "box didn't answer");
+  hostA.resolve({ home: "/home/a", appHome: "/home/a/.config/herdr-app", windows: false });
+  await startTask;
+  assert.equal(picker.machine, "a");
+  assert.equal(picker.home, "/home/a");
+  assert.equal(picker.folder, "/srv/a");
+  assert.deepEqual(picker.children, ["a-child"]);
+  assert.equal(picker.loading, false);
+  assert.equal(picker.ready, true);
+  assert.deepEqual(picker.matches(), ["a-child"]);
+});
+
+test("typing a Windows drive letter with no readable drive doesn't switch machines until Enter", async () => {
+  const calls = [];
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: ["z"], unavailable: [] }),
+    hostDirs: async (m) => {
+      calls.push(["hosts", m]);
+      if (!m) return { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true };
+      return { home: "/home/z", appHome: "/home/z/.config/herdr-app", windows: false };
+    },
+    startOn: async (m) => m ? "/srv/z" : "$HOME/work",
+    listDirs: async (m, folder) => {
+      calls.push(["lists", m, folder]);
+      if (folder === "Z:\\") throw new Error("not a readable folder: Z:\\");
+      return { path: m === "z" ? "/srv/z" : folder, names: m === "z" ? ["z-child"] : ["child"] };
+    },
+  });
+  await picker.start();
+  assert.equal(picker.machine, null);
+  assert.equal(picker.windows, true);
+  assert.equal(picker.folder, "C:\\Users\\me\\work");
+  await picker.change("z:");
+  assert.equal(picker.machine, null);
+  assert.equal(picker.switching, null);
+  assert.equal(picker.query, "z:");
+  assert.equal(calls.filter(([kind, who]) => kind === "hosts" && who === "z").length, 0);
+  assert.equal(picker.folder, "C:\\Users\\me\\work");
+  await picker.submit("z:");
+  assert.equal(picker.machine, "z");
+  assert.equal(picker.home, "/home/z");
+  assert.equal(picker.folder, "/srv/z");
+  assert.deepEqual(picker.children, ["z-child"]);
+  assert.equal(picker.switching, null);
+  assert.deepEqual(notes, []);
+});

@@ -35,6 +35,7 @@ export class Picker {
     this.switching = null;
     this.closed = false;
     this.startSeq = 0;
+    this.switchSeq = 0;
     this.loadSeq = 0;
     this.driveSeq = 0;
     this.hostDirs = hostDirs;
@@ -52,6 +53,7 @@ export class Picker {
   close() {
     this.closed = true;
     this.startSeq++;
+    this.switchSeq++;
     this.loadSeq++;
     this.driveSeq++;
   }
@@ -200,13 +202,13 @@ export class Picker {
 
   async switchMachine(machine) {
     if (this.closed) return;
-    const token = ++this.startSeq;
+    const token = ++this.switchSeq;
     this.switching = machine;
     this.clearInput();
     this.driveSeq++;
     this.changed();
     const info = await this.hostDirs(machine).catch(() => null);
-    if (token !== this.startSeq || this.closed) return;
+    if (token !== this.switchSeq || this.closed) return;
     if (!info) {
       this.switching = null;
       this.changed();
@@ -214,7 +216,7 @@ export class Picker {
       return;
     }
     const value = await this.startOn(machine, info).catch(() => null);
-    if (token !== this.startSeq || this.closed) return;
+    if (token !== this.switchSeq || this.closed) return;
     if (value === null) {
       this.switching = null;
       this.changed();
@@ -229,13 +231,14 @@ export class Picker {
     } catch (error) {
       failure = error;
     }
-    if (token !== this.startSeq || this.closed) return;
+    if (token !== this.switchSeq || this.closed) return;
     if (failure && failure.unreachable) {
       this.switching = null;
       this.changed();
       this.notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
       return;
     }
+    this.startSeq++;
     this.machine = machine;
     this.home = info.home;
     this.windows = info.windows;

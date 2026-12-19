@@ -371,14 +371,18 @@ export function machineShortcut(name, { machines = [], unavailable = [] } = {}) 
 // Typed shortcuts in the picker's box: `~/` for that machine's home, `/` for the filesystem root on Linux and
 // macOS, `X:` for a drive root on Windows, and `name:` for another machine Herdr knows. The path shortcuts need the
 // current machine's home and platform; a machine name is matched on Enter so a folder query such as `build:logs` can
-// still be typed. A drive is chosen before a machine of the same one-letter name; its fallback is the machine that
-// name would have chosen when the drive can't be listed.
+// still be typed. A drive is chosen before a machine of the same one-letter name; on Enter its fallback is the
+// machine that name would have chosen when the drive can't be listed.
 export function shortcutAction({ query, windows = false, machines = [], unavailable = [], ready = true, submit = false } = {}) {
   const text = String(query ?? "");
   if (text === "~/") return ready ? { kind: "home" } : null;
   if (text === "/") return ready && !windows ? { kind: "root" } : null;
   if (ready && windows && /^[A-Za-z]:$/.test(text)) {
-    return { kind: "drive", folder: `${text[0].toUpperCase()}:\\`, fallback: machineShortcut(text.slice(0, -1), { machines, unavailable }) };
+    return {
+      kind: "drive",
+      folder: `${text[0].toUpperCase()}:\\`,
+      fallback: submit ? machineShortcut(text.slice(0, -1), { machines, unavailable }) : null,
+    };
   }
   if (submit && text.endsWith(":")) return machineShortcut(text.slice(0, -1), { machines, unavailable });
   return null;

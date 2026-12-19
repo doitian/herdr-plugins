@@ -313,6 +313,8 @@ test("typed shortcuts go home, to a root, to a Windows drive or to another machi
   assert.deepEqual(shortcutAction({ query: "/", machines }), { kind: "root" });
   assert.equal(shortcutAction({ query: "/", windows: true, machines }), null);
   assert.deepEqual(shortcutAction({ query: "c:", windows: true, machines }),
+    { kind: "drive", folder: "C:\\", fallback: null });
+  assert.deepEqual(shortcutAction({ query: "c:", windows: true, machines, submit: true }),
     { kind: "drive", folder: "C:\\", fallback: { kind: "machine", machine: "c" } });
   assert.deepEqual(shortcutAction({ query: "z:", windows: true, machines }), { kind: "drive", folder: "Z:\\", fallback: null });
   assert.equal(shortcutAction({ query: "z:", machines }), null);
