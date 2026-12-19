@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -49,6 +49,22 @@ test("a start folder expands ~ and $HOME on the machine it opens on", () => {
   assert.equal(startPath("$HOME/codebase", "/srv/me\\"), "/srv/me\\/codebase");
   assert.equal(startPath("codebase", "/srv/me\\"), "/srv/me\\/codebase");
   assert.equal(expandStart("$HOME/codebase", "/srv/me\\"), "/srv/me\\/codebase");
+});
+
+test("a typed path ending in a separator names a folder relative to the current one, home or absolute", () => {
+  assert.equal(typedPathFolder("/work", "src/", "/home/me"), "/work/src");
+  assert.equal(typedPathFolder("/work", "src/app/", "/home/me"), "/work/src/app");
+  assert.equal(typedPathFolder("/work", "../other/", "/home/me"), "/work/../other");
+  assert.equal(typedPathFolder("/work", "/srv/code/", "/home/me"), "/srv/code");
+  assert.equal(typedPathFolder("/work", "~/code/", "/home/me"), "/home/me/code");
+  assert.equal(typedPathFolder("/work", "$HOME/code/", "/home/me"), "/home/me/code");
+  assert.equal(typedPathFolder("/work", "src", "/home/me"), null);
+  assert.equal(typedPathFolder("/work", "/", "/home/me"), null);
+  assert.equal(typedPathFolder("/work", "foo/", ""), "/work/foo");
+  assert.equal(typedPathFolder("C:\\Users\\me\\work", "src/", "C:\\Users\\me", true), "C:\\Users\\me\\work\\src");
+  assert.equal(typedPathFolder("C:\\Users\\me\\work", "C:/", "C:\\Users\\me", true), "C:\\");
+  assert.equal(typedPathFolder("C:\\Users\\me\\work", "D:\\code\\", "C:\\Users\\me", true), "D:\\code");
+  assert.equal(typedPathFolder("C:\\Users\\me\\work", "src\\", "C:\\Users\\me", false), null);
 });
 
 test("paths join and walk up on Unix and Windows, stopping at the root", () => {
@@ -283,6 +299,19 @@ test("an opened folder focuses a space already there on the same machine, else m
   ];
   assert.equal(findOpenSpace(odd, [], "/tmp/foo\\", null).id, "slash");
   assert.equal(findOpenSpace(odd, [], "/tmp/foo", null).id, "plain");
+  // An existing space must be on the target machine and at the selected folder, not merely share its name.
+  const named = [
+    { id: "same-name-local", machine: null, name: "code", active: true, folder: "/Users/me/other", tabs: [] },
+    { id: "same-name-remote", machine: "other", name: "code", active: true, folder: "/Users/me/code", tabs: [] },
+    { id: "box-code", machine: "box", name: "code", active: false, folder: "/Users/me/code", tabs: [] },
+  ];
+  assert.equal(findOpenSpace(named, [], "/Users/me/code", null), null);
+  assert.deepEqual(openFolderAction(named, [], "/Users/me/code", null), ["space.new", { folder: "/Users/me/code", machine: "" }]);
+  assert.equal(findOpenSpace(named, [], "/Users/me/code", "box").id, "box-code");
+  // A pane on another machine cannot lend its live folder to a space on the target machine.
+  const remoteOnly = [{ id: "remote-space", machine: "box", name: "code", folder: "/srv/base", tabs: [{ id: "t1" }] }];
+  assert.equal(findOpenSpace(remoteOnly, [{ terminal: "t1", tab: "t1", cwd: "/srv/code" }], "/srv/code", "box"), null);
+  assert.equal(findOpenSpace(remoteOnly, [{ terminal: "box/t1", tab: "t1", cwd: "/srv/code" }], "/srv/code", "box").id, "remote-space");
   // A relative start with "." resolves before matching an existing space, so it focuses it instead of duplicating it.
   const home = "/home/me";
   assert.equal(startPath("./codebase", home), "/home/me/./codebase");

@@ -83,6 +83,62 @@ test("a machine shortcut waits for Enter so a folder query with its prefix can s
   assert.deepEqual(offline.inputs, []);
 });
 
+test("a typed path ending in / goes there immediately when the folder exists", async () => {
+  const listed = [];
+  const { picker, inputs } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      listed.push([m, folder]);
+      if (["/home/me/work", "/home/me/work/src", "/srv/app", "/home/me/code"].includes(folder)) {
+        return { path: folder, names: ["child"] };
+      }
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  await picker.start();
+  await picker.change("src/");
+  assert.equal(picker.folder, "/home/me/work/src");
+  assert.equal(picker.query, "");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.equal(picker.loading, false);
+  assert.equal(picker.error, "");
+  assert.equal(inputs.at(-1), "");
+  await picker.change("/srv/app/");
+  assert.equal(picker.folder, "/srv/app");
+  assert.equal(picker.query, "");
+  await picker.change("~/code/");
+  assert.equal(picker.folder, "/home/me/code");
+  assert.equal(picker.query, "");
+  // A missing typed folder leaves the query and current listing alone.
+  await picker.change("missing/");
+  assert.equal(picker.folder, "/home/me/code");
+  assert.equal(picker.query, "missing/");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.deepEqual(picker.matches(), []);
+  assert.ok(listed.some(([, folder]) => folder === "/home/me/code/missing"));
+});
+
+test("a typed path answer that arrives after the input changed is ignored", async () => {
+  const slow = deferred();
+  const { picker } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      if (folder === "/home/me/work/slow") return slow.promise;
+      return { path: folder, names: ["child"] };
+    },
+  });
+  await picker.start();
+  const task = picker.change("slow/");
+  picker.change("child");
+  slow.resolve({ path: "/home/me/work/slow", names: ["old-child"] });
+  await task;
+  assert.equal(picker.folder, "/home/me/work");
+  assert.equal(picker.query, "child");
+  assert.deepEqual(picker.children, ["child"]);
+});
+
 test("a failed initial host probe still lets a machine shortcut switch on Enter", async () => {
   const { picker, notes } = makePicker({
     machine: "d7l",

@@ -268,7 +268,9 @@ followed by a text box: type any part of a subfolder's name to narrow the list u
 characters in order, anywhere in the name, without finishing a word, with an exact or starting name first, and the
 best match on Enter — ↑ ↓ to choose, Enter to go into the chosen subfolder and make it the current folder, and Enter
 on an empty box to use the current folder. Backspace in
-an empty box goes up to its parent folder. Esc leaves. Typing `~/`, `/` or `X:` as the whole box goes there at once:
+an empty box goes up to its parent folder. Esc leaves. A typed path ending in `/` (such as `src/`, `../other/`,
+`/srv/code/` or `~/code/`; `\` on Windows too) goes straight there as soon as that folder exists, without Enter, so a
+full path can be typed in one go. Typing `~/`, `/` or `X:` as the whole box goes there at once:
 `~/` to that machine's home, `/` to the filesystem root on Linux and macOS, and `X:` to a drive root on Windows when
 that drive is a readable disk. `<machine>:` switches to another machine Herdr or herdr-core knows (`hc machine ls`)
 and can reach on Enter, starting afresh there, so a folder query that starts with that prefix can still be typed. There

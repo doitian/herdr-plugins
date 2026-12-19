@@ -279,6 +279,19 @@ export function expandStart(value, home) {
   return normalizePath(startPath(value, home));
 }
 
+// The folder a typed path names once the text ends with a separator (`/`, or `\` on Windows), or null when it doesn't.
+// Absolute paths and home tokens start from home; anything else is taken from the current folder. Dot segments are left
+// for the target filesystem to resolve, as with the configured start.
+export function typedPathFolder(folder, query, home = "", windows = false) {
+  const text = String(query ?? "");
+  if (!text.endsWith("/") && !(windows && text.endsWith("\\"))) return null;
+  const body = text.slice(0, -1);
+  if (!body) return null;
+  const value = windows && /^[A-Za-z]:$/.test(body) ? `${body[0].toUpperCase()}:\\` : body;
+  if (HOME_TOKEN.test(value) || value.startsWith("/") || isWindowsPath(value)) return startPath(value, home);
+  return folder ? joinRaw(folder, value) : null;
+}
+
 export function displayPath(folder, home) {
   const f = trimTrailing(folder);
   const h = trimTrailing(home);
@@ -331,6 +344,9 @@ export function targetMachine(spaces, focused) {
   return space?.machine ?? null;
 }
 
+// The existing space open on `machine` at `folder`, or null. Both the space and any pane whose live folder gives it
+// away must be on the target machine, and the folder must match: sharing a name is not enough. A space whose own start
+// folder matches wins over one only holding a pane that cd'd there.
 export function findOpenSpace(spaces, panes, folder, machine = null, spelling = null) {
   const resolved = Array.isArray(folder) ? folder[0] : folder;
   const alias = spelling ?? (Array.isArray(folder) ? folder[1] : null);
@@ -340,6 +356,7 @@ export function findOpenSpace(spaces, panes, folder, machine = null, spelling = 
   const cwds = new Map();
   for (const pane of panes ?? []) {
     if (!pane?.terminal || !pane.cwd || !pane.tab) continue;
+    if (machineOfAddress(pane.terminal) !== on) continue;
     const list = cwds.get(pane.tab) ?? [];
     list.push(pane.cwd);
     cwds.set(pane.tab, list);
