@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -327,6 +327,14 @@ test("machines come from Herdr's layouts and herdr-core, without temporary sandb
   );
   assert.deepEqual(groups.machines.sort(), ["d9l", "loading", "stale"]);
   assert.deepEqual(groups.unavailable.sort(), ["away", "downloading", "off"]);
+});
+
+test("an absolute path in the other platform's style is a folder error, not a relative path", () => {
+  assert.equal(folderStyleError("C:/work", "/home/me"), "not a readable folder on this machine: C:/work");
+  assert.equal(folderStyleError("/work", "C:\\Users\\me"), "not a readable folder on this machine: /work");
+  assert.equal(folderStyleError("C:\\work", "C:\\Users\\me"), null);
+  assert.equal(folderStyleError("/work", "/home/me"), null);
+  assert.equal(folderStyleError("", "/home/me"), null);
 });
 
 test("typed shortcuts go home, to a root, to a Windows drive or to another machine", () => {

@@ -279,7 +279,9 @@ The picker starts at `$HOME/codebase` on that machine, configurable with `folder
 to another machine with `<machine>:` uses this computer's `folders.start`, resolved on the target. `~` and `$HOME` mean
 that machine's home, and a relative path is taken from it. The configured path is resolved on that machine (including
 symlinks and `..`) before it is listed, focused or opened; a space opened under the selected spelling still matches, and
-a missing folder keeps its error while Backspace walks back up it. A folder that is already open as a space on that machine focuses its space; otherwise
+a missing folder keeps its error while Backspace walks back up it. An absolute path written for another platform (such as
+a Windows drive path used on a Linux machine) shows a folder error rather than being read relative to the lister's
+working folder. A folder that is already open as a space on that machine focuses its space; otherwise
 a new space with a shell terminal in that folder is opened there, on the same machine as the terminal you were in. A
 key bound to something of your own is left alone and the install says so, so the palette entry and
 `herdr-app do mod.open --name cc-folders` always open it too.

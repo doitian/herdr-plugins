@@ -368,3 +368,63 @@ test("an unavailable machine is looked up again before it is refused", async () 
   assert.equal(picker.folder, "/srv/d9l");
   assert.deepEqual(notes, []);
 });
+
+test("an unreadable Windows drive falls back to a one-letter machine found by refresh", async () => {
+  for (const initial of [{ machines: [], unavailable: [] }, { machines: [], unavailable: ["z"] }]) {
+    let group = initial;
+    let refreshed = 0;
+    const driveProbes = [];
+    const { picker, notes } = makePicker({
+      machineGroups: () => group,
+      refreshMachines: async () => { refreshed++; group = { machines: ["z"], unavailable: [] }; return group; },
+      hostDirs: async (m) => m === "z"
+        ? { home: "/home/z", appHome: "/home/z/.config/herdr-app", windows: false }
+        : { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true },
+      startOn: async (m) => m === "z" ? "/srv/z" : "$HOME/work",
+      listDirs: async (m, folder) => {
+        if (m === null && folder === "Z:\\") {
+          driveProbes.push(folder);
+          throw new Error("not a readable folder: Z:\\");
+        }
+        return { path: folder, names: m === "z" ? ["z-child"] : ["child"] };
+      },
+    });
+    await picker.start();
+    await picker.submit("z:");
+    assert.equal(picker.machine, "z");
+    assert.equal(picker.folder, "/srv/z");
+    assert.deepEqual(picker.children, ["z-child"]);
+    assert.equal(picker.switching, null);
+    assert.equal(refreshed, 1);
+    assert.deepEqual(driveProbes, ["Z:\\"]);
+    assert.deepEqual(notes, []);
+  }
+});
+
+test("a switch to another platform does not list an incompatible absolute local start as relative", async () => {
+  const listed = [];
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "box"
+      ? { home: "/home/box", appHome: "/home/box/.config/herdr-app", windows: false }
+      : { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true },
+    startOn: async (m) => m === "box" ? "/srv/box" : "$HOME/work",
+    switchStartOn: async () => "C:/work",
+    listDirs: async (m, folder) => {
+      listed.push([m, folder]);
+      return { path: folder, names: [] };
+    },
+  });
+  await picker.start();
+  listed.length = 0;
+  await picker.submit("box:");
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.home, "/home/box");
+  assert.equal(picker.folder, "C:/work");
+  assert.equal(picker.spelling, "C:/work");
+  assert.deepEqual(picker.children, []);
+  assert.equal(picker.switching, null);
+  assert.match(picker.error, /not a readable folder on this machine: C:\/work/);
+  assert.deepEqual(listed, []);
+  assert.deepEqual(notes, []);
+});

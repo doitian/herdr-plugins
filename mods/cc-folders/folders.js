@@ -244,6 +244,14 @@ function joinRaw(base, rest) {
 
 // The configured start as an absolute path with its "." and ".." components left in place for the target filesystem
 // to resolve (so ".." after a symlink follows the real directory, not a lexical shortcut).
+// An absolute path written for the other path style cannot be opened on this machine; the listing backends would
+// otherwise resolve it against their own cwd. Returns the folder error, or null when the folder suits the machine.
+export function folderStyleError(folder, home) {
+  if (!folder || !home) return null;
+  if (isWindowsPath(folder) === isWindowsPath(home)) return null;
+  return `not a readable folder on this machine: ${folder}`;
+}
+
 export function startPath(value, home) {
   const raw = typeof value === "string" && value.trim() ? value.trim() : DEFAULT_START;
   const userHome = trimTrailing(home);

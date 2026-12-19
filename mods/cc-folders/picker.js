@@ -2,7 +2,7 @@
 // staged machine switches. The view passes the host, listing and UI callbacks in, so test/folder-picker.test.mjs runs
 // these transitions under Node.
 
-import { backspaceAction, descendFolder, enterAction, matchFolders, shortcutAction, startPath } from "./folders.js";
+import { backspaceAction, descendFolder, enterAction, folderStyleError, machineShortcut, matchFolders, shortcutAction, startPath } from "./folders.js";
 
 const failureLine = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 200);
 
@@ -119,6 +119,16 @@ export class Picker {
     this.loading = true;
     this.error = "";
     this.changed();
+    const style = folderStyleError(folder, this.home);
+    if (style) {
+      this.spelling = folder;
+      this.children = [];
+      this.error = style;
+      this.loading = false;
+      this.focus();
+      this.changed();
+      return;
+    }
     try {
       const result = await this.listDirs(machine, folder);
       if (seq !== this.loadSeq) return;
@@ -169,7 +179,7 @@ export class Picker {
       if (action.kind === "unavailable" && this.refreshMachines && this.query.length > 1 && this.query.endsWith(":")) {
         return this.retryMachineShortcut(this.query);
       }
-      return this.runShortcut(action, this.query);
+      return this.runShortcut(action, this.query, true);
     }
     const enter = enterAction({
       folder: this.folder,
@@ -204,17 +214,17 @@ export class Picker {
       ...this.machineGroups(),
     });
     if (!action) return null;
-    return this.runShortcut(action, query);
+    return this.runShortcut(action, query, true);
   }
 
-  runShortcut(action, query) {
+  runShortcut(action, query, submit = false) {
     if (action.kind === "home") {
       if (!this.home) return null;
       return this.goTo(this.home);
     }
     if (action.kind === "root") return this.goTo("/");
     if (action.kind === "machine" || action.kind === "unavailable") return this.applyMachine(action);
-    if (action.kind === "drive") return this.tryDrive(action, query);
+    if (action.kind === "drive") return this.tryDrive(action, query, submit);
     return null;
   }
 
@@ -257,12 +267,15 @@ export class Picker {
       return;
     }
     const folder = startPath(value, info.home);
+    const style = folderStyleError(folder, info.home);
     let result = null;
-    let failure = null;
-    try {
-      result = await this.listDirs(machine, folder);
-    } catch (error) {
-      failure = error;
+    let failure = style ? new Error(style) : null;
+    if (!failure) {
+      try {
+        result = await this.listDirs(machine, folder);
+      } catch (error) {
+        failure = error;
+      }
     }
     if (token !== this.switchSeq || this.closed) return;
     if (failure && failure.unreachable) {
@@ -289,14 +302,25 @@ export class Picker {
     this.changed();
   }
 
-  async tryDrive(action, query) {
+  async tryDrive(action, query, submit = false) {
     const token = ++this.driveSeq;
     const machine = this.machine;
     const result = await this.listDirs(machine, action.folder).catch(() => null);
     if (token !== this.driveSeq || this.closed || this.machine !== machine || this.query !== query || this.switching) return null;
     if (result) return this.goTo(result.path);
-    if (action.fallback) return this.applyMachine(action.fallback);
-    return null;
+    if (!submit) return null;
+    return this.resolveMachine(query.slice(0, -1), () => token === this.driveSeq && this.machine === machine && this.query === query);
+  }
+
+  async resolveMachine(name, guard = () => true) {
+    const known = machineShortcut(name, this.machineGroups());
+    if (known?.kind === "machine") return this.applyMachine(known);
+    if (!this.refreshMachines) return known ? this.applyMachine(known) : null;
+    const token = ++this.retrySeq;
+    await this.refreshMachines().catch(() => null);
+    if (token !== this.retrySeq || this.closed || this.switching || !guard()) return null;
+    const found = machineShortcut(name, this.machineGroups());
+    return found ? this.applyMachine(found) : null;
   }
 
   goTo(folder) {
