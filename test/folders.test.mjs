@@ -141,7 +141,7 @@ test("an install binds the folder picker's key, and an uninstall frees it with t
     assert.equal(global[KEY], FOLDER_ACTION);
     assert.equal(global[OTHER], undefined);
     assert.equal(uninstall(plain).status, 0);
-    assert.equal(JSON.parse(read(plain, "keys.json")).global[KEY], undefined);
+    assert.equal(JSON.parse(read(plain, "keys.json")).global?.[KEY], undefined);
     assert.equal(existsSync(join(plain, "mods", "cc-folders")), false);
   } finally { rmSync(plain, { recursive: true, force: true }); }
 });
