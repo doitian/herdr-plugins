@@ -12,7 +12,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, writeTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
-import { manualStages, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, shownAgents, shownClosed, keptAtDepth, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
+import { manualStages, unlabelled, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, shownAgents, shownClosed, keptAtDepth, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
 import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
@@ -404,7 +404,8 @@ export default class Tasks extends View {
     const links = Object.fromEntries(terms.filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
     const parents = Object.fromEntries(terms.filter((x) => x.parent).map((x) => [x.address, x.parent]));
     const live = agents(), offline = machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name);
-    // The agents Herdr no longer runs, from the last time it did; none while the window is still filling in.
+    // The agents Herdr no longer runs, from the last time it did; none while the window is still filling in. Every
+    // live agent counts here, a labelled one too: one remembered from before its label is running, not closed.
     const { closed, kept } = this.settled && spaces().length
       ? goneAgents(this.known, live, offline, Date.now(), SEEN_DAYS * 86400_000)
       : { closed: [], kept: this.known };
@@ -412,7 +413,7 @@ export default class Tasks extends View {
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
       ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
       documents: Boolean(settings.notes?.documents?.enabled), notes: settings.notes },
-      { agents: live, panes: panes(), spaces: spaces(), links, offline, closed, parents });
+      { agents: unlabelled(live, terms, settings.ignoreLabels), panes: panes(), spaces: spaces(), links, offline, closed, parents });
     this.remember(tasks, kept);
     return tasks;
   }

@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, shownAgents, shownClosed, keptAtDepth, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE } from "../mods/cc-tasks/tasks.js";
+import { notesOf, buildTasks, goneAgents, onBranch, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, shownAgents, shownClosed, keptAtDepth, nextStage, nextStar, nextParents, carryStage, resetStage, nextReparent, settleReparents, settleStages, placeOf, hostsOf, manualStages, stageList, DEFAULT_STAGES, DEFAULT_HOLD_HOURS, NO_STAGE, unlabelled, DEFAULT_IGNORE_LABELS } from "../mods/cc-tasks/tasks.js";
 import { DEFAULTS } from "../mods/cc-sync/settings.js";
 import { notesCacheId, notesLookupOwns } from "../mods/cc-tasks/files.js";
 
@@ -876,7 +876,20 @@ test("settings' stages get an id from their name, keep the first of a repeated i
 test("the stages a new settings file gets are cc-tasks' own defaults", () => {
   assert.deepEqual(DEFAULTS.stages, DEFAULT_STAGES);
   assert.equal(DEFAULTS.holdHours, DEFAULT_HOLD_HOURS);
+  assert.deepEqual(DEFAULTS.ignoreLabels, DEFAULT_IGNORE_LABELS);
 });
+
+test("an agent whose terminal has an ignored label is left out, whatever the label's value", () => {
+  const agents = [{ address: "t1" }, { address: "t2" }, { address: "d7r/t3" }, { address: "t4" }];
+  const terms = [{ address: "t1", labels: { "cc-bot": "" } }, { address: "t2", labels: { "cc.task": "SC-1" } },
+    { address: "d7r/t3", labels: { "cc-bot": "reviewer" } }, { address: "t4" }];
+  const shown = (labels) => unlabelled(agents, terms, labels).map((a) => a.address);
+  assert.deepEqual(shown(undefined), ["t2", "t4"]);
+  assert.deepEqual(shown("cc-bot"), ["t2", "t4"]);
+  assert.deepEqual(shown([]), ["t1", "t2", "d7r/t3", "t4"]);
+  assert.deepEqual(shown(["cc.task"]), ["t1", "d7r/t3", "t4"]);
+});
+
 // An agent Herdr no longer runs, as the sidebar last saw it.
 const closedAgent = (address, branch, more = {}) => ({ address, app: "claude-code", program: "Claude Code", programKey: "claude",
   icon: "icons/claude.svg", tint: false, space: "s", spaceName: "api", tab: "tab0", tabName: "tab 0", machine: null,

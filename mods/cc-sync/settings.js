@@ -9,6 +9,9 @@ export const JIRA_JQL = "assignee = currentUser() AND sprint in openSprints() OR
 export const DEFAULTS = {
   repoRoots: null, // folders Start lists repos from, here and on each machine (its own file's when it has one); null: the parent folders of the repos open in Herdr
   ignore: [], // tasks to leave out, by key as the sidebar shows it: "SC-1234", "fiber#931"
+  // Agents to leave out: one whose terminal has any of these labels, whatever its value (hc label <terminal> cc-bot=1).
+  // cc-tasks has this as its default until this file is read.
+  ignoreLabels: ["cc-bot"],
   // The stages you can move a task to by hand, in the order they follow, each { id, name, color }: the first is where a
   // task goes when its work comes back to be reviewed, and the others hold until one of its agents works again. `id` is
   // what shared state keeps, so edit the name and keep the id to rename a stage, and take a stage out to move its tasks
@@ -96,7 +99,7 @@ const OWN_MAPS = new Set(["models", "branch.overrides", "notes.machines"]);
 
 // The settings file as this version's options say it should be: every option the defaults have and the file doesn't, at
 // every level, with the default value, and nothing the defaults' shape lacks. What the file sets is never changed, and
-// a list is a value: `stages`, `ignore` and `jira.customFields` are taken whole.
+// a list is a value: `stages`, `ignore`, `ignoreLabels` and `jira.customFields` are taken whole.
 export function settleSettings(current) {
   const added = [], removed = [];
   return { settings: settle(current, DEFAULTS, "", added, removed), added, removed };
@@ -125,7 +128,7 @@ function settle(current, defaults, at, added, removed) {
 // readiness beside its own settings (`sources`: { name: { ready } }). The tokens and keys stay out, and so does
 // everything only cc-sync uses.
 export function publishedSettings(s, { file = "", error = null, sources = {} } = {}) {
-  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, models: s.models,
+  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, ignore: s.ignore, ignoreLabels: s.ignoreLabels, models: s.models,
     create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch, standup: s.standup,
     ...Object.fromEntries(Object.entries(sources).map(([name, src]) => [name, { enabled: s[name]?.enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name]?.everyMin }])) };
 }

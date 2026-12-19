@@ -113,6 +113,16 @@ const merged = (task) => task.pr?.state === "merged";
 export const DEFAULT_HOLD_HOURS = 24;
 export const holdWindow = (hours) => 3_600_000 * (typeof hours === "number" && Number.isFinite(hours) && hours >= 0 ? hours : DEFAULT_HOLD_HOURS);
 
+// The agents the sidebar shows, from settings' `ignoreLabels`: none whose terminal has one of those labels, whatever
+// its value (`hc label $HC_TERMINAL_ID cc-bot=1`). Anything that isn't a list is the default; [] leaves nobody out.
+export const DEFAULT_IGNORE_LABELS = ["cc-bot"];
+export function unlabelled(agents, terminals, labels) {
+  const names = (Array.isArray(labels) ? labels : DEFAULT_IGNORE_LABELS).map(String);
+  if (!names.length) return agents;
+  const out = new Set(terminals.filter((t) => t?.labels && names.some((n) => Object.hasOwn(t.labels, n))).map((t) => t.address));
+  return out.size ? agents.filter((a) => !out.has(a.address)) : agents;
+}
+
 // The agents' states come first, the most pressing one winning (an agent on an offline machine has none): an agent that needs you makes the task In progress
 // and marked `needsYou`, which lists it ahead of the rest there; else a working agent makes it In progress.
 // Otherwise any manual stage you put it in but the first holds, until an agent works again: what it did then is to
