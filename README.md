@@ -162,6 +162,8 @@ Everything ⌘P does today is still there and still works: a row per tab under t
 avatar, in the colour the Herdr mods give it), spaces that need you first, quiet spaces (no agent running) folded under
 `earlier: 3 quiet spaces ▾`, each tab's status (a spinner while an agent works, "needs you", "finished"), who is in it
 and how many agents work under them, then `new tab`, `new space` and `new space on <machine>` for each connected machine.
+A space on another computer says which one in its heading (`platform on d7l`), and while searching its rows carry the
+machine too, so two machines' spaces of one name can be told apart and the selected terminal's machine is always shown.
 ↑ ↓ and ctrl+j ctrl+k move, Enter goes to the tab, ctrl+d closes it, ctrl+p and ctrl+n walk the searches, `earlier`
 unfolds, Esc leaves, the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`,
 `tab.close`, `tab.new` and `space.new`.
@@ -175,17 +177,24 @@ name is already under who. The space is a cell of its own in front of the match 
 so two tabs called `1` that both matched the branch `main` in different spaces still read differently — ranked
 results have no headings above them — and a path that begins with its own space's name keeps only the part that adds
 something (`gradual-platform › sc-14758-…`; when that part is the tab's own name, the column says the space alone).
-The two cells have widths of their own, and the `›` sits inside the match cell's width along with its text, so
-neither a long space name nor a long match can overrun the column. The grouped list has no space/path column, since
-the space is on the heading above its rows;
+When the list has a space on another computer, a machine cell of its own sits between the space and the match, on every
+row's `where` (`platform` · `on d7l` · `sc-15226-backoffice`), whether or not the query matched the machine, so a long
+space name cannot eat the machine name and two machines' spaces of one name still differ. Each cell has its own width,
+and the `›` sits inside the match cell's width along with its text, so neither a long space name nor a long match can
+overrun the column. The grouped list has no space/path column, since the space is on the heading above its rows, and
+that heading says `on <machine>` for a remote space;
 a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
 
 At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 (88 for the space and 64 for the match, 4 px
-between them) + 112 px, with 10 px between the columns. A popup too narrow to keep the name's 160 px does not squeeze
-the name: cells go instead, the match first (below a 604 px popup, 36 px narrower than `mod.json`'s, where the name
-then gets 227 px and the space stays — it is what tells two rows apart), then who is in the tab (below 536 px, name
-281 px), and the whole space/path column last (below 414 px, name 257 px), leaving the name and the status word. The width is read from the list itself, so a narrower overlay sorts itself out, and nothing is dropped at the
-640 px popup.
+between them) + 112 px, with 10 px between the columns. When the list has a remote space, the machine cell adds 48 px
+and 4 px between the cells: 12 + 196 + 60 + 188 (68 for the space, 48 for the machine and 64 for the match) + 80 px.
+The space gives up 20 px and who gives up 32 px for it, so the name keeps its 196 px and the breakpoints below stay at
+the same popup widths. A popup too narrow to keep the name's 160 px does not squeeze the name: cells go instead, the
+match first (below a 604 px popup, 36 px narrower than `mod.json`'s, where the name then gets 227 px and the space
+stays — it is what tells two rows apart), then who is in the tab (below 536 px, name 281 px, or 249 px with the
+machine cell), and the whole space/path column last (below 414 px, name 257 px; below 446 px when the machine cell is
+present, name 289 px), leaving the name and the status word. The width is read from the list itself, so a narrower
+overlay sorts itself out, and nothing is dropped at the 640 px popup.
 
 The leading column is the tab's status, not a selection circle (the selection is the row's band): the spinner while an
 agent works, a hollow circle while the tab is idle, a filled one when it needs you or is finished, and nothing at all

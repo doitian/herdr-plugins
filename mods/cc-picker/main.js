@@ -181,7 +181,9 @@ export default class Picker extends View {
       return h_flex().mx(ROW.margin).px(ROW.pad).h(boxOf(r)).pt(10).pb(3).items_center().text_size(11).font_semibold().text_color(t.dim)
         .child(div().w(MARKER + gap).flex_none()
           .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.space)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.space.name))))
-        .child(div().min_w(0).truncate().child(r.space.name));
+        .child(h_flex().min_w(0).flex_1().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().child(r.space.name))
+          .when(Boolean(r.space.machine), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`on ${r.space.machine}`))));
     }
     if (r.kind === "earlier") {
       return h_flex().id("cc-picker-earlier").mx(ROW.margin).px(ROW.pad).mt(aboveOf(r)).h(boxOf(r)).gap(gap).items_center()
@@ -215,6 +217,8 @@ export default class Picker extends View {
       // inside the match cell's width, so the column is exactly `cols.where` wide however long either one is.
       .when(cols.whereSpace > 0, (el) => el.child(h_flex().w(cols.where).flex_none().gap(ROW.whereGap).items_center()
         .child(div().w(cols.whereSpace).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where?.space ?? ""))
+        .when(cols.whereMachine > 0, (d) => d.child(div().w(cols.whereMachine).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim)
+          .child(r.where?.machine ? `on ${r.where.machine}` : "")))
         .when(Boolean(cols.whereMatch) && Boolean(r.where?.match), (d) => d
           .child(h_flex().w(cols.whereMatch).flex_none().gap(ROW.whereGap).items_center()
             .child(div().w(cols.whereSep).flex_none().text_size(11).text_color(t.dim).child("›"))
@@ -226,7 +230,7 @@ export default class Picker extends View {
 
   render() {
     const t = theme();
-    const { rows, matched } = this.rows();
+    const { rows, matched, hasMachine } = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are, and on the best match once something is typed.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.here));
@@ -244,7 +248,7 @@ export default class Picker extends View {
     // While a query is in, every tab row was ranked, so the space/path column has something to say on each of them; the
     // grouped list says the space on its lead row instead. `rowColumns` turns the list's width into the widths.
     const searching = rows.some((r) => r.kind === "ctx" && r.where !== undefined);
-    const cols = rowColumns(this.listWidth, { searching });
+    const cols = rowColumns(this.listWidth, { searching, remote: hasMachine });
 
     return v_flex()
       .id("cc-picker")
