@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -523,7 +523,8 @@ test("a row on another machine says which machine on every query, not only when 
 });
 
 test("two spaces with the same name on different machines are told apart by the machine each row names", () => {
-  // Machine names that share a prefix still differ in the model, not only short ids like d7l.
+  // Machine names that share a prefix still differ in the model, not only short ids like d7l, and the selected-place
+  // line carries each full name rather than a cell's truncated text.
   const machineNames = ["ians-mbp-1", "ians-mbp-2"];
   const same = machineNames.map((machine, i) => space(`s${i}`, "platform", [tab(`t${i}`, "3")], { machine }));
   const { rows, hasMachine } = arrange(buildRows({ spaces: same }, {}), { query: "3" });
@@ -532,7 +533,42 @@ test("two spaces with the same name on different machines are told apart by the 
   assert.deepEqual(drawn.map((r) => r.where.space), ["platform", "platform"]);
   assert.deepEqual(drawn.map((r) => r.where.machine), machineNames);
   assert.equal(new Set(drawn.map((r) => r.where.machine)).size, drawn.length, "no two rows name the same machine");
+  assert.deepEqual(drawn.map(selectedPlace), machineNames.map((machine) => ({ space: "platform", machine })));
   // The grouped list keeps the machine on each space's heading.
   const grouped = arrange(buildRows({ spaces: same }, {}), { showEarlier: true }).rows.filter((r) => r.kind === "head");
   assert.deepEqual(grouped.map((r) => r.space.machine), machineNames);
+});
+
+test("a query that finds only local tabs keeps the local column layout despite remote tabs elsewhere", () => {
+  const base = buildRows(world(), { machines });
+  const local = arrange(base, { query: "fuzzy" });
+  assert.equal(local.matched, 1);
+  assert.equal(local.hasMachine, false, "the remote tab was filtered out, so its machine cell is not reserved");
+  // At 420 px the local layout still keeps the space cell, which tells two local spaces apart.
+  const cols = rowColumns(420 - 36, { searching: true, remote: local.hasMachine });
+  assert.equal(cols.whereMachine, 0);
+  assert.equal(cols.whereSpace, ROW.whereSpace);
+  assert.ok(cols.whereSpace > 0);
+  // Finding the remote tab does put the machine cell in the layout.
+  assert.equal(arrange(base, { query: "3" }).hasMachine, true);
+});
+
+test("the selected terminal's place stays shown after its space heading scrolls out of the grouped window", () => {
+  const tabs = Array.from({ length: 14 }, (_, i) => tab(`t${i}`, String(i + 1)));
+  const { rows } = arrange(buildRows({ spaces: [space("s1", "platform", tabs, { machine: "ians-mbp-1", status: "blocked" })] }, {}), {});
+  const pickable = rows.filter((r) => r.kind !== "head");
+  const { tops, total } = strip(rows);
+  const height = 320;
+  const at = 10;
+  const scroll = scrollToSelection({ rows, tops, total, selectable: pickable, at, scroll: 0, height });
+  const { first, last } = visibleWindow({ rows, tops, total, scroll, height });
+  const drawn = rows.slice(first, last);
+  assert.ok(drawn.every((r) => r.id !== "head:s1"), "the space's heading is outside the window");
+  assert.ok(tops[0] < scroll);
+  const sel = pickable[at];
+  assert.equal(sel.kind, "ctx");
+  assert.ok(drawn.includes(sel), "the selected tab itself is still drawn");
+  assert.deepEqual(selectedPlace(sel), { space: "platform", machine: "ians-mbp-1" });
+  assert.equal(selectedPlace(pickable.find((r) => r.kind === "new")), null);
+  assert.equal(selectedPlace(undefined), null);
 });

@@ -163,7 +163,8 @@ avatar, in the colour the Herdr mods give it), spaces that need you first, quiet
 `earlier: 3 quiet spaces ▾`, each tab's status (a spinner while an agent works, "needs you", "finished"), who is in it
 and how many agents work under them, then `new tab`, `new space` and `new space on <machine>` for each connected machine.
 A space on another computer says which one in its heading (`platform on d7l`), and while searching its rows carry the
-machine too, so two machines' spaces of one name can be told apart and the selected terminal's machine is always shown.
+machine too; a fixed line under the search box names the selected terminal's place in full (`platform on d7l`), so the
+machine stays readable even when its space heading has scrolled out of the window or a row's cell truncates it.
 ↑ ↓ and ctrl+j ctrl+k move, Enter goes to the tab, ctrl+d closes it, ctrl+p and ctrl+n walk the searches, `earlier`
 unfolds, Esc leaves, the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`,
 `tab.close`, `tab.new` and `space.new`.
@@ -177,16 +178,19 @@ name is already under who. The space is a cell of its own in front of the match 
 so two tabs called `1` that both matched the branch `main` in different spaces still read differently — ranked
 results have no headings above them — and a path that begins with its own space's name keeps only the part that adds
 something (`gradual-platform › sc-14758-…`; when that part is the tab's own name, the column says the space alone).
-When the list has a space on another computer, a machine cell of its own sits between the space and the match, on every
-row's `where` (`platform` · `d7l` · `sc-15226-backoffice`, the machine's full name on hover), whether or not the query
-matched the machine, so a long space name cannot eat the machine name and two machines' spaces of one name still
-differ. Each cell has its own width, and the `›` sits inside the match cell's width along with its text, so neither a
-long space name nor a long match can overrun the column. The grouped list has no space/path column, since the space is on the heading above its rows, and
+When the query's terminal results include a space on another computer, a machine cell of its own sits between the
+space and the match, on every row's `where` (`platform` · `d7l` · `sc-15226-backoffice`, the machine's full name on
+hover), whether or not the query matched the machine, so a long space name cannot eat the machine name and two
+machines' spaces of one name still differ. A query that finds only local tabs keeps the local columns, with no empty
+machine cell reserved because a remote tab exists elsewhere. The selected terminal's full place is on the fixed line
+above the list, so keyboard selection does not depend on reading a truncated cell. Each cell has its own width, and
+the `›` sits inside the match cell's width along with its text, so neither a long space name nor a long match can
+overrun the column. The grouped list has no space/path column, since the space is on the heading above its rows, and
 that heading says `on <machine>` for a remote space;
 a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
 
 At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 (88 for the space and 64 for the match, 4 px
-between them) + 112 px, with 10 px between the columns. When the list has a remote space, the machine cell adds 56 px
+between them) + 112 px, with 10 px between the columns. When the ranked results include a remote space, the machine cell adds 56 px
 and 4 px between the cells: 12 + 196 + 60 + 188 (60 for the space, 56 for the machine and 64 for the match) + 80 px.
 The space gives up 28 px and who gives up 32 px for it, so the name keeps its 196 px and the breakpoints below stay at
 the same popup widths. A popup too narrow to keep the name's 160 px does not squeeze the name: cells go instead, the

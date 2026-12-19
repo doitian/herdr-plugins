@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, settings, theme, props, closeOverlay, shared, setShared, notify, appHome, readTextFile, writeTextFile } from "herdr";
-import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "./rows.js";
+import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
 import { guarded } from "./errors.js";
 
@@ -237,6 +237,7 @@ export default class Picker extends View {
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.here));
     this.at = Math.min(this.at, Math.max(0, pickable.length - 1));
     const sel = pickable[this.at];
+    const place = selectedPlace(sel);
     // One continuous strip under the search box: rows at a fixed height, at most 320 px of them, scrolled only as far
     // as it takes to keep the selected row in view, so ↑ and ↓ can't run the selection off the list. Its height never
     // depends on the rows it holds, so a filtered list comes back into the same window.
@@ -296,6 +297,11 @@ export default class Picker extends View {
         .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)))
       .when(Boolean(this.query.trim()) && !matched, (el) => el.child(div().px(10).text_size(12).text_color(t.dim)
         .child(`No tab matches “${this.query.trim()}”`)))
+      // The selected terminal's place, full and independent of the scrolling list: the space's heading can be out of
+      // the window, and a machine cell in a ranked row can truncate two machines of a shared prefix alike.
+      .when(Boolean(place), (el) => el.child(h_flex().id("cc-picker-place").flex_none().h(18).px(10).gap(6).items_center().text_size(11)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(place.space))
+        .when(Boolean(place.machine), (d) => d.child(div().flex_none().text_color(t.dim).child(`on ${place.machine}`)))))
       .child(
         v_flex()
           .id("cc-picker-list")

@@ -203,7 +203,7 @@ export function newRows(machines = []) {
 // space under its name, the quiet ones folded under "earlier" unless they are out, then the rows for new work.
 export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = false } = {}) {
   const typed = words(query);
-  const hasMachine = ctx.some((row) => Boolean(row.space.machine));
+  const hasMachine = (rows) => rows.some((row) => row.kind === "ctx" && Boolean(row.space.machine));
   if (!typed.length) {
     const rows = [];
     const add = (group) => { rows.push({ kind: "head", id: `head:${group.space.id}`, space: group.space }); rows.push(...group.rows); };
@@ -213,7 +213,7 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
       if (showEarlier) quiet.forEach(add);
     }
     rows.push(...news);
-    return { rows, matched: rows.filter((row) => row.kind === "ctx").length, hasMachine };
+    return { rows, matched: rows.filter((row) => row.kind === "ctx").length, hasMachine: hasMachine(rows) };
   }
   const ranked = rank([...ctx, ...news], typed);
   // A tab found by something its title doesn't show says what that was, and every tab found by its own name says which
@@ -225,7 +225,14 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
   });
   const shown = new Set(rows.map((row) => row.id));
   rows.push(...news.filter((row) => !shown.has(row.id)));
-  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length, hasMachine };
+  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length, hasMachine: hasMachine(rows) };
+}
+
+// Where the selected terminal is, for the fixed line above the list: its space, and the machine when it is on another
+// computer, unshortened by any row's cell width. New work and the earlier fold have no place yet.
+export function selectedPlace(row) {
+  if (!row || row.kind !== "ctx") return null;
+  return { space: row.space.name, machine: row.space.machine ?? null };
 }
 
 // What a row was found by when that is not its own name — the branch, the folder, the machine, the agent — so a match on
