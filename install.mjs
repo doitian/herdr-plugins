@@ -78,17 +78,17 @@ function editKeys(add) {
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
 }
 
-// The picker mod's key: ⌘P on macOS, Ctrl+Shift+K on Windows and Linux. It takes Herdr's own Go to… key on macOS, so it
-// is written only after cc-picker is installed by this installer and its check passed — a mod that didn't load must not
-// hold a working shortcut. keys.js decides the rest; what it took is recorded in KEYS_STATE, and only that is ever
-// given back.
+// The picker mod's key: ⌘P on macOS, Ctrl+Shift+K on Windows and Linux. It takes Herdr's own Go to… key on both
+// platforms (moving that picker to a fallback first), so it is written only after cc-picker is installed by this
+// installer and its check passed — a mod that didn't load must not hold a working shortcut. keys.js decides the rest;
+// what it took, moved and wrote is recorded in KEYS_STATE, and only that is ever given back.
 function editPickerKey(add) {
   const file = join(app, "keys.json");
   if (!add && !existsSync(file)) return false;
   const keys = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   let state = {};
   try { state = JSON.parse(readFileSync(KEYS_STATE, "utf8")); } catch {}
-  const owned = { key: state.key ?? null, picker: state.picker ?? null };
+  const owned = { key: state.key ?? null, picker: state.picker ?? null, displaced: state.displaced };
   // With nothing recorded there is nothing of ours to take back: a shortcut to a mod this installer didn't install may
   // be the person's own, and is left alone however it looks.
   if (!add && !owned.key && !owned.picker) return false;
@@ -96,8 +96,8 @@ function editPickerKey(add) {
   for (const line of result.said) console.log(`  keys: ${line}`);
   if (keys.global && !Object.keys(keys.global).length) delete keys.global;
   writeFileSync(file, JSON.stringify(keys, null, 2) + "\n");
-  const { taken, fallback } = result;
-  if (add && (taken || fallback)) writeFileSync(KEYS_STATE, JSON.stringify({ ...(taken ? { key: taken } : {}), ...(fallback ? { picker: fallback } : {}) }, null, 2) + "\n");
+  const { taken, fallback, displaced } = result;
+  if (add && (taken || fallback)) writeFileSync(KEYS_STATE, JSON.stringify({ ...(taken ? { key: taken } : {}), ...(fallback ? { picker: fallback } : {}), displaced: displaced === true }, null, 2) + "\n");
   else rmSync(KEYS_STATE, { force: true });
   return result.said.length > 0;
 }
@@ -649,8 +649,9 @@ for (const m of tabs ? [...mods, tabs] : mods) {
     console.log(`  ${m}: FAILED\n${(e.stderr || e.stdout || e.message).trim()}`);
   }
 }
-// ⌘P is Herdr's own picker's key, and a mod that isn't here or doesn't load must not have it — not on a first install,
-// and not after an update that replaced a copy which did load. Where an earlier install had the key, it goes back.
+// Herdr's picker's key is the picker mod's too, and a mod that isn't here or doesn't load must not have it — not on a
+// first install, and not after an update that replaced a copy which did load. Where an earlier install had the key, it
+// goes back.
 if (installed.has(PICKER_MOD) && checked.has(PICKER_MOD)) editPickerKey(true);
 else if (mods.includes(PICKER_MOD)) {
   const undone = editPickerKey(false);

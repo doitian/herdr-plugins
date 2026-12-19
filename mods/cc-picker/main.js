@@ -3,7 +3,8 @@
 // best match first. It lists and does what Herdr's picker lists and does: a row per tab under the space it is in, busy
 // spaces first, quiet ones folded under "earlier", new tab and new space here or on a connected machine, ↑ ↓ (and, as in
 // vim, ctrl+j and ctrl+k) and Enter, ctrl+d closes the tab, ctrl+p and ctrl+n step through the last ten searches, Esc
-// leaves. install.mjs binds cmd-p to it and keeps Herdr's own picker on cmd-alt-p.
+// leaves. install.mjs binds the picker's key to it (⌘P, Ctrl+Shift+K on Windows and Linux) and keeps Herdr's own picker
+// on a fallback (⌘⌥P, Alt+Shift+P there).
 //
 // The rows and the matching are rows.js and fuzzy.js, the searches it remembers history.js; this file draws them.
 

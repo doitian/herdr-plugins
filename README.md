@@ -249,14 +249,16 @@ this picker is for. So Tab stays unbound: type, ↑ ↓ (or ctrl+j ctrl+k), Ente
 ctrl+n for the last searches, Esc to leave.
 
 A mod can't bind a key, so `node install.mjs` writes it into `~/.config/herdr-app/keys.json`: `cmd-p` opens
-`mod.open:cc-picker` on macOS, where Herdr's own picker moves to `cmd-alt-p` (⌘⌥P) first, so you are never left without
-a switcher. On Windows and Linux the app's own `cmd-p` is the Windows key's, which Windows keeps for its projection
-switcher, so there it is `ctrl-shift-k` — a key Herdr ships unbound — and Herdr's picker keeps the key it has. A key
-bound to something of your own is left alone and the install says so; the picker is then still a
+`mod.open:cc-picker` on macOS and `ctrl-shift-k` on Windows and Linux (there `cmd-p` is the Windows key's, which Windows
+keeps for its projection switcher, and Ctrl+P is every shell's history). On both platforms that is Herdr's own picker's
+key, so Herdr's picker moves to `cmd-alt-p` (⌘⌥P) on macOS or `alt-shift-p` (Alt+Shift+P) on Windows and Linux first,
+and stays where it is when that fallback is taken or shadowed, so you are never left without a switcher. A key bound to
+something of your own is left alone and the install says so; the picker is then still a
 `herdr-app do mod.open --name cc-picker` away, or one line in the `global` section of `keys.json`:
 `"cmd-p": "mod.open:cc-picker"` (`"ctrl-shift-k": "mod.open:cc-picker"` on Windows and Linux). To go back to Herdr's
-picker, `node install.mjs --uninstall` gives `⌘P` back to it and takes `⌘⌥P` away, and takes `ctrl-shift-k` away where
-that was the key; putting `"cmd-p": "mod.open:picker"` in `keys.json` does the same by hand.
+picker, `node install.mjs --uninstall` gives the key back to Herdr's picker and takes the fallback away; putting
+`"cmd-p": "mod.open:picker"` in `keys.json` (`"ctrl-shift-k": "mod.open:picker"` on Windows and Linux) does the same by
+hand.
 
 ## Open folder (⌘⇧G, Alt+Shift+G on Windows and Linux)
 
@@ -987,8 +989,9 @@ new, then twice as long after each run in a row that failed or brought nothing n
 
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`), of how an install brings `command-center.json` up to date and
-where it puts ⌘P (`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home), of the picker's
-matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), of the bot list, fuzzy matching, remote cache and focus
+where it puts the picker's key (`mods/cc-sync/settings.js`, `mods/cc-picker/keys.js`, and `install.mjs` itself against a
+throwaway app home), of the picker's matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), of the bot list, fuzzy
+matching, remote cache and focus
 target (`mods/cc-bots/bots.js`, `fuzzy.js`), and of the folder picker's start path, folder matching and space target
 (`mods/cc-folders/folders.js`). `node scripts/check-syntax.mjs`
 checks that every JavaScript and JSON file parses.
