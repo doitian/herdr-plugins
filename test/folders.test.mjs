@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, startFromText, startOf, startPath, targetMachine } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, startFromText, startOf, startPath, targetMachine } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,6 +75,8 @@ test("paths join and walk up on Unix and Windows, stopping at the root", () => {
   assert.equal(parentFolder("/tmp/foo\\"), "/tmp");
   assert.equal(parentFolder("/tmp/foo\\/child"), "/tmp/foo\\");
   assert.equal(samePath("/tmp/foo\\", "/tmp/foo"), false);
+  assert.equal(sameSpelling("/home/me/link/../codebase", "/home/me/codebase"), false);
+  assert.equal(sameSpelling("/home/me/link/", "/home/me/link"), true);
   assert.equal(displayPath("/tmp/foo\\/bar", "/tmp"), "~/foo\\/bar");
 });
 
@@ -129,8 +131,8 @@ test("listing resolves .. after a symlink on the target filesystem and keeps an 
   try {
     mkdirSync(home);
     mkdirSync(project, { recursive: true });
-    mkdirSync(join(codebase, "child"), { recursive: true });
-    mkdirSync(join(home, "codebase"));
+    mkdirSync(join(codebase, "both", "team-only"), { recursive: true });
+    mkdirSync(join(home, "codebase", "both", "home-only"), { recursive: true });
     symlinkSync(project, join(home, "link"));
     const raw = startPath("link/../codebase", home);
     assert.equal(raw, `${home}/link/../codebase`);
@@ -139,17 +141,23 @@ test("listing resolves .. after a symlink on the target filesystem and keeps an 
     const node = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, raw], { encoding: "utf8" }));
     assert.ok(node);
     assert.equal(node.path, realpathSync(codebase));
-    assert.deepEqual(node.names, ["child"]);
+    assert.deepEqual(node.names, ["both"]);
     const sh = parseShList(execFileSync("sh", ["-c", LIST_SH, "sh", raw], { encoding: "utf8" }));
     assert.ok(sh);
     assert.equal(sh.path, realpathSync(codebase));
-    assert.deepEqual(sh.names, ["child"]);
+    assert.deepEqual(sh.names, ["both"]);
     // Focus uses the resolved folder, not the lexically collapsed folder that also exists.
     const spaces = [
       { id: "wrong", machine: null, active: true, folder: join(home, "codebase"), tabs: [] },
       { id: "right", machine: null, active: false, folder: realpathSync(codebase), tabs: [] },
     ];
-    assert.deepEqual(openFolderAction(spaces, [], node.path, null), ["space.select", { id: "right" }]);
+    assert.deepEqual(openFolderAction(spaces, [], node.path, null, raw), ["space.select", { id: "right" }]);
+    // Descending uses the resolved path, so a child that exists under both names lands in the resolved subtree.
+    const descended = descendFolder(node.path, raw, "both");
+    assert.equal(descended, joinFolder(realpathSync(codebase), "both"));
+    const child = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, descended], { encoding: "utf8" }));
+    assert.equal(child.path, realpathSync(join(codebase, "both")));
+    assert.deepEqual(child.names, ["team-only"]);
     // A missing component fails resolution; Backspace keeps the uncollapsed parent so the next attempt resolves it.
     const missing = startPath("link/../missing", home);
     assert.notEqual(spawnSync(process.execPath, ["-e", LIST_JS, missing], { encoding: "utf8" }).status, 0);
@@ -170,7 +178,7 @@ test("listing resolves .. after a symlink on the target filesystem and keeps an 
     const aliasResolved = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, alias], { encoding: "utf8" })).path;
     const aliasSpace = [{ id: "alias-space", machine: null, active: false, folder: alias, tabs: [] }];
     assert.equal(aliasResolved, realpathSync(project));
-    assert.deepEqual(openFolderAction(aliasSpace, [], [aliasResolved, alias], null), ["space.select", { id: "alias-space" }]);
+    assert.deepEqual(openFolderAction(aliasSpace, [], aliasResolved, null, alias), ["space.select", { id: "alias-space" }]);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 

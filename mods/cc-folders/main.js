@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking } from "herdr";
-import { DEFAULT_START, LIST_JS, LIST_SH, backspaceAction, displayPath, enterAction, joinFolder, matchFolders, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, startPath, targetMachine } from "./folders.js";
+import { DEFAULT_START, LIST_JS, LIST_SH, backspaceAction, descendFolder, displayPath, enterAction, joinFolder, matchFolders, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, startPath, targetMachine } from "./folders.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
@@ -187,13 +187,12 @@ export default class Folders extends View {
 
   descend(name, cx) {
     if (!name) return;
-    this.goTo(joinFolder(this.spelling || this.folder, name), cx);
+    this.goTo(descendFolder(this.folder, this.spelling, name), cx);
   }
 
   openFolder(folder) {
     if (!folder || this.loading || this.error) return;
-    const targets = [folder, this.spelling].filter((path, at, all) => path && all.indexOf(path) === at);
-    const [command, args] = openFolderAction(spaces(), panes(), targets, this.machine);
+    const [command, args] = openFolderAction(spaces(), panes(), folder, this.machine, this.spelling);
     this.close();
     run(command, args);
   }

@@ -207,6 +207,16 @@ export function samePath(a, b) {
   return norm(a) === norm(b);
 }
 
+// The same path spelling without collapsing "." or ".." (so a raw "link/../codebase" alias never matches a lexically
+// collapsed sibling). Used only for an alternate spelling kept for an existing space opened under an alias.
+export function sameSpelling(a, b) {
+  const aw = isWindowsPath(a), bw = isWindowsPath(b);
+  if (aw !== bw) return false;
+  if (!aw) return trimTrailing(a) === trimTrailing(b);
+  const norm = (path) => trimTrailing(String(path ?? "").replace(/\//g, "\\")).toLowerCase();
+  return norm(a) === norm(b);
+}
+
 export function startOf(settings) {
   const value = settings?.folders?.start;
   return typeof value === "string" && value.trim() ? value.trim() : DEFAULT_START;
@@ -298,12 +308,12 @@ export function targetMachine(spaces, focused) {
   return space?.machine ?? null;
 }
 
-const foldersOf = (folder) => (Array.isArray(folder) ? folder : [folder]).filter((path) => typeof path === "string" && path);
-
-export function findOpenSpace(spaces, panes, folder, machine = null) {
-  const targets = foldersOf(folder);
-  if (!targets.length) return null;
+export function findOpenSpace(spaces, panes, folder, machine = null, spelling = null) {
+  const resolved = Array.isArray(folder) ? folder[0] : folder;
+  const alias = spelling ?? (Array.isArray(folder) ? folder[1] : null);
+  if (!resolved) return null;
   const on = machine ?? null;
+  const matches = (path) => samePath(path, resolved) || (alias && samePath(alias, resolved) === false && sameSpelling(path, alias));
   const cwds = new Map();
   for (const pane of panes ?? []) {
     if (!pane?.terminal || !pane.cwd || !pane.tab) continue;
@@ -312,17 +322,22 @@ export function findOpenSpace(spaces, panes, folder, machine = null) {
     cwds.set(pane.tab, list);
   }
   const here = (spaces ?? []).filter((space) => (space.machine ?? null) === on);
-  const byFolder = here.filter((space) => space.folder && targets.some((target) => samePath(space.folder, target)));
+  const byFolder = here.filter((space) => space.folder && matches(space.folder));
   const byPane = here.filter((space) => !byFolder.includes(space)
-    && (space.tabs ?? []).some((tab) => (cwds.get(tab.id) ?? []).some((cwd) => targets.some((target) => samePath(cwd, target)))));
+    && (space.tabs ?? []).some((tab) => (cwds.get(tab.id) ?? []).some((cwd) => matches(cwd))));
   const pick = (list) => list.find((space) => space.active) ?? list[0] ?? null;
   return pick(byFolder) ?? pick(byPane);
 }
 
-export function openFolderAction(spaces, panes, folder, machine = null) {
-  const targets = foldersOf(folder);
-  const open = findOpenSpace(spaces, panes, targets, machine);
-  return open ? ["space.select", { id: open.id }] : ["space.new", { folder: targets[0] ?? "", machine: machine ?? "" }];
+export function openFolderAction(spaces, panes, folder, machine = null, spelling = null) {
+  const resolved = Array.isArray(folder) ? folder[0] : folder;
+  const open = findOpenSpace(spaces, panes, folder, machine, spelling);
+  return open ? ["space.select", { id: open.id }] : ["space.new", { folder: resolved, machine: machine ?? "" }];
+}
+
+// Descending uses the resolved folder, never an alternate spelling with ".." that lexical joins would collapse.
+export function descendFolder(folder, spelling, name) {
+  return joinFolder(folder || spelling || "", name);
 }
 
 // What Enter does: open the current folder only when the input is truly empty; otherwise descend into the chosen
