@@ -331,8 +331,10 @@ test("machines come from Herdr's layouts and herdr-core, without temporary sandb
 
 test("an absolute path in the other platform's style is a folder error, not a relative path", () => {
   assert.equal(folderStyleError("C:/work", "/home/me"), "not a readable folder on this machine: C:/work");
+  assert.equal(folderStyleError("\\\\server\\share\\work", "/home/me"), "not a readable folder on this machine: \\\\server\\share\\work");
   assert.equal(folderStyleError("/work", "C:\\Users\\me"), "not a readable folder on this machine: /work");
   assert.equal(folderStyleError("C:\\work", "C:\\Users\\me"), null);
+  assert.equal(folderStyleError("//server/share/work", "C:\\Users\\me"), null);
   assert.equal(folderStyleError("/work", "/home/me"), null);
   assert.equal(folderStyleError("", "/home/me"), null);
 });

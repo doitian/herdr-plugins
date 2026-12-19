@@ -428,3 +428,47 @@ test("a switch to another platform does not list an incompatible absolute local 
   assert.deepEqual(listed, []);
   assert.deepEqual(notes, []);
 });
+
+test("a configured UNC start with forward slashes still works on a Windows machine", async () => {
+  const listed = [];
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "box"
+      ? { home: "C:\\Users\\box", appHome: "C:\\Users\\box\\.config\\herdr-app", windows: true }
+      : { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true },
+    startOn: async (m) => m === "box" ? "//server/share/work" : "$HOME/work",
+    switchStartOn: async () => "//server/share/work",
+    listDirs: async (m, folder) => {
+      listed.push([m, folder]);
+      return { path: folder, names: ["child"] };
+    },
+  });
+  await picker.start();
+  assert.equal(picker.folder, "C:\\Users\\me\\work");
+  assert.deepEqual(picker.children, ["child"]);
+  await picker.submit("box:");
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.folder, "//server/share/work");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.equal(picker.error, "");
+  assert.equal(picker.switching, null);
+  assert.deepEqual(listed, [[null, "C:\\Users\\me\\work"], ["box", "//server/share/work"]]);
+  assert.deepEqual(notes, []);
+});
+
+test("opening the picker on Windows does not apply the machine-switch cross-platform path guard", async () => {
+  const listed = [];
+  const { picker } = makePicker({
+    startOn: async () => "/work",
+    hostDirs: async () => ({ home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true }),
+    listDirs: async (m, folder) => {
+      listed.push([m, folder]);
+      return { path: "C:\\work", names: ["child"] };
+    },
+  });
+  await picker.start();
+  assert.deepEqual(listed, [[null, "/work"]]);
+  assert.equal(picker.folder, "C:\\work");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.equal(picker.error, "");
+});

@@ -119,16 +119,6 @@ export class Picker {
     this.loading = true;
     this.error = "";
     this.changed();
-    const style = folderStyleError(folder, this.home);
-    if (style) {
-      this.spelling = folder;
-      this.children = [];
-      this.error = style;
-      this.loading = false;
-      this.focus();
-      this.changed();
-      return;
-    }
     try {
       const result = await this.listDirs(machine, folder);
       if (seq !== this.loadSeq) return;
