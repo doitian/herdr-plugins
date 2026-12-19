@@ -91,8 +91,9 @@ Esc leaves. Selecting a running bot focuses its tab; selecting a stopped one, or
 on its machine and focuses the tab when it is ready. Each remote machine's `hc-bot list --json` answer is cached in the
 picker's localStorage for a minute, so reopening the picker does not ask remote machines again until the cache is
 stale; this computer is asked each time, and starting a bot updates its cached row. A machine without `hc-bot`
-contributes no bots; a machine whose list or start failed keeps its last rows and shows the error under the list. The
-selection stays on the same bot while a machine's answer reorders the rows.
+contributes no bots; a machine whose list failed keeps its last rows and shows the error under the list. A failed
+start closes the picker and shows a notification with hc-bot's first line of output. The selection stays on the same
+bot while a machine's answer reorders the rows.
 
 Three entries in `mods/cc-new-menu/plannotator.js` — Review (`r`), Open (`f`) and Last (`l`), each with the same
 glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run

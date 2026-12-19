@@ -21,16 +21,20 @@ const writeCache = (cache) => localStorage.setItem(CACHE, JSON.stringify(cache))
 
 const said = (error) => String(error?.message ?? error ?? "").trim().split("\n")[0].slice(0, 200);
 
-// Whether a Unix shell on `machine` finds hc-bot: false says it isn't installed, null that the shell couldn't be
-// asked either. exec rejects for a missing program, a timeout and an unreachable machine alike, so this is what tells
-// a machine without hc-bot from one whose list failed.
+// Whether `machine` finds hc-bot: false says it isn't installed, null that no probe could be run (the machine is
+// unreachable). exec rejects for a missing program, a timeout and an unreachable machine alike, so this is what tells
+// a machine without hc-bot from one whose list failed. sh answers on Unix, where.exe on Windows.
 async function hasBotOn(machine) {
-  try {
-    const result = await exec("sh", ["-c", "command -v hc-bot >/dev/null 2>&1"], { on: machine ?? null, timeout: 10_000 });
-    return result.code === 0;
-  } catch {
-    return null;
-  }
+  const probe = async (program, args) => {
+    try {
+      return (await exec(program, args, { on: machine ?? null, timeout: 10_000 })).code === 0;
+    } catch {
+      return null;
+    }
+  };
+  const unix = await probe("sh", ["-c", "command -v hc-bot >/dev/null 2>&1"]);
+  if (unix !== null) return unix;
+  return probe("where.exe", ["hc-bot"]);
 }
 
 // `hc-bot list --json` on one machine. A machine where hc-bot isn't installed contributes no bots; a machine whose

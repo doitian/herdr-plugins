@@ -60,6 +60,7 @@ export default class NewMenu extends View {
     this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    const overlay = props()?.overlay;
     if (!checking()) spawn(cx, async (cx) => {
       const ok = await exec("hc-bot", ["--version"], { on: machine ?? null, timeout: 10_000 }).then((r) => r.code === 0, () => false);
       this.hasBots = ok;
@@ -67,7 +68,7 @@ export default class NewMenu extends View {
       this.botsChecking = false;
       setShared(BOTS, { ...shared(BOTS), [where]: ok });
       cx.notify();
-      if (ok && this.botsPending) { this.botsPending = false; this.openBots(); }
+      if (ok && this.botsPending) { this.botsPending = false; this.openBots(overlay); }
     });
     spawn(cx, async (cx) => {
       try {
@@ -83,8 +84,8 @@ export default class NewMenu extends View {
     });
   }
 
-  openBots() {
-    closeOverlay(props().overlay);
+  openBots(overlay = props()?.overlay) {
+    closeOverlay(overlay);
     run("mod.open", { name: "cc-bots" });
   }
 
