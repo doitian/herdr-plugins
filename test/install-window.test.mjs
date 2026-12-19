@@ -142,7 +142,7 @@ test("--check runs the checks and says why the pane isn't on screen, and install
     const before = readFileSync(join(app, "mods", "cc-tasks", "main.js"), "utf8");
     const { said, status } = check(app);
     assert.equal(status, 0);
-    assert.deepEqual(said.split("\n").filter((line) => line.startsWith("  cc-")), ["  cc-new-menu: ok", "  cc-picker: ok", "  cc-start: ok", "  cc-sync: ok", "  cc-tasks: ok"]);
+    assert.deepEqual(said.split("\n").filter((line) => line.startsWith("  cc-")), ["  cc-bots: ok", "  cc-new-menu: ok", "  cc-picker: ok", "  cc-start: ok", "  cc-sync: ok", "  cc-tasks: ok"]);
     assert.deepEqual(windowLines(said), PLACED.map(NAMED));
     assert.equal(readFileSync(join(app, "mods", "cc-tasks", "main.js"), "utf8"), before);
   } finally { rmSync(app, { recursive: true, force: true }); }

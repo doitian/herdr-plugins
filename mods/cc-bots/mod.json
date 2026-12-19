@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Bots",
+  "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 560, "height": 0.7 },
+  "palette": [
+    { "title": "Bots: go to or start a bot", "command": "mod.open", "args": { "name": "cc-bots" }, "group": "Bots", "words": "hc-bot inbox focus start picker" }
+  ]
+}

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PREVIEW, QUIET_MS, SITE_MS, guarded, logFile } from "../mods/cc-tasks/errors.js";
 
-const MODS = ["cc-tasks", "cc-sync", "cc-start", "cc-new-menu", "cc-picker"];
+const MODS = ["cc-tasks", "cc-sync", "cc-start", "cc-new-menu", "cc-picker", "cc-bots"];
 const MOD = "cc-tasks";
 const sources = (mod) => readdirSync(new URL(`../mods/${mod}/`, import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isFile() && entry.name.endsWith(".js") && entry.name !== "errors.js")
@@ -231,10 +231,10 @@ test("separate guards writing one destination all land, as a reload's two builds
   } finally { h.done(); }
 });
 
-test("each mod has a log of its own, so five at once don't contend for one file", async () => {
+test("each mod has a log of its own, so mods at once don't contend for one file", async () => {
   const h = home();
   try {
-    const guards = ["cc-tasks", "cc-sync", "cc-start", "cc-new-menu", "cc-picker"].map((mod) => {
+    const guards = MODS.map((mod) => {
       const notes = [];
       const guard = guarded({
         mod,

@@ -78,11 +78,22 @@ is installed, in Start and in Herdr's own new-tab menu (where it then shows as n
 for Cursor yourself is left alone, and `--uninstall` removes the installer's.
 
 The new-tab menu (⌘⇧T, Alt+Shift+T on Windows and Linux, or `herdr-app do mod.open --name cc-new-menu`) lists the
-apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Neovim (`e`), Lazygit (`g`) and Yazi (`y`) — then the agents
-installed on the space's host (`1`–`9`), then the plannotator entries below, then New space (`n`), New worktree (`w`)
-and Open worktree (`o`).
+apps in `mods/cc-new-menu/apps.js` — FZF Agent (`a`), Neovim (`e`), Lazygit (`g`) and Yazi (`y`) — then Bots (`b`) when
+`hc-bot` is installed on the space's host, then the agents installed on that host (`1`–`9`), then the plannotator entries
+below, then New space (`n`), New worktree (`w`) and Open worktree (`o`).
 Enter opens a plain terminal. Change a letter in `apps.js` and run `node install.mjs` again; a letter needs to be
 left alone by the other apps and the menu's own keys.
+
+Bots (`b`) opens the bot picker (`mods/cc-bots`, also in the command palette as **Bots: go to or start a bot** and
+`herdr-app do mod.open --name cc-bots`). It combines the bots of this computer and every connected machine into one
+list, each row showing the bot's name, state and machine, with a search box, ↑ ↓ (or ctrl+j and ctrl+k) and Enter;
+Esc leaves. Selecting a running bot focuses its tab; selecting a stopped one, or one whose cached tab is gone, runs `hc-bot start`
+on its machine and focuses the tab when it is ready. Each remote machine's `hc-bot list --json` answer is cached in the
+picker's localStorage for a minute, so reopening the picker does not ask remote machines again until the cache is
+stale; this computer is asked each time, and starting a bot updates its cached row. A machine without `hc-bot`
+contributes no bots; a machine whose list failed keeps its last rows and shows the error under the list. A failed
+start closes the picker and shows a notification with hc-bot's first line of output. The selection stays on the same
+bot while a machine's answer reorders the rows.
 
 Three entries in `mods/cc-new-menu/plannotator.js` — Review (`r`), Open (`f`) and Last (`l`), each with the same
 glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run
@@ -128,8 +139,9 @@ still byte-for-byte the ones it copied.
 When something in a mod fails, it is said: a click that throws or a background task that rejects shows Herdr's
 notification (`Command Center: a click failed`, `Command Center: a background task failed`) and writes the message and
 the stack to that mod's log in the app home — `cc-errors-cc-tasks.log`, `cc-errors-cc-sync.log`, `cc-errors-cc-start.log`,
-`cc-errors-cc-new-menu.log` and `cc-errors-cc-picker.log` (`~/.config/herdr-app` by default; `HERDR_APP_HOME` moves
-them with the rest). Each mod has a log of its own, so five failing at once cannot contend for one file, and a
+`cc-errors-cc-new-menu.log`, `cc-errors-cc-picker.log` and `cc-errors-cc-bots.log` (`~/.config/herdr-app` by default;
+`HERDR_APP_HOME` moves them with the rest). Each mod has a log of its own, so six failing at once cannot contend for
+one file, and a
 notification says when its line could not be recorded. The same failure from the same place is written at most once a
 minute, and one place says a failure on screen at most once a minute whatever its message, so a loop cannot flood the
 window. Each log keeps its last 128 KiB: a failure too large for the room loses the tail of its stack, never the
@@ -930,11 +942,13 @@ new, then twice as long after each run in a row that failed or brought nothing n
 | `cc-tasks` | right sidebar | The task list, its stages, and a task's notes and summary. Reads shared state; fetches nothing |
 | `cc-sync` | the 8 px strip under the terminals | Draws nothing. The only fetcher (Linear and Jira APIs, one `gh api graphql` request), runs Start's jobs, sets up new worktrees, and with `sync` on keeps stages and parents the same between hosts |
 | `cc-start` | dialog | Start: repo, agent, model, effort, first message |
+| `cc-bots` | overlay | The bot picker: every machine's `hc-bot` bots in one list; focus a running bot or start it first |
 
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`), of how an install brings `command-center.json` up to date and
-where it puts ⌘P (`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home), and of the picker's
-matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`). `node scripts/check-syntax.mjs`
+where it puts ⌘P (`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home), of the picker's
+matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), and of the bot list, remote cache and focus target
+(`mods/cc-bots/bots.js`). `node scripts/check-syntax.mjs`
 checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26

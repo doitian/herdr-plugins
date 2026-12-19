@@ -1,10 +1,11 @@
 // The apps in the new-tab menu, in the order they show, by the letter that starts them. `run` is the program the
 // menu launches (so quitting it closes its tab); the rest is the program table entry install.mjs adds to
 // programs.json. knownAgents() checks each host's own shell, so a menu shows an app only where its host has it.
-// n, w and o are the menu's own keys, and the plannotator entries bring theirs.
+// b opens the bot picker when hc-bot is installed, n, w and o are the menu's own keys, and the plannotator entries
+// bring theirs.
 import { PLANNOTATOR } from "./plannotator.js";
 
-export const RESERVED_KEYS = ["n", "w", "o", ...PLANNOTATOR.map((p) => p.letter)];
+export const RESERVED_KEYS = ["b", "n", "w", "o", ...PLANNOTATOR.map((p) => p.letter)];
 
 export const APPS = {
   fa: { letter: "a", name: "FZF Agent", icon: "icons/agent.svg", tint: true, tile: "#7c3aed", color: "#ffffff", run: ["fa"] },
@@ -27,7 +28,8 @@ export function menuRows(reported) {
   };
 }
 // What a plain key does in the menu: an index into the apps shown, an agent's index (a digit), a plannotator
-// entry's action, "terminal", "space", "worktree-new", "worktree-open", or null for a key the menu ignores.
+// entry's action, the bot picker, "terminal", "space", "worktree-new", "worktree-open", or null for a key the menu
+// ignores.
 export function menuAction(key, apps, agents) {
   const lower = key.length === 1 ? key.toLowerCase() : key;
   const app = apps.findIndex((a) => APPS[a.key]?.letter === lower);
@@ -35,6 +37,7 @@ export function menuAction(key, apps, agents) {
   if (/^[1-9]$/.test(lower) && Number(lower) <= agents) return { agent: Number(lower) - 1 };
   const plannotator = PLANNOTATOR.find((p) => p.letter === lower);
   if (plannotator) return { plannotator: plannotator.action };
+  if (lower === "b") return { bots: true };
   if (lower === "enter" || lower === "return") return { terminal: true };
   if (lower === "n") return { space: true };
   if (lower === "w") return { worktree: "new" };
@@ -70,7 +73,7 @@ export function launchArgv(argv, windows, unset = [], label = null) {
     + `if ($code -eq 0) { & hc label ${quote(label.name)} ${quote(`herdr.space=${label.space}`)} *> $null }; exit $code`];
 }
 
-// A letter starts one app; digits are the agents' and n, w, o are the menu's own, so none may repeat.
+// A letter starts one app; digits are the agents' and b, n, w, o are the menu's own, so none may repeat.
 export function checkLetters(table = APPS) {
   const taken = new Set(RESERVED_KEYS);
   for (const [key, app] of Object.entries(table)) {

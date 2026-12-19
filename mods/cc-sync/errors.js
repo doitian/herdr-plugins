@@ -3,10 +3,10 @@
 // These wrappers catch it, post Herdr's notification (the toast the layout draws) and append the message and the stack
 // to the mod's own log under the app home.
 //
-// A mod may not import another's file, so this one is in each of the five mods byte for byte, and test/errors.test.mjs
+// A mod may not import another's file, so this one is in each mod byte for byte, and test/errors.test.mjs
 // keeps them alike.
 //
-// Each mod has a log of its own: five mods sharing one file would contend for it, and a report that lost every race
+// Each mod has a log of its own: mods sharing one file would contend for it, and a report that lost every race
 // would be gone. The same failure — the same message from the same place — is written at most once a minute, and one
 // place says a failure on screen at most once a minute whatever its message, so a handler that throws on every render,
 // or a task that throws in a loop, says so once and does not flood the window or the log. The count belongs to the
