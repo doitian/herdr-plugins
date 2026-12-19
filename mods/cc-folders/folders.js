@@ -281,15 +281,25 @@ export function expandStart(value, home) {
 
 // A typed path keeps its whitespace, unlike a configured start that is trimmed: expanding its home token or taking it
 // absolute only removes trailing separators. Dot segments are left for the target filesystem to resolve.
-function typedStartPath(value, home) {
+function typedStartPath(value, home, windows) {
   const userHome = trimTrailing(home);
   if (!userHome) return trimTrailing(value);
-  const token = HOME_TOKEN.exec(value);
+  const token = typedHomeToken(value, windows);
   if (token) {
-    const rest = token[2].replace(isWindowsPath(userHome) ? /^[\\/]+/ : /^\/+/, "");
+    const rest = token[2].replace(windows ? /^[\\/]+/ : /^\/+/, "");
     return trimTrailing(rest ? joinRaw(userHome, rest) : userHome);
   }
   return trimTrailing(value);
+}
+
+// A home token names the home folder only when it is a complete path component: the whole path is the token or a
+// separator follows it. `~scratch` is a folder of that literal name, not home's `scratch`.
+function typedHomeToken(value, windows) {
+  const match = HOME_TOKEN.exec(value);
+  if (!match) return null;
+  const rest = match[2];
+  if (rest && !(windows ? /^[\\/]/.test(rest) : rest.startsWith("/"))) return null;
+  return match;
 }
 
 function windowsDriveRoot(folder, home) {
@@ -301,8 +311,9 @@ function windowsDriveRoot(folder, home) {
 }
 
 // The folder a typed path names once the text ends with a separator (`/`, or `\` on Windows), or null when it doesn't.
-// Absolute paths and home tokens start from home; a Windows path with a single leading separator starts at the
-// current drive root; anything else is taken from the current folder.
+// Classification follows the target platform: home tokens must be complete components, absolute paths and complete
+// home tokens start from home, a Windows path with a single leading separator starts at the current drive root, and
+// Windows drive/UNC syntax counts only on Windows; anything else is taken from the current folder.
 export function typedPathFolder(folder, query, home = "", windows = false) {
   const text = String(query ?? "");
   if (!text.endsWith("/") && !(windows && text.endsWith("\\"))) return null;
@@ -313,7 +324,9 @@ export function typedPathFolder(folder, query, home = "", windows = false) {
     const root = windowsDriveRoot(folder, home);
     if (root) return `${root}${value.replace(/^[\\/]+/, "")}`;
   }
-  if (HOME_TOKEN.test(value) || value.startsWith("/") || isWindowsPath(value)) return typedStartPath(value, home);
+  if (typedHomeToken(value, windows) || value.startsWith("/") || (windows && isWindowsPath(value))) {
+    return typedStartPath(value, home, windows);
+  }
   return folder ? joinRaw(folder, value) : null;
 }
 

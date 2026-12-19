@@ -65,6 +65,18 @@ test("a typed path ending in a separator names a folder relative to the current 
   assert.equal(typedPathFolder("/work", "/tmp/team /", "/home/me"), "/tmp/team ");
   assert.equal(typedPathFolder("/work", "/tmp/team/", "/home/me"), "/tmp/team");
   assert.equal(typedPathFolder("/work", "~/team /", "/home/me"), "/home/me/team ");
+  // Home tokens are complete path components; a token prefix in a folder name stays relative.
+  assert.equal(typedPathFolder("/work", "~scratch/", "/home/me"), "/work/~scratch");
+  assert.equal(typedPathFolder("/work", "~scratch/child/", "/home/me"), "/work/~scratch/child");
+  assert.equal(typedPathFolder("/work", "$HOMELESS/", "/home/me"), "/work/$HOMELESS");
+  assert.equal(typedPathFolder("/work", "${HOME}stuff/", "/home/me"), "/work/${HOME}stuff");
+  assert.equal(typedPathFolder("/work", "~/scratch/", "/home/me"), "/home/me/scratch");
+  // Windows drive and UNC syntax is absolute only on a Windows target.
+  assert.equal(typedPathFolder("/work", "C:/src/", "/home/me"), "/work/C:/src");
+  assert.equal(typedPathFolder("/work", "\\\\server\\share/", "/home/me"), "/work/\\\\server\\share");
+  assert.equal(typedPathFolder("D:\\work", "C:/src/", "C:\\Users\\me", true), "C:/src");
+  assert.equal(typedPathFolder("D:\\work", "~scratch\\", "C:\\Users\\me", true), "D:\\work\\~scratch");
+  assert.equal(typedPathFolder("D:\\work", "~\\scratch\\", "C:\\Users\\me", true), "C:\\Users\\me\\scratch");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "src/", "C:\\Users\\me", true), "C:\\Users\\me\\work\\src");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "C:/", "C:\\Users\\me", true), "C:\\");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "D:\\code\\", "C:\\Users\\me", true), "D:\\code");

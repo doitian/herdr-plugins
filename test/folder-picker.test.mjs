@@ -155,6 +155,32 @@ test("a typed path keeps literal spaces and Windows drive-root paths", async () 
   assert.ok(windowsAsked.includes("D:\\src"));
 });
 
+test("typed paths classify home tokens and Windows syntax for the target platform", async () => {
+  const asked = [];
+  const { picker } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/work",
+    listDirs: async (m, folder) => {
+      asked.push(folder);
+      if (["/work", "/work/~scratch", "/home/me/scratch", "/work/C:/src"].includes(folder)) {
+        return { path: folder, names: ["child"] };
+      }
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  await picker.start();
+  await picker.change("~scratch/");
+  assert.equal(picker.folder, "/work/~scratch");
+  await picker.change("/work/");
+  await picker.change("~/scratch/");
+  assert.equal(picker.folder, "/home/me/scratch");
+  await picker.change("/work/");
+  await picker.change("C:/src/");
+  assert.equal(picker.folder, "/work/C:/src");
+  assert.ok(asked.includes("/work/C:/src"));
+  assert.ok(!asked.includes("C:/src"));
+});
+
 test("a typed path entered while startup is pending goes there when ready", async () => {
   const host = deferred();
   const asked = [];
