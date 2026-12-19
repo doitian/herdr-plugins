@@ -19,23 +19,38 @@ const hostKey = (machine) => machine ?? "";
 const readCache = () => parseCache(localStorage.getItem(CACHE));
 const writeCache = (cache) => localStorage.setItem(CACHE, JSON.stringify(cache));
 
-// `hc-bot list --json` on one machine. A command that can't start is a machine without hc-bot (or one that can't be
-// asked), which contributes no bots rather than an error; a command that ran and failed says why.
+const said = (error) => String(error?.message ?? error ?? "").trim().split("\n")[0].slice(0, 200);
+
+// Whether a Unix shell on `machine` finds hc-bot: false says it isn't installed, null that the shell couldn't be
+// asked either. exec rejects for a missing program, a timeout and an unreachable machine alike, so this is what tells
+// a machine without hc-bot from one whose list failed.
+async function hasBotOn(machine) {
+  try {
+    const result = await exec("sh", ["-c", "command -v hc-bot >/dev/null 2>&1"], { on: machine ?? null, timeout: 10_000 });
+    return result.code === 0;
+  } catch {
+    return null;
+  }
+}
+
+// `hc-bot list --json` on one machine. A machine where hc-bot isn't installed contributes no bots; a machine whose
+// list couldn't be read says why and keeps the rows it last gave.
 async function listOn(machine) {
   let result;
   try {
     result = await exec("hc-bot", ["list", "--json"], { on: machine ?? null, timeout: 20_000 });
-  } catch {
-    return { missing: true };
+  } catch (error) {
+    if (await hasBotOn(machine) === false) return { missing: true };
+    return { error: said(error) || "couldn't run hc-bot" };
   }
   if (result.code !== 0) {
-    const said = (result.stderr || result.stdout || `hc-bot list failed (exit ${result.code})`).trim().split("\n")[0];
-    return { error: said.slice(0, 200) || "hc-bot list failed" };
+    const why = (result.stderr || result.stdout || `hc-bot list failed (exit ${result.code})`).trim().split("\n")[0];
+    return { error: why.slice(0, 200) || "hc-bot list failed" };
   }
   try {
     return { bots: parseBots(machine, JSON.parse(result.stdout || "[]")) };
-  } catch (e) {
-    return { error: String(e?.message ?? e).slice(0, 200) };
+  } catch (error) {
+    return { error: said(error) || "hc-bot list printed something that isn't JSON" };
   }
 }
 
@@ -90,11 +105,19 @@ export default class Bots extends View {
     return visibleBots(combineBots(lists), this.query);
   }
 
+  // Keep the selected bot selected when a refreshed list adds, removes or reorders rows around it.
+  reanchor(id) {
+    if (!id) return;
+    const at = this.rows().findIndex((bot) => bot.id === id);
+    if (at >= 0) this.at = at;
+  }
+
   async refresh(cx) {
     const hosts = HOSTS(), keys = new Set(hosts.map(hostKey));
     for (const key of [...this.lists.keys()]) if (!keys.has(key)) this.lists.delete(key);
     await Promise.all(dueHosts(hosts, this.cache, Date.now()).map(async (machine) => {
       const key = hostKey(machine), answer = await listOn(machine);
+      const selected = this.rows()[this.at]?.id ?? null;
       if (answer.missing) {
         this.lists.set(key, { bots: [], error: null });
         this.cache = cachePut(this.cache, machine, [], Date.now());
@@ -107,6 +130,8 @@ export default class Bots extends View {
         this.cache = cachePut(this.cache, machine, answer.bots, Date.now());
         writeCache(this.cache);
       }
+      this.reanchor(selected);
+      cx.notify();
     }));
     this.loaded = true;
     cx.notify();
@@ -126,7 +151,7 @@ export default class Bots extends View {
   }
 
   rememberStarted(machine, name, address) {
-    this.cache = markRunning(this.cache, machine, name, address, Date.now());
+    this.cache = markRunning(this.cache, machine, name, address);
     writeCache(this.cache);
     const key = hostKey(machine), list = this.lists.get(key);
     if (!list) return;
@@ -135,29 +160,18 @@ export default class Bots extends View {
 
   go(bot, cx) {
     if (!bot || this.busy) return;
+    if (bot.address) {
+      const target = tabForTerminal(panes(), bot.address);
+      if (target) return this.finish(target);
+    }
     if (bot.error) {
       this.close();
       notify({ title: `${bot.name} can't start`, body: bot.error.slice(0, 200), level: "error", timeout: 20_000 });
       return;
     }
-    if (bot.address) {
-      const target = tabForTerminal(panes(), bot.address);
-      if (target) return this.finish(target);
-      this.busy = `Focusing ${bot.name}…`;
-      cx.notify();
-      spawn(cx, async (cx) => {
-        try {
-          const found = await this.waitTab(cx, bot.address);
-          if (!found) {
-            this.close();
-            return notify({ title: `Couldn't find ${bot.name}'s tab`, body: bot.address, level: "error", timeout: 20_000 });
-          }
-          this.finish(found);
-        } catch (e) { this.close(); throw e; }
-      });
-      return;
-    }
-    this.busy = `Starting ${bot.name}…`;
+    // A cached address whose tab is gone may be a bot stopped since, or one running outside Herdr; `hc-bot start`
+    // leaves a running bot where it is, shows one without a tab, and starts a stopped one.
+    this.busy = bot.address ? `Opening ${bot.name}…` : `Starting ${bot.name}…`;
     cx.notify();
     spawn(cx, async (cx) => {
       try {
@@ -165,12 +179,12 @@ export default class Bots extends View {
           .catch((error) => ({ error }));
         if (result.error) {
           this.close();
-          return notify({ title: `${bot.name} didn't start`, body: String(result.error?.message ?? result.error).slice(0, 200), level: "error", timeout: 20_000 });
+          return notify({ title: `${bot.name} didn't start`, body: said(result.error).slice(0, 200), level: "error", timeout: 20_000 });
         }
         if (result.code !== 0) {
           this.close();
-          const said = (result.stderr || result.stdout || `hc-bot start failed (exit ${result.code})`).trim().split("\n")[0];
-          return notify({ title: `${bot.name} didn't start`, body: said.slice(0, 200), level: "error", timeout: 20_000 });
+          const why = (result.stderr || result.stdout || `hc-bot start failed (exit ${result.code})`).trim().split("\n")[0];
+          return notify({ title: `${bot.name} didn't start`, body: why.slice(0, 200), level: "error", timeout: 20_000 });
         }
         const address = startedAddress(bot.machine, result.stdout) ?? terminalForBot(terminals(), bot.machine, bot.name)?.address ?? null;
         if (!address) {

@@ -73,11 +73,12 @@ test("remote machines are asked only when their cached list is missing or stale"
   assert.deepEqual(parseCache(JSON.stringify({ d7l: { bots: "no", at: 1 }, d9l: { bots: [], at: 2 } })), { d9l: { bots: [], at: 2 } });
 });
 
-test("starting a bot updates its cached row so it isn't started again within the cache's life", () => {
-  const cache = cachePut({}, "d7l", parseBots("d7l", [row("triage")]), 10);
-  const next = markRunning(cache, "d7l", "triage", "d7l/t9", 20);
+test("starting a bot updates its cached row without renewing the whole machine's cache", () => {
+  const cache = cachePut({}, "d7l", parseBots("d7l", [row("triage"), row("other")]), 10);
+  const next = markRunning(cache, "d7l", "triage", "d7l/t9");
   assert.equal(next.d7l.bots[0].address, "d7l/t9");
-  assert.equal(next.d7l.at, 20);
+  assert.equal(next.d7l.bots[1].address, null);
+  assert.equal(next.d7l.at, 10);
   assert.equal(cache.d7l.bots[0].address, null);
 });
 

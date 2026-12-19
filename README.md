@@ -87,11 +87,12 @@ left alone by the other apps and the menu's own keys.
 Bots (`b`) opens the bot picker (`mods/cc-bots`, also in the command palette as **Bots: go to or start a bot** and
 `herdr-app do mod.open --name cc-bots`). It combines the bots of this computer and every connected machine into one
 list, each row showing the bot's name, state and machine, with a search box, ↑ ↓ (or ctrl+j and ctrl+k) and Enter;
-Esc leaves. Selecting a running bot focuses its tab; selecting a stopped one runs `hc-bot start` on its machine and
-focuses the tab as soon as Herdr has it. Each remote machine's `hc-bot list --json` answer is cached in the picker's
-localStorage for a minute, so reopening the picker does not ask remote machines again until the cache is stale; this
-computer is asked each time, and starting a bot updates its cached row. A machine without `hc-bot`, or one that can't
-be asked, contributes no bots; a machine whose list failed keeps its last rows and shows the error under the list.
+Esc leaves. Selecting a running bot focuses its tab; selecting a stopped one, or one whose cached tab is gone, runs `hc-bot start`
+on its machine and focuses the tab when it is ready. Each remote machine's `hc-bot list --json` answer is cached in the
+picker's localStorage for a minute, so reopening the picker does not ask remote machines again until the cache is
+stale; this computer is asked each time, and starting a bot updates its cached row. A machine without `hc-bot`
+contributes no bots; a machine whose list or start failed keeps its last rows and shows the error under the list. The
+selection stays on the same bot while a machine's answer reorders the rows.
 
 Three entries in `mods/cc-new-menu/plannotator.js` — Review (`r`), Open (`f`) and Last (`l`), each with the same
 glyph, Lucide's `message-square-text` in `mods/cc-new-menu/icons/plannotator.svg` — run

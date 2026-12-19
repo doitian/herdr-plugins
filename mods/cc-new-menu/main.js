@@ -20,6 +20,8 @@ const KNOWN = "cc-new-menu.known";
 // Whether each remote machine's launcher shell is Windows' PowerShell, asked once with uname -s; a machine that
 // doesn't answer is taken as Unix, like Herdr's own remote checks.
 const OS = "cc-new-menu.os";
+// Whether each machine had hc-bot the last time the menu asked, so its row and key work at once while it checks again.
+const BOTS = "cc-new-menu.bots";
 
 // The repo's main checkout, which a linked worktree's setup copies from; null outside git.
 async function mainOf(folder) {
@@ -48,15 +50,26 @@ export default class NewMenu extends View {
     // another one. Named as the machine that tab starts on knows it.
     this.terminal = onHost(terminalAt(focused()), machine);
     // Whether hc-bot is installed on the space's host: its bot picker row is offered only where there is something
-    // to list.
-    this.hasBots = false;
+    // to list. The last answer is shown at once while a fresh check runs beside the agents check.
+    const knownBots = shared(BOTS)?.[where];
+    this.hasBots = knownBots === true;
+    this.botsKnown = knownBots !== undefined;
+    this.botsChecking = !checking();
+    this.botsPending = false;
     // This computer's shell is PowerShell on Windows outside WSL; a remote one is asked below.
     this.windows = machine ? shared(OS)?.[machine] === true : appWindow()?.platform === "windows" && !settings().wsl;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    if (!checking()) spawn(cx, async (cx) => {
+      const ok = await exec("hc-bot", ["--version"], { on: machine ?? null, timeout: 10_000 }).then((r) => r.code === 0, () => false);
+      this.hasBots = ok;
+      this.botsKnown = true;
+      this.botsChecking = false;
+      setShared(BOTS, { ...shared(BOTS), [where]: ok });
+      cx.notify();
+      if (ok && this.botsPending) { this.botsPending = false; this.openBots(); }
+    });
     spawn(cx, async (cx) => {
-      const bots = checking() ? Promise.resolve(false)
-        : exec("hc-bot", ["--version"], { on: machine ?? null, timeout: 10_000 }).then((r) => r.code === 0, () => false);
       try {
         this.known = await knownAgents({ on: machine });
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.known });
@@ -66,9 +79,13 @@ export default class NewMenu extends View {
         this.windows = r?.code === 0 && !/^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/.test(r.stdout.trim());
         setShared(OS, { ...shared(OS), [machine]: this.windows });
       }
-      this.hasBots = await bots;
       cx.notify();
     });
+  }
+
+  openBots() {
+    closeOverlay(props().overlay);
+    run("mod.open", { name: "cc-bots" });
   }
 
   row(id, glyph, name, hint, action) {
@@ -153,9 +170,9 @@ export default class NewMenu extends View {
         if (action.agent !== undefined) return start(agents[action.agent].run);
         if (action.plannotator) return launch(action.plannotator, cx);
         if (action.bots) {
-          if (!this.hasBots) return;
-          closeOverlay(props().overlay);
-          return run("mod.open", { name: "cc-bots" });
+          if (this.hasBots) return this.openBots();
+          if (this.botsChecking) this.botsPending = true;
+          return;
         }
         if (action.worktree) return worktree(action.worktree, cx);
         if (action.space) { closeOverlay(props().overlay); return run("space.new"); }
@@ -167,8 +184,7 @@ export default class NewMenu extends View {
         .children(apps.map((a) => this.row(a.key, glyph(a), a.name, APPS[a.key].letter, () => start(a.run)))))
       .when(this.hasBots, (el) => el
         .child(heading("BOTS"))
-        .child(this.row("bots", svg("icons/agent.svg").size(14).text_color(t.foreground), "Bots", "b",
-          () => { closeOverlay(props().overlay); run("mod.open", { name: "cc-bots" }); })))
+        .child(this.row("bots", svg("icons/agent.svg").size(14).text_color(t.foreground), "Bots", "b", () => this.openBots())))
       .when(agents.length > 0, (el) => el
         .child(heading("START AN AGENT"))
         .children(agents.map((a, i) => this.row(a.key, glyph(a), a.name, i < 9 ? String(i + 1) : "", () => start(a.run)))))

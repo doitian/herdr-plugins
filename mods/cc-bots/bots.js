@@ -72,7 +72,7 @@ export function visibleBots(bots, query) {
       bot.name,
       machineLabel(bot.machine),
       stateOf(bot),
-      (bot.command ?? []).join(" "),
+      (Array.isArray(bot.command) ? bot.command : []).join(" "),
       bot.error ?? "",
       bot.hcError ?? "",
     ].join(" ").toLowerCase();
@@ -88,7 +88,7 @@ export function parseCache(text) {
   const out = {};
   for (const [key, entry] of Object.entries(data)) {
     if (!entry || typeof entry !== "object" || !Array.isArray(entry.bots) || typeof entry.at !== "number") continue;
-    out[key] = { bots: entry.bots, at: entry.at };
+    out[key] = { bots: entry.bots.filter((bot) => bot && typeof bot.name === "string" && bot.name), at: entry.at };
   }
   return out;
 }
@@ -110,13 +110,14 @@ export function cachePut(cache, machine, bots, now) {
 }
 
 // The cache row for a bot hc-bot started, so the next open within the TTL shows it running instead of starting it
-// again. A machine with no cached list keeps none.
-export function markRunning(cache, machine, name, address, now) {
+// again. Only the row changes: the machine's timestamp still belongs to its full list, so starting one bot does not
+// extend the life of every other stale row. A machine with no cached list keeps none.
+export function markRunning(cache, machine, name, address) {
   const key = machine ?? "";
   const entry = cache?.[key];
   if (!entry || !Array.isArray(entry.bots)) return cache ?? {};
   const bots = entry.bots.map((bot) => (bot.name === name ? { ...bot, address: address ?? bot.address } : bot));
-  return { ...cache, [key]: { ...entry, bots, at: now } };
+  return { ...cache, [key]: { ...entry, bots } };
 }
 
 // The live terminal hc-bot made for `name` on `machine`, found by the label it puts on it (which is there before
