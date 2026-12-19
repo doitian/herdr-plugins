@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PREVIEW, QUIET_MS, SITE_MS, guarded, logFile } from "../mods/cc-tasks/errors.js";
 
-const MODS = ["cc-tasks", "cc-sync", "cc-start", "cc-new-menu", "cc-picker", "cc-bots"];
+const MODS = ["cc-tasks", "cc-sync", "cc-start", "cc-new-menu", "cc-picker", "cc-bots", "cc-folders"];
 const MOD = "cc-tasks";
 const sources = (mod) => readdirSync(new URL(`../mods/${mod}/`, import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isFile() && entry.name.endsWith(".js") && entry.name !== "errors.js")
