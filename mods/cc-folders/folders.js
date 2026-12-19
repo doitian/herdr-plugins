@@ -68,7 +68,7 @@ export function powershellListCommand(folder) {
     + "$d=[IO.Directory]::GetCurrentDirectory(); "
     + "$o=[Text.Encoding]::UTF8; "
     + "[Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($d))); "
-    + "Get-ChildItem -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } "
+    + "Get-ChildItem -LiteralPath $d -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } "
     + "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
 }
 
