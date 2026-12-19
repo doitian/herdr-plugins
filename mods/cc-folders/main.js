@@ -5,33 +5,57 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking } from "herdr";
-import { DEFAULT_START, LIST_JS, LIST_SH, backspaceAction, descendFolder, displayPath, enterAction, joinFolder, matchFolders, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, startPath, targetMachine } from "./folders.js";
+import { spaces, panes, focused, run, exec, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking, machines, window as appWindow, settings as appSettings } from "herdr";
+import { DEFAULT_START, LIST_JS, LIST_SH, displayPath, isWindowsPath, joinFolder, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, targetMachine, unreachableAnswers, windowsFromUname } from "./folders.js";
+import { Picker } from "./picker.js";
 import { guarded } from "./errors.js";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
 const { click, spawn } = guarded({ mod: "cc-folders", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
-const DIRS_JS = 'const p=require("path"),o=require("os"),h=o.homedir();process.stdout.write(h+"\\n"+(process.env.HERDR_APP_HOME||p.join(h,".config","herdr-app")))';
-const DIRS_SH = 'printf "%s\\n%s" "$HOME" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"';
+const DIRS_JS = 'const p=require("path"),o=require("os"),h=o.homedir();process.stdout.write(JSON.stringify({home:h,appHome:process.env.HERDR_APP_HOME||p.join(h,".config","herdr-app"),platform:process.platform}))';
+const DIRS_SH = 'printf "%s\\n%s\\n%s" "$HOME" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}" "$(uname -s 2>/dev/null)"';
 const DIRS_PS = "[Console]::Write($HOME + \"`n\" + $(if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME '.config/herdr-app' }))";
 const BACKSPACE_ACTION = "cc-folders_backspace";
 
-// The home and app folder of `machine` (this computer's for null), or null when it didn't answer.
+// The home and app folder of `machine` (this computer's for null) and whether it runs Windows, or null when it
+// didn't answer.
 async function hostDirs(machine) {
-  if (!machine) return { home: home(), appHome: appHome() };
+  if (!machine) {
+    const platform = appWindow()?.platform, localHome = home();
+    const windows = platform ? platform === "windows" && !appSettings()?.wsl : isWindowsPath(localHome);
+    return { home: localHome, appHome: appHome(), windows };
+  }
   const ask = async (program, args) => {
     const r = await exec(program, args, { on: machine, timeout: 20_000 }).catch(() => null);
     return r?.code === 0 ? r.stdout : "";
   };
   const lines = (text) => String(text ?? "").trim().split(/\r?\n/);
-  const node = lines(await ask("node", ["-e", DIRS_JS]));
-  if (node.length >= 2 && node[0] && node[1]) return { home: node[0].trim(), appHome: node[1].trim() };
+  let info = null;
+  try {
+    const parsed = JSON.parse(String(await ask("node", ["-e", DIRS_JS])).trim());
+    if (parsed && typeof parsed.home === "string" && parsed.home && typeof parsed.appHome === "string" && parsed.appHome) {
+      info = { home: parsed.home, appHome: parsed.appHome, windows: parsed.platform === "win32" };
+    }
+  } catch { /* fall back to sh and PowerShell */ }
+  if (info) return info;
   const sh = lines(await ask("sh", ["-c", DIRS_SH]));
-  if (sh.length >= 2 && sh[0] && sh[1]) return { home: sh[0].trim(), appHome: sh[1].trim() };
+  if (sh.length >= 2 && sh[0] && sh[1]) {
+    return { home: sh[0].trim(), appHome: sh[1].trim(), windows: windowsFromUname(sh[2]) };
+  }
   const ps = lines(await ask("powershell.exe", ["-NoProfile", "-Command", DIRS_PS]));
-  if (ps.length >= 2 && ps[0] && ps[1]) return { home: ps[0].trim(), appHome: ps[1].trim() };
+  if (ps.length >= 2 && ps[0] && ps[1]) return { home: ps[0].trim(), appHome: ps[1].trim(), windows: true };
   return null;
+}
+
+function machineGroups() {
+  const ready = [], unavailable = [];
+  for (const m of (machines() ?? [])) {
+    if (!m?.name) continue;
+    if (m.layout === "ready") ready.push(m.name);
+    else unavailable.push(m.name);
+  }
+  return { machines: ready, unavailable };
 }
 
 // The folder picker's start setting from this computer's file, or from `machine`'s own command-center.json when it
@@ -54,7 +78,7 @@ async function startOn(machine, info) {
 // The resolved folder and its immediate subdirectories on `machine`. Node is asked first, so paths and names with
 // spaces or newlines survive on every OS and a symlinked path resolves on the target filesystem; sh and PowerShell are
 // the fallbacks for a machine without Node. A fallback that cannot resolve/read the folder exits non-zero rather than
-// reporting an empty one.
+// reporting an empty one; only when no backend could start is the failure marked unreachable.
 async function listDirs(machine, folder) {
   const on = machine ?? null;
   const failed = (error) => ({ error, code: 1, stdout: "", stderr: String(error?.message ?? error ?? "") });
@@ -75,35 +99,44 @@ async function listDirs(machine, folder) {
   }
   const why = [node.error?.message, node.stderr, sh.error?.message, sh.stderr, ps.error?.message, ps.stderr, "Couldn't read this folder"]
     .map((line) => String(line ?? "").trim()).find(Boolean);
-  throw new Error(why.split("\n")[0]);
+  const error = new Error(why.split("\n")[0]);
+  error.unreachable = unreachableAnswers([node, sh, ps]);
+  throw error;
 }
 
 export default class Folders extends View {
   init(_props, cx) {
-    this.machine = targetMachine(spaces(), focused());
-    this.home = this.machine ? "" : home();
-    this.folder = "";
-    this.spelling = "";
-    this.query = "";
-    this.children = [];
-    this.at = 0;
-    this.seq = 0;
-    this.loading = true;
-    this.error = "";
     this.backspaceAt = 0;
     this.scroll = ScrollHandle.new();
     this.inputFocused = true;
     this.input = InputState.new({ placeholder: "Type part of a subfolder name" });
-    this.input.on("change", (_e, cx) => {
-      this.query = this.input.value();
-      this.at = 0;
-      cx.notify();
+    this.picker = new Picker({
+      machine: targetMachine(spaces(), focused()),
+      home: home(),
+      hostDirs,
+      startOn,
+      listDirs,
+      machineGroups: () => machineGroups(),
+      notify: (note) => notify(note),
+      open: (folder, machine, spelling) => {
+        const [command, args] = openFolderAction(spaces(), panes(), folder, machine, spelling);
+        this.close();
+        run(command, args);
+      },
+      focus: () => this.input.focus(),
+      scrollTop: () => this.scroll.scroll_to_item(0),
+      setInput: (value) => this.input.set_value(value),
+      changed: () => cx.notify(),
     });
-    this.input.on("submit", (_e, cx) => this.submit(cx));
+    this.input.on("change", (_e, cx) => {
+      this.track(cx, this.picker.change(this.input.value()));
+    });
+    this.input.on("submit", (_e, cx) => {
+      this.track(cx, this.picker.submit(this.input.value()));
+    });
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     this.handle = cx.focus_handle();
-    this.closed = false;
     this.input.focus();
     if (!checking()) {
       try {
@@ -113,99 +146,29 @@ export default class Folders extends View {
           { keystroke: "backspace", action: BACKSPACE_ACTION, context: "cc-folders-empty" },
         ]);
       } catch { /* the root key handler still covers an empty box */ }
-      cx.timer.after(100, () => { if (!this.closed) this.input.focus(); });
-      spawn(cx, async (cx) => { await this.start(cx); });
+      cx.timer.after(100, () => { if (!this.picker.closed) this.input.focus(); });
+      spawn(cx, async () => { await this.picker.start(); });
     }
   }
 
+  track(cx, task) {
+    if (!task) return;
+    spawn(cx, async () => { await task; });
+  }
+
   close() {
-    this.closed = true;
+    this.picker.close();
     closeOverlay(props().overlay);
   }
 
   display() {
-    const path = this.folder ? displayPath(this.folder, this.home) : "\u2026";
-    return this.machine ? `${this.machine}: ${path}` : path;
+    const p = this.picker;
+    if (p.switching) return `${p.switching}: \u2026`;
+    const path = p.folder ? displayPath(p.folder, p.home) : "\u2026";
+    return p.machine ? `${p.machine}: ${path}` : path;
   }
 
-  matches() {
-    return matchFolders(this.children, this.query);
-  }
-
-  async start(cx) {
-    const info = await hostDirs(this.machine);
-    if (!info) {
-      this.loading = false;
-      this.error = `${this.machine} didn't answer`;
-      cx.notify();
-      return;
-    }
-    this.home = info.home;
-    const value = await startOn(this.machine, info);
-    this.folder = startPath(value, info.home);
-    this.spelling = this.folder;
-    await this.load(cx);
-  }
-
-  async load(cx) {
-    const seq = ++this.seq;
-    const folder = this.folder;
-    this.children = [];
-    this.at = 0;
-    this.loading = true;
-    this.error = "";
-    cx.notify();
-    try {
-      const result = await listDirs(this.machine, folder);
-      if (seq !== this.seq) return;
-      this.folder = result.path;
-      this.spelling = folder;
-      this.children = result.names;
-    } catch (error) {
-      if (seq !== this.seq) return;
-      this.folder = folder;
-      this.spelling = folder;
-      this.children = [];
-      this.error = String(error?.message ?? error).split("\n")[0].slice(0, 200);
-    }
-    this.loading = false;
-    this.input.focus();
-    cx.notify();
-  }
-
-  goTo(folder, cx) {
-    if (!folder) return;
-    this.folder = folder;
-    this.spelling = folder;
-    this.query = "";
-    this.at = 0;
-    this.input.set_value("");
-    this.scroll.scroll_to_item(0);
-    cx.notify();
-    spawn(cx, async (cx) => { await this.load(cx); });
-  }
-
-  descend(name, cx) {
-    if (!name) return;
-    this.goTo(descendFolder(this.folder, this.spelling, name), cx);
-  }
-
-  openFolder(folder) {
-    if (!folder || this.loading || this.error) return;
-    const [command, args] = openFolderAction(spaces(), panes(), folder, this.machine, this.spelling);
-    this.close();
-    run(command, args);
-  }
-
-  submit(cx) {
-    this.query = this.input.value();
-    const action = enterAction({ folder: this.folder, query: this.query, matches: this.matches(), at: this.at, loading: this.loading, error: this.error });
-    if (!action) return;
-    if (action.kind === "open") return this.openFolder(action.folder);
-    this.descend(action.name, cx);
-  }
-
-  forwardBackspace(cx) {
+  forwardBackspace() {
     const win = typeof window !== "undefined" ? window : globalThis.window;
     if (win && typeof win.dispatch_action === "function") {
       win.dispatch_action("input::Backspace");
@@ -226,24 +189,19 @@ export default class Folders extends View {
     } else return;
     this.input.set_value(next);
     this.input.set_selected_range({ start: cursor, end: cursor });
-    this.query = next;
-    this.at = 0;
-    cx.notify();
+    this.picker.setQuery(next);
   }
 
   onBackspace(cx) {
     this.backspaceAt = Date.now();
-    const action = backspaceAction({ folder: this.folder, query: this.input.value() });
+    const action = this.picker.backspace(this.input.value());
     if (!action) return;
-    if (action.kind === "parent") this.goTo(action.folder, cx);
-    else if (action.kind === "native") this.forwardBackspace(cx);
+    if (action.kind === "parent") this.track(cx, action.task);
+    else if (action.kind === "native") this.forwardBackspace();
   }
 
   moveSelection(by) {
-    if (!this.query) return;
-    const matches = this.matches();
-    if (!matches.length) return;
-    this.at = (this.at + by + matches.length) % matches.length;
+    this.picker.moveSelection(by);
   }
 
   key(e, cx) {
@@ -266,22 +224,27 @@ export default class Folders extends View {
     return h_flex().id(`cc-folder-${index}`).flex_none().h(32).px(10).gap(8).items_center().rounded(7).cursor_pointer()
       .when(on, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .on_click(click((_e, cx) => this.descend(name, cx)))
+      .on_click(click((_e, cx) => this.track(cx, this.picker.descend(name))))
       .child(svg("mods/workspace-chrome/folder.svg").size(14).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(name));
   }
 
   render() {
     const t = theme();
-    const matches = this.matches();
-    const searching = Boolean(this.query);
-    this.at = Math.min(this.at, Math.max(0, matches.length - 1));
-    if (matches.length) this.scroll.scroll_to_item(searching ? this.at : 0);
+    const p = this.picker;
+    const matches = p.matches();
+    const searching = Boolean(p.query);
+    p.at = Math.min(p.at, Math.max(0, matches.length - 1));
+    if (!p.switching && matches.length) this.scroll.scroll_to_item(searching ? p.at : 0);
+    const shownMachine = p.switching || p.machine;
+    const hint = p.switching ? `Switching to ${p.switching}\u2026 \u00b7 esc close`
+      : searching ? "\u21b5 go into the selected folder \u00b7 \u2191\u2193 choose \u00b7 esc close"
+      : "\u21b5 open this folder \u00b7 type to look inside \u00b7 \u232b parent";
 
     return v_flex()
       .id("cc-folders")
       .track_focus(this.handle)
-      .key_context(this.query ? "cc-folders" : "cc-folders-empty")
+      .key_context(p.query ? "cc-folders" : "cc-folders-empty")
       .on_action(BACKSPACE_ACTION, (_e, cx) => this.onBackspace(cx))
       .on_key_down((e, cx) => this.key(e, cx))
       .w_full()
@@ -292,27 +255,27 @@ export default class Folders extends View {
       .text_size(13)
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Open folder"))
-        .when(Boolean(this.machine), (el) => el.child(div().mr(8).px(6).py(2).rounded(5).text_size(11).text_color(t.dim).child(this.machine)))
+        .when(Boolean(shownMachine), (el) => el.child(div().mr(8).px(6).py(2).rounded(5).text_size(11).text_color(t.dim).child(shownMachine)))
         .child(div().id("cc-folders-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(click(() => this.close())).child("Esc")))
       .child(h_flex().gap(10).items_center()
         .child(div().min_w(0).max_w(300).flex_none().truncate().text_size(13).font_semibold().text_color(t.foreground)
-          .tooltip(this.folder || this.display()).child(this.display()))
+          .tooltip(p.switching ? this.display() : p.folder || this.display()).child(this.display()))
         .child(h_flex().h(36).flex_1().min_w(0).px(10).gap(8).items_center().rounded(9).border_1()
           .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).cursor_pointer()
           .on_click(click(() => this.input.focus()))
           .child(svg("mods/workspace-chrome/folder.svg").size(15).flex_none().text_color(t.dim))
           .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(12.8).text_color(t.foreground))))
-      .when(Boolean(this.error), (el) => el.child(div().px(10).text_size(12).text_color(t.blocked).child(this.error)))
-      .when(this.loading && !this.error, (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child("Looking for folders\u2026")))
-      .when(searching && !this.loading && !this.error && !matches.length, (el) => el
-        .child(div().px(10).text_size(12).text_color(t.dim).child(`No subfolder matches \u201c${this.query}\u201d`)))
-      .when(!searching && !this.loading && !this.error && matches.length === 0, (el) => el
+      .when(Boolean(p.switching), (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child(`Switching to ${p.switching}\u2026`)))
+      .when(!p.switching && Boolean(p.error), (el) => el.child(div().px(10).text_size(12).text_color(t.blocked).child(p.error)))
+      .when(!p.switching && p.loading && !p.error, (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child("Looking for folders\u2026")))
+      .when(!p.switching && searching && !p.loading && !p.error && !matches.length, (el) => el
+        .child(div().px(10).text_size(12).text_color(t.dim).child(`No subfolder matches \u201c${p.query}\u201d`)))
+      .when(!p.switching && !searching && !p.loading && !p.error && matches.length === 0, (el) => el
         .child(div().px(10).text_size(12).text_color(t.dim).child("No subfolders here")))
-      .when(matches.length > 0, (el) => el.child(v_flex().id("cc-folders-list").max_h(320).min_h(0).flex_none()
+      .when(!p.switching && matches.length > 0, (el) => el.child(v_flex().id("cc-folders-list").max_h(320).min_h(0).flex_none()
         .overflow_y_scrollbar().track_scroll(this.scroll)
-        .children(matches.map((name, i) => this.row(name, searching && i === this.at, t, i)))))
-      .child(div().pt(2).text_size(11).text_color(t.dim)
-        .child(searching ? "\u21b5 go into the selected folder \u00b7 \u2191\u2193 choose \u00b7 esc close" : "\u21b5 open this folder \u00b7 type to look inside \u00b7 \u232b parent"));
+        .children(matches.map((name, i) => this.row(name, searching && i === p.at, t, i)))))
+      .child(div().pt(2).text_size(11).text_color(t.dim).child(hint));
   }
 }

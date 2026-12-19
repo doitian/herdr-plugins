@@ -1,0 +1,281 @@
+// node --test
+// The folder picker's transitions apart from Herdr: typed shortcuts, staged machine switches and stale load guards
+// (mods/cc-folders/picker.js).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Picker } from "../mods/cc-folders/picker.js";
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, listDirs, machineGroups, open } = {}) {
+  const notes = [];
+  const opened = [];
+  const inputs = [];
+  const picker = new Picker({
+    machine,
+    home,
+    hostDirs: hostDirs ?? (async (m) => m
+      ? { home: `/home/${m}`, appHome: `/home/${m}/.config/herdr-app`, windows: false }
+      : { home, appHome: `${home}/.config/herdr-app`, windows: false }),
+    startOn: startOn ?? (async (m) => m ? `/home/${m}/codebase` : "/home/me/work"),
+    listDirs: listDirs ?? (async (_m, folder) => ({ path: folder, names: [] })),
+    machineGroups: machineGroups ?? (() => ({ machines: [], unavailable: [] })),
+    notify: (note) => notes.push(note),
+    open: open ?? ((...args) => opened.push(args)),
+    focus: () => {},
+    scrollTop: () => {},
+    setInput: (value) => inputs.push(value),
+    changed: () => {},
+  });
+  return { picker, notes, opened, inputs };
+}
+
+test("a machine shortcut waits for Enter so a folder query with its prefix can still be typed", async () => {
+  const hostCalls = [];
+  const { picker, notes, inputs } = makePicker({
+    machineGroups: () => ({ machines: ["build"], unavailable: [] }),
+    hostDirs: async (m) => {
+      hostCalls.push(m);
+      return m === "build"
+        ? { home: "/home/build", appHome: "/home/build/.config/herdr-app", windows: false }
+        : { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false };
+    },
+    startOn: async (m) => m === "build" ? "/srv/build" : "/home/me/work",
+    listDirs: async (m, folder) => m === "build"
+      ? { path: "/srv/build", names: [] }
+      : { path: folder, names: ["build:logs"] },
+  });
+  await picker.start();
+  assert.equal(picker.machine, null);
+  assert.equal(picker.ready, true);
+
+  assert.equal(picker.change("build:"), null);
+  assert.equal(picker.machine, null);
+  assert.equal(picker.switching, null);
+  assert.deepEqual(picker.matches(), ["build:logs"]);
+  assert.equal(picker.change("build:logs"), null);
+  assert.equal(picker.machine, null);
+  assert.deepEqual(picker.matches(), ["build:logs"]);
+  assert.equal(hostCalls.filter((m) => m === "build").length, 0);
+
+  await picker.submit("build:");
+  assert.equal(picker.machine, "build");
+  assert.equal(picker.folder, "/srv/build");
+  assert.equal(hostCalls.filter((m) => m === "build").length, 1);
+  assert.deepEqual(notes, []);
+  assert.equal(inputs.includes(""), true);
+
+  const offline = makePicker({
+    machineGroups: () => ({ machines: [], unavailable: ["away"] }),
+    listDirs: async (_m, folder) => ({ path: folder, names: ["away:logs"] }),
+  });
+  await offline.picker.start();
+  assert.equal(offline.picker.change("away:"), null);
+  assert.equal(offline.picker.query, "away:");
+  assert.deepEqual(offline.picker.matches(), ["away:logs"]);
+  assert.deepEqual(offline.notes, []);
+  assert.deepEqual(offline.inputs, []);
+});
+
+test("a failed initial host probe still lets a machine shortcut switch on Enter", async () => {
+  const { picker, notes } = makePicker({
+    machine: "d7l",
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "d7l"
+      ? null
+      : { home: "/home/box", appHome: "/home/box/.config/herdr-app", windows: true },
+    startOn: async () => "/srv/code",
+    listDirs: async () => ({ path: "/srv/code", names: ["app"] }),
+  });
+  await picker.start();
+  assert.equal(picker.ready, false);
+  assert.equal(picker.error, "d7l didn't answer");
+  assert.equal(picker.machine, "d7l");
+
+  await picker.submit("box:");
+  assert.equal(picker.switching, null);
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.home, "/home/box");
+  assert.equal(picker.windows, true);
+  assert.equal(picker.folder, "/srv/code");
+  assert.deepEqual(picker.children, ["app"]);
+  assert.equal(picker.error, "");
+  assert.deepEqual(notes, []);
+});
+
+test("a pending machine switch suppresses old-host navigation until the delayed target answers", async () => {
+  const hostBox = deferred();
+  const oldList = deferred();
+  const { picker, notes, opened } = makePicker({
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "box"
+      ? hostBox.promise
+      : { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false },
+    startOn: async (m) => m === "box" ? "/srv/box" : "/home/me/work",
+    listDirs: async (m, folder) => {
+      if (m === "box") return { path: "/srv/box", names: ["box-child"] };
+      if (folder === "/home/me") return oldList.promise;
+      return { path: folder, names: ["child"] };
+    },
+  });
+  await picker.start();
+  assert.equal(picker.folder, "/home/me/work");
+
+  const oldLoad = picker.goTo("/home/me");
+  assert.equal(picker.loading, true);
+  const switchTask = picker.submit("box:");
+  assert.ok(switchTask);
+  assert.equal(picker.switching, "box");
+  assert.equal(picker.machine, null);
+
+  assert.equal(picker.backspace(""), null);
+  assert.equal(picker.descend("child"), null);
+  assert.equal(picker.submit(""), null);
+  assert.deepEqual(opened, []);
+
+  oldList.resolve({ path: "/home/me", names: ["old-child"] });
+  await oldLoad;
+  assert.equal(picker.loading, false);
+  assert.equal(picker.switching, "box");
+  assert.equal(picker.submit(""), null);
+  assert.deepEqual(opened, []);
+  assert.equal(picker.machine, null);
+  assert.equal(picker.folder, "/home/me");
+
+  hostBox.resolve({ home: "/home/box", appHome: "/home/box/.config/herdr-app", windows: false });
+  await switchTask;
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.folder, "/srv/box");
+  assert.deepEqual(picker.children, ["box-child"]);
+  assert.equal(picker.switching, null);
+  assert.deepEqual(notes, []);
+});
+
+test("a target that drops after its home probe leaves the previous host and listing intact", async () => {
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "box"
+      ? { home: "/home/box", appHome: "/home/box/.config/herdr-app", windows: false }
+      : { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false },
+    startOn: async (m) => m === "box" ? "$HOME/codebase" : "/home/me/work",
+    listDirs: async (m, folder) => {
+      if (m === "box") {
+        const error = new Error("box didn't answer");
+        error.unreachable = true;
+        throw error;
+      }
+      return { path: folder, names: ["old-child"] };
+    },
+  });
+  await picker.start();
+  assert.equal(picker.folder, "/home/me/work");
+  assert.deepEqual(picker.children, ["old-child"]);
+
+  await picker.submit("box:");
+  assert.equal(picker.machine, null);
+  assert.equal(picker.home, "/home/me");
+  assert.equal(picker.folder, "/home/me/work");
+  assert.equal(picker.spelling, "/home/me/work");
+  assert.deepEqual(picker.children, ["old-child"]);
+  assert.equal(picker.error, "");
+  assert.equal(picker.switching, null);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].title, "box didn't answer");
+});
+
+test("a reachable target with a missing start folder switches and shows that folder's error", async () => {
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => m === "box"
+      ? { home: "/home/box", appHome: "/home/box/.config/herdr-app", windows: false }
+      : { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false },
+    startOn: async (m) => m === "box" ? "$HOME/missing" : "/home/me/work",
+    listDirs: async (m, folder) => {
+      if (m === "box") throw new Error("not a readable folder: /home/box/missing");
+      return { path: folder, names: ["old-child"] };
+    },
+  });
+  await picker.start();
+  await picker.submit("box:");
+  assert.equal(picker.machine, "box");
+  assert.equal(picker.home, "/home/box");
+  assert.equal(picker.folder, "/home/box/missing");
+  assert.equal(picker.spelling, "/home/box/missing");
+  assert.deepEqual(picker.children, []);
+  assert.equal(picker.loading, false);
+  assert.equal(picker.ready, true);
+  assert.match(picker.error, /not a readable folder/);
+  assert.equal(picker.switching, null);
+  assert.deepEqual(notes, []);
+});
+
+test("a failed switch leaves an in-flight startup on the current host alive", async () => {
+  const hostA = deferred();
+  const { picker, notes } = makePicker({
+    machine: "a",
+    machineGroups: () => ({ machines: ["box"], unavailable: [] }),
+    hostDirs: async (m) => {
+      if (m === "a") return hostA.promise;
+      if (m === "box") return null;
+      return { home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false };
+    },
+    startOn: async (m) => m === "a" ? "/srv/a" : "/srv/box",
+    listDirs: async (m, folder) => ({ path: folder, names: m === "a" ? ["a-child"] : [] }),
+  });
+  const startTask = picker.start();
+  assert.equal(picker.loading, true);
+  assert.equal(picker.ready, false);
+  await picker.submit("box:");
+  assert.equal(picker.switching, null);
+  assert.equal(picker.machine, "a");
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].title, "box didn't answer");
+  hostA.resolve({ home: "/home/a", appHome: "/home/a/.config/herdr-app", windows: false });
+  await startTask;
+  assert.equal(picker.machine, "a");
+  assert.equal(picker.home, "/home/a");
+  assert.equal(picker.folder, "/srv/a");
+  assert.deepEqual(picker.children, ["a-child"]);
+  assert.equal(picker.loading, false);
+  assert.equal(picker.ready, true);
+  assert.deepEqual(picker.matches(), ["a-child"]);
+});
+
+test("typing a Windows drive letter with no readable drive doesn't switch machines until Enter", async () => {
+  const calls = [];
+  const { picker, notes } = makePicker({
+    machineGroups: () => ({ machines: ["z"], unavailable: [] }),
+    hostDirs: async (m) => {
+      calls.push(["hosts", m]);
+      if (!m) return { home: "C:\\Users\\me", appHome: "C:\\Users\\me\\.config\\herdr-app", windows: true };
+      return { home: "/home/z", appHome: "/home/z/.config/herdr-app", windows: false };
+    },
+    startOn: async (m) => m ? "/srv/z" : "$HOME/work",
+    listDirs: async (m, folder) => {
+      calls.push(["lists", m, folder]);
+      if (folder === "Z:\\") throw new Error("not a readable folder: Z:\\");
+      return { path: m === "z" ? "/srv/z" : folder, names: m === "z" ? ["z-child"] : ["child"] };
+    },
+  });
+  await picker.start();
+  assert.equal(picker.machine, null);
+  assert.equal(picker.windows, true);
+  assert.equal(picker.folder, "C:\\Users\\me\\work");
+  await picker.change("z:");
+  assert.equal(picker.machine, null);
+  assert.equal(picker.switching, null);
+  assert.equal(picker.query, "z:");
+  assert.equal(calls.filter(([kind, who]) => kind === "hosts" && who === "z").length, 0);
+  assert.equal(picker.folder, "C:\\Users\\me\\work");
+  await picker.submit("z:");
+  assert.equal(picker.machine, "z");
+  assert.equal(picker.home, "/home/z");
+  assert.equal(picker.folder, "/srv/z");
+  assert.deepEqual(picker.children, ["z-child"]);
+  assert.equal(picker.switching, null);
+  assert.deepEqual(notes, []);
+});

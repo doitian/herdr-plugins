@@ -93,7 +93,7 @@ export function parsePsList(stdout) {
 
 // Windows paths are a drive letter or a UNC share; everything else is a POSIX path, where a backslash is an ordinary
 // filename character.
-const isWindowsPath = (path) => /^[A-Za-z]:[\\/]/.test(String(path ?? "")) || /^\\\\/.test(String(path ?? ""));
+export const isWindowsPath = (path) => /^[A-Za-z]:[\\/]/.test(String(path ?? "")) || /^\\\\/.test(String(path ?? ""));
 
 export function sepOf(path) {
   const s = String(path ?? "");
@@ -358,4 +358,44 @@ export function backspaceAction({ folder, query }) {
   const parent = parentRaw(folder);
   if (!parent || parent === folder) return null;
   return { kind: "parent", folder: parent };
+}
+
+export function machineShortcut(name, { machines = [], unavailable = [] } = {}) {
+  const value = String(name ?? "");
+  if (!value) return null;
+  if ((machines ?? []).includes(value)) return { kind: "machine", machine: value };
+  if ((unavailable ?? []).includes(value)) return { kind: "unavailable", machine: value };
+  return null;
+}
+
+// Typed shortcuts in the picker's box: `~/` for that machine's home, `/` for the filesystem root on Linux and
+// macOS, `X:` for a drive root on Windows, and `name:` for another machine Herdr knows. The path shortcuts need the
+// current machine's home and platform; a machine name is matched on Enter so a folder query such as `build:logs` can
+// still be typed. A drive is chosen before a machine of the same one-letter name; on Enter its fallback is the
+// machine that name would have chosen when the drive can't be listed.
+export function shortcutAction({ query, windows = false, machines = [], unavailable = [], ready = true, submit = false } = {}) {
+  const text = String(query ?? "");
+  if (text === "~/") return ready ? { kind: "home" } : null;
+  if (text === "/") return ready && !windows ? { kind: "root" } : null;
+  if (ready && windows && /^[A-Za-z]:$/.test(text)) {
+    return {
+      kind: "drive",
+      folder: `${text[0].toUpperCase()}:\\`,
+      fallback: submit ? machineShortcut(text.slice(0, -1), { machines, unavailable }) : null,
+    };
+  }
+  if (submit && text.endsWith(":")) return machineShortcut(text.slice(0, -1), { machines, unavailable });
+  return null;
+}
+
+// Whether every listing backend failed to start, rather than one of them starting and reporting that the folder
+// couldn't be read: the machine is unreachable when none of them could even run.
+export function unreachableAnswers(answers) {
+  return (answers ?? []).every((answer) => Boolean(answer?.error));
+}
+
+const UNIX_UNAME = /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|DragonFly|SunOS|AIX)/;
+export function windowsFromUname(text) {
+  const name = String(text ?? "").trim();
+  return Boolean(name) && !UNIX_UNAME.test(name);
 }
