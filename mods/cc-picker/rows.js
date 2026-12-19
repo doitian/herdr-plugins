@@ -22,9 +22,9 @@ export const aboveOf = (row) => ABOVE[row.kind] ?? 0;
 export const MARKER = 12;
 export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSpace: 88, whereGap: 4, whereMatch: 64, whereSep: 9, who: 112 };
 // The cell that says which machine a remote space is on, when the list holds one. It takes the room it needs from the
-// two columns beside it — 20 px from the space, 32 from who is in the tab — so the name and every breakpoint keep the
+// two columns beside it — 28 px from the space, 32 from who is in the tab — so the name and every breakpoint keep the
 // width they had at the same popup size.
-const MACHINE = { cell: 48, fromSpace: 20, fromWho: 32 };
+const MACHINE = { cell: 56, fromSpace: 28, fromWho: 32 };
 
 // The width of each column in a list `width` wide, and 0 for the cells a narrow popup leaves out: the name is the row's
 // own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has the space, the machine

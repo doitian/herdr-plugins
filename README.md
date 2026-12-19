@@ -178,17 +178,17 @@ so two tabs called `1` that both matched the branch `main` in different spaces s
 results have no headings above them — and a path that begins with its own space's name keeps only the part that adds
 something (`gradual-platform › sc-14758-…`; when that part is the tab's own name, the column says the space alone).
 When the list has a space on another computer, a machine cell of its own sits between the space and the match, on every
-row's `where` (`platform` · `on d7l` · `sc-15226-backoffice`), whether or not the query matched the machine, so a long
-space name cannot eat the machine name and two machines' spaces of one name still differ. Each cell has its own width,
-and the `›` sits inside the match cell's width along with its text, so neither a long space name nor a long match can
-overrun the column. The grouped list has no space/path column, since the space is on the heading above its rows, and
+row's `where` (`platform` · `d7l` · `sc-15226-backoffice`, the machine's full name on hover), whether or not the query
+matched the machine, so a long space name cannot eat the machine name and two machines' spaces of one name still
+differ. Each cell has its own width, and the `›` sits inside the match cell's width along with its text, so neither a
+long space name nor a long match can overrun the column. The grouped list has no space/path column, since the space is on the heading above its rows, and
 that heading says `on <machine>` for a remote space;
 a space's name and the `earlier` row's chevron sit in those same columns, over the names of the tabs under them.
 
 At the 640 px popup of `mod.json` the columns are 12 + 196 + 60 + 156 (88 for the space and 64 for the match, 4 px
-between them) + 112 px, with 10 px between the columns. When the list has a remote space, the machine cell adds 48 px
-and 4 px between the cells: 12 + 196 + 60 + 188 (68 for the space, 48 for the machine and 64 for the match) + 80 px.
-The space gives up 20 px and who gives up 32 px for it, so the name keeps its 196 px and the breakpoints below stay at
+between them) + 112 px, with 10 px between the columns. When the list has a remote space, the machine cell adds 56 px
+and 4 px between the cells: 12 + 196 + 60 + 188 (60 for the space, 56 for the machine and 64 for the match) + 80 px.
+The space gives up 28 px and who gives up 32 px for it, so the name keeps its 196 px and the breakpoints below stay at
 the same popup widths. A popup too narrow to keep the name's 160 px does not squeeze the name: cells go instead, the
 match first (below a 604 px popup, 36 px narrower than `mod.json`'s, where the name then gets 227 px and the space
 stays — it is what tells two rows apart), then who is in the tab (below 536 px, name 281 px, or 249 px with the

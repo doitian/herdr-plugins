@@ -403,8 +403,8 @@ test("every column of a row is at one x, and the name takes what the others leav
   // With a remote space in the list the column gains a machine cell of its own, and the space and who cells give it
   // the room, so the name still gets the same width.
   const remote = rowColumns(LIST, { searching: true, remote: true });
-  assert.equal(remote.whereMachine > 0, true);
-  assert.ok(remote.whereSpace > 0);
+  assert.equal(remote.whereMachine, 56);
+  assert.equal(remote.whereSpace, 60);
   assert.equal(remote.where, remote.whereSpace + ROW.whereGap + remote.whereMachine + ROW.whereGap + remote.whereMatch);
   assert.equal(remote.name, cols.name, "the name has the width it had without the machine cell");
   assert.ok(remote.name >= ROW.name);
@@ -511,23 +511,28 @@ test("a row on another machine says which machine on every query, not only when 
   assert.deepEqual(arrange(base, { query: "3" }).rows.find((r) => r.id === "ctx:t3").where, { space: "platform", machine: "d7l", match: null });
   assert.deepEqual(arrange(base, { query: "main" }).rows.find((r) => r.id === "ctx:t3").where, { space: "platform", machine: "d7l", match: "main" });
   assert.deepEqual(arrange(base, { query: "fuzzy" }).rows.find((r) => r.id === "ctx:t1").where, { space: "herdr-plugins", machine: null, match: null });
-  // The grouped list carries the machine on the space's heading instead, and the picker knows the list has one.
-  const grouped = arrange(base, { showEarlier: true });
+  // The grouped list carries the machine on the space's heading instead, and the picker knows the list has one. The
+  // default list, with quiet spaces still folded, already shows the busy remote space's machine on its heading.
+  const grouped = arrange(base, {});
   assert.equal(grouped.hasMachine, true);
   assert.equal(grouped.rows.find((r) => r.id === "head:s2").space.machine, "d7l");
-  assert.equal(grouped.rows.find((r) => r.id === "head:s1").space.machine, null);
+  assert.equal(grouped.rows.find((r) => r.id === "ctx:t3").space.machine, "d7l");
+  const expanded = arrange(base, { showEarlier: true });
+  assert.equal(expanded.rows.find((r) => r.id === "head:s1").space.machine, null);
   assert.equal(arrange(buildRows({ spaces: [space("s1", "local", [tab("t1", "one")])] }, {}), { query: "one" }).hasMachine, false);
 });
 
 test("two spaces with the same name on different machines are told apart by the machine each row names", () => {
-  const same = ["d7l", "d7r"].map((machine, i) => space(`s${i}`, "platform", [tab(`t${i}`, "3")], { machine }));
+  // Machine names that share a prefix still differ in the model, not only short ids like d7l.
+  const machineNames = ["ians-mbp-1", "ians-mbp-2"];
+  const same = machineNames.map((machine, i) => space(`s${i}`, "platform", [tab(`t${i}`, "3")], { machine }));
   const { rows, hasMachine } = arrange(buildRows({ spaces: same }, {}), { query: "3" });
   assert.equal(hasMachine, true);
   const drawn = rows.filter((r) => r.kind === "ctx");
   assert.deepEqual(drawn.map((r) => r.where.space), ["platform", "platform"]);
-  assert.deepEqual(drawn.map((r) => r.where.machine), ["d7l", "d7r"]);
+  assert.deepEqual(drawn.map((r) => r.where.machine), machineNames);
   assert.equal(new Set(drawn.map((r) => r.where.machine)).size, drawn.length, "no two rows name the same machine");
   // The grouped list keeps the machine on each space's heading.
   const grouped = arrange(buildRows({ spaces: same }, {}), { showEarlier: true }).rows.filter((r) => r.kind === "head");
-  assert.deepEqual(grouped.map((r) => r.space.machine), ["d7l", "d7r"]);
+  assert.deepEqual(grouped.map((r) => r.space.machine), machineNames);
 });

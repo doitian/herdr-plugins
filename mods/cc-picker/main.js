@@ -182,7 +182,7 @@ export default class Picker extends View {
         .child(div().w(MARKER + gap).flex_none()
           .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.space)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.space.name))))
         .child(h_flex().min_w(0).flex_1().gap(6).items_center()
-          .child(div().flex_1().min_w(0).truncate().child(r.space.name))
+          .child(div().min_w(0).truncate().child(r.space.name))
           .when(Boolean(r.space.machine), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`on ${r.space.machine}`))));
     }
     if (r.kind === "earlier") {
@@ -218,7 +218,8 @@ export default class Picker extends View {
       .when(cols.whereSpace > 0, (el) => el.child(h_flex().w(cols.where).flex_none().gap(ROW.whereGap).items_center()
         .child(div().w(cols.whereSpace).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where?.space ?? ""))
         .when(cols.whereMachine > 0, (d) => d.child(div().w(cols.whereMachine).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim)
-          .child(r.where?.machine ? `on ${r.where.machine}` : "")))
+          .when(Boolean(r.where?.machine), (c) => c.tooltip(`on ${r.where.machine}`))
+          .child(r.where?.machine ?? "")))
         .when(Boolean(cols.whereMatch) && Boolean(r.where?.match), (d) => d
           .child(h_flex().w(cols.whereMatch).flex_none().gap(ROW.whereGap).items_center()
             .child(div().w(cols.whereSep).flex_none().text_size(11).text_color(t.dim).child("›"))
