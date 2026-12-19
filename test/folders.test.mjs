@@ -4,8 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, cleanPath, displayPath, expandStart, findOpenSpace, folderKey, joinFolder, matchFolders, openFolderAction, parentFolder, powershellListCommand, samePath, startFromText, startOf, targetMachine } from "../mods/cc-folders/folders.js";
-import { execFileSync } from "node:child_process";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, LIST_PS, backspaceAction, cleanPath, displayPath, enterAction, expandStart, findOpenSpace, folderKey, joinFolder, matchFolders, openFolderAction, parentFolder, samePath, startFromText, startOf, targetMachine } from "../mods/cc-folders/folders.js";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,6 +56,14 @@ test("paths join and walk up on Unix and Windows, stopping at the root", () => {
   assert.equal(displayPath("/Users/me/codebase", "/Users/me"), "~/codebase");
   assert.equal(displayPath("/Users/me", "/Users/me"), "~");
   assert.equal(displayPath("C:\\Users\\me\\codebase", "C:\\Users\\me"), "~/codebase");
+  // On a POSIX filesystem a backslash is part of a name, not a separator.
+  assert.equal(cleanPath("/tmp/foo\\"), "/tmp/foo\\");
+  assert.equal(joinFolder("/tmp", "foo\\"), "/tmp/foo\\");
+  assert.equal(joinFolder("/tmp/foo\\", "child"), "/tmp/foo\\/child");
+  assert.equal(parentFolder("/tmp/foo\\"), "/tmp");
+  assert.equal(parentFolder("/tmp/foo\\/child"), "/tmp/foo\\");
+  assert.equal(samePath("/tmp/foo\\", "/tmp/foo"), false);
+  assert.equal(displayPath("/tmp/foo\\/bar", "/tmp"), "~/foo\\/bar");
 });
 
 test("subfolders match what is typed, case-insensitively, with starts and exact names first", () => {
@@ -65,32 +73,73 @@ test("subfolders match what is typed, case-insensitively, with starts and exact 
   assert.deepEqual(matchFolders(names, "back"), ["backend", "backend-old"]);
   assert.deepEqual(matchFolders(names, "zzz"), []);
   assert.deepEqual(matchFolders(["a", "a", ""], ""), ["a"]);
+  // A space is a query of its own, not trimmed away.
+  assert.deepEqual(matchFolders(["a b", "ab", "a"], " "), ["a b"]);
+  assert.deepEqual(matchFolders(["ab"], " "), []);
 });
 
-test("the folder listers return subfolders with spaces, quotes, $ and backticks in their names", () => {
+test("the folder listers return subfolders with spaces, quotes, $, backticks and (on POSIX) backslashes in their names", () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-folders-list-"));
-  const names = ["one", "two 2", "it's", "$HOME", "`tick`", "paren (1)"];
+  const names = ["one", "two 2", "it's", "it\u2019s", "$HOME", "`tick`", "paren (1)"];
+  if (process.platform !== "win32") names.push("foo\\");
   try {
     for (const name of names) mkdirSync(join(dir, name));
     symlinkSync(join(dir, "one"), join(dir, "linked"));
     const node = JSON.parse(execFileSync(process.execPath, ["-e", LIST_JS, dir], { encoding: "utf8" }));
     assert.deepEqual(node.sort(), [...names, "linked"].sort());
+    const missingNode = spawnSync(process.execPath, ["-e", LIST_JS, join(dir, "missing")], { encoding: "utf8" });
+    assert.notEqual(missingNode.status, 0);
     if (process.platform !== "win32") {
+      const runSh = (where) => spawnSync("sh", ["-c", LIST_SH, "sh", where], { encoding: "utf8" });
       const sh = execFileSync("sh", ["-c", LIST_SH, "sh", dir], { encoding: "utf8" }).split("\0").filter(Boolean);
       assert.deepEqual(sh.sort(), [...names, "linked"].sort());
+      const empty = mkdtempSync(join(tmpdir(), "cc-folders-empty-"));
+      try {
+        const ok = runSh(empty);
+        assert.equal(ok.status, 0);
+        assert.equal(ok.stdout, "");
+        const missing = runSh(join(empty, "missing"));
+        assert.notEqual(missing.status, 0);
+        assert.match(missing.stderr, /not a readable folder/);
+      } finally { rmSync(empty, { recursive: true, force: true }); }
     }
-    assert.equal(powershellListCommand("C:\\a'b $x"),
-      "Get-ChildItem -LiteralPath 'C:\\a''b $x' -Force -Directory | ForEach-Object { $_.Name }");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the picker uses the machine of the active focused terminal", () => {
+const POWERSHELL = ["powershell.exe", "powershell", "pwsh"].find((name) => spawnSync(name, ["-NoProfile", "-Command", "exit 0"], { stdio: "ignore" }).status === 0);
+test("the PowerShell lister takes the folder as its working directory, so smart apostrophes are data", { skip: POWERSHELL ? false : "needs PowerShell" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-folders-ps-"));
+  try {
+    const names = ["plain", "it's", "it\u2019s", "two words"];
+    for (const name of names) mkdirSync(join(dir, name));
+    const run = (where) => spawnSync(POWERSHELL, ["-NoProfile", "-Command", LIST_PS], { cwd: where, encoding: "utf8" });
+    const out = run(dir);
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(out.stdout.split(/\r?\n/).filter(Boolean).sort(), [...names].sort());
+    const empty = join(dir, "empty");
+    mkdirSync(empty);
+    const emptyOut = run(empty);
+    assert.equal(emptyOut.status, 0, emptyOut.stderr);
+    assert.equal(emptyOut.stdout.trim(), "");
+    assert.notEqual(run(join(dir, "missing")).status, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the picker uses the focused terminal's machine before the selected space's", () => {
   const list = [
     { id: "1", machine: null, active: true },
     { id: "box/2", machine: "box", active: false },
   ];
   assert.equal(targetMachine(list, { space: "box/2", terminal: "box/t9" }), "box");
   assert.equal(targetMachine(list, { space: "1", terminal: "t3" }), null);
+  // A local selection over a remote terminal, and a remote selection over a local terminal.
+  assert.equal(targetMachine(list, { space: "1", terminal: "box/t9" }), "box");
+  assert.equal(targetMachine(list, { space: "box/2", terminal: "t3" }), null);
+  // A shown replacement terminal is the focused one; the original terminal behind it doesn't matter.
+  assert.equal(targetMachine(list, { space: "1", terminal: "t3", shown: "box/t10" }), "box");
+  assert.equal(targetMachine(list, { space: "box/2", terminal: "box/t9", shown: "t10" }), null);
+  // No terminal at all falls back to the selected space's machine.
+  assert.equal(targetMachine(list, { space: "box/2", terminal: null, shown: null }), "box");
   assert.equal(targetMachine(list, null), null);
   assert.equal(targetMachine([{ id: "box/2", machine: "box", active: true }], null), "box");
   assert.equal(targetMachine([], { terminal: "box/t9" }), "box");
@@ -122,6 +171,41 @@ test("an opened folder focuses a space already there on the same machine, else m
     { id: "folder-space", machine: null, active: false, folder: "/Users/me/code", tabs: [] },
   ];
   assert.equal(findOpenSpace(more, [{ terminal: "t9", tab: "t9", cwd: "/Users/me/code" }], "/Users/me/code", null).id, "folder-space");
+  // A literal backslash name and a path with only `/` separators are different folders on POSIX.
+  const odd = [
+    { id: "plain", machine: null, active: true, folder: "/tmp/foo", tabs: [] },
+    { id: "slash", machine: null, active: true, folder: "/tmp/foo\\", tabs: [] },
+  ];
+  assert.equal(findOpenSpace(odd, [], "/tmp/foo\\", null).id, "slash");
+  assert.equal(findOpenSpace(odd, [], "/tmp/foo", null).id, "plain");
+});
+
+test("the popup's Enter and Backspace transitions use the actual input value", () => {
+  const folder = "/tmp/work";
+  const children = ["a b", "ab", "caf\u00e9", "\u9879\u76ee"];
+  let query = "", at = 0;
+  const change = (value) => { query = value; at = 0; return matchFolders(children, query); };
+  // Text arriving through composition or AltGr is the input's change value and matched as typed.
+  let matches = change("caf\u00e9");
+  assert.deepEqual(matches, ["caf\u00e9"]);
+  assert.deepEqual(enterAction({ folder, query, matches, at }), { kind: "descend", name: "caf\u00e9" });
+  matches = change("\u9879");
+  assert.deepEqual(enterAction({ folder, query, matches, at }), { kind: "descend", name: "\u9879\u76ee" });
+  // A single space is a query: it chooses a matching subfolder, and never opens the current folder.
+  matches = change(" ");
+  assert.deepEqual(enterAction({ folder, query, matches, at }), { kind: "descend", name: "a b" });
+  assert.equal(enterAction({ folder, query: " ", matches: matchFolders(["ab"], " "), at: 0 }), null);
+  // Empty input opens the current folder; Backspace goes to the parent, while text uses native deletion.
+  assert.deepEqual(enterAction({ folder, query: "", matches: matchFolders(children, ""), at: 0 }), { kind: "open", folder });
+  assert.equal(enterAction({ folder, query: "", matches: [], at: 0, loading: true }), null);
+  assert.equal(enterAction({ folder, query: "", matches: [], at: 0, error: "missing" }), null);
+  assert.deepEqual(backspaceAction({ folder, query: "" }), { kind: "parent", folder: "/tmp" });
+  assert.deepEqual(backspaceAction({ folder: "/tmp/work", query: "a" }), { kind: "native" });
+  assert.equal(backspaceAction({ folder: "/", query: "" }), null);
+  // Descending or going up resets the query before the next Enter.
+  query = ""; at = 0;
+  assert.deepEqual(enterAction({ folder: "/tmp/work/a b", query, matches: matchFolders(["child"], ""), at: 0 }),
+    { kind: "open", folder: "/tmp/work/a b" });
 });
 
 const KEY = process.platform === "darwin" ? "cmd-shift-g" : "alt-shift-g";
