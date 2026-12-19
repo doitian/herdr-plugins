@@ -86,9 +86,11 @@ left alone by the other apps and the menu's own keys.
 
 Bots (`b`) opens the bot picker (`mods/cc-bots`, also in the command palette as **Bots: go to or start a bot** and
 `herdr-app do mod.open --name cc-bots`). It combines the bots of this computer and every connected machine into one
-list, each row showing the bot's name, state and machine, with a search box, ↑ ↓ (or ctrl+j and ctrl+k) and Enter;
-Esc leaves. Selecting a running bot focuses its tab; selecting a stopped one, or one whose cached tab is gone, runs `hc-bot start`
-on its machine and focuses the tab when it is ready. Each remote machine's `hc-bot list --json` answer is cached in the
+list, each row showing the bot's name, state and machine, with a fuzzy search box, ↑ ↓ (or ctrl+j and ctrl+k) and
+Enter; Esc leaves. The search box finds any part of a bot's name, machine, state, command or error, its characters in
+order and its words in any field, with the best match first, as Go to… does. Selecting a running bot focuses its tab;
+selecting a stopped one, or one whose cached tab is gone, runs `hc-bot start` on its machine and focuses the tab when it
+is ready. Each remote machine's `hc-bot list --json` answer is cached in the
 picker's localStorage for a minute, so reopening the picker does not ask remote machines again until the cache is
 stale; this computer is asked each time, and starting a bot updates its cached row. A machine without `hc-bot`
 contributes no bots; a machine whose list failed keeps its last rows and shows the error under the list. A failed
@@ -962,8 +964,8 @@ new, then twice as long after each run in a row that failed or brought nothing n
 `node --test` runs the tests of how tasks are built and staged (`mods/cc-tasks/tasks.js`), of how hosts'
 stages and parents are merged (`mods/cc-sync/state.js`), of how an install brings `command-center.json` up to date and
 where it puts ⌘P (`mods/cc-sync/settings.js`, and `install.mjs` itself against a throwaway app home), of the picker's
-matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), and of the bot list, remote cache and focus target
-(`mods/cc-bots/bots.js`). `node scripts/check-syntax.mjs`
+matching and rows (`mods/cc-picker/fuzzy.js`, `rows.js`), and of the bot list, fuzzy matching, remote cache and focus
+target (`mods/cc-bots/bots.js`, `fuzzy.js`). `node scripts/check-syntax.mjs`
 checks that every JavaScript and JSON file parses.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both on every pull request and on `main`, with Node 22, 24 and 26

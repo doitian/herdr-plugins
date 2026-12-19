@@ -1,5 +1,7 @@
-// Bots from every machine as one list, their state and the cache remote machines keep their answers in. No Herdr
-// imports, so test/bots.test.mjs runs it under Node.
+// Bots from every machine as one list, their state, the fuzzy search over them and the cache remote machines keep
+// their answers in. No Herdr imports, so test/bots.test.mjs runs it under Node.
+
+import { score, words } from "./fuzzy.js";
 
 // How long a remote machine's list is shown without asking it again. This computer's list is asked each time the
 // picker opens; reaching another machine starts a process there, so its answer is kept until it is this old.
@@ -63,21 +65,51 @@ export function stateOf(bot) {
   return "stopped";
 }
 
-// The rows `query` keeps: every word is found in the bot's name, machine, state or command.
+// How much each field a bot is found by counts. Its own name says which bot it is; the machine and state say which
+// copy of it or what it is doing; the command and any error are why it is there.
+const WEIGHT = { name: 1, machine: 0.7, state: 0.7, command: 0.6, error: 0.5 };
+
+function botFields(bot) {
+  return [
+    { text: bot.name, weight: WEIGHT.name },
+    { text: machineLabel(bot.machine), weight: WEIGHT.machine },
+    { text: stateOf(bot), weight: WEIGHT.state },
+    { text: (Array.isArray(bot.command) ? bot.command : []).join(" "), weight: WEIGHT.command },
+    { text: bot.error ?? "", weight: WEIGHT.error },
+    { text: bot.hcError ?? "", weight: WEIGHT.error },
+  ].filter((field) => field.text);
+}
+
+// The rows `query` keeps, best first: every typed word has to match somewhere in the bot's name, machine, state,
+// command or error, by the same fuzzy scoring the tab picker uses, and a tie keeps the order the bots came in.
 export function visibleBots(bots, query) {
-  const terms = String(query ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return bots ?? [];
-  return (bots ?? []).filter((bot) => {
-    const text = [
-      bot.name,
-      machineLabel(bot.machine),
-      stateOf(bot),
-      (Array.isArray(bot.command) ? bot.command : []).join(" "),
-      bot.error ?? "",
-      bot.hcError ?? "",
-    ].join(" ").toLowerCase();
-    return terms.every((term) => text.includes(term));
+  const list = bots ?? [];
+  const terms = words(String(query ?? ""));
+  if (!terms.length) return list;
+  const cache = new Map();
+  const seen = (term, text) => {
+    const key = `${term}\u0000${text}`;
+    if (!cache.has(key)) cache.set(key, score(term, text));
+    return cache.get(key);
+  };
+  const hits = [];
+  list.forEach((bot, at) => {
+    const fields = botFields(bot);
+    let total = 0;
+    for (const term of terms) {
+      let best = null;
+      for (const field of fields) {
+        const scored = seen(term, field.text);
+        if (scored === null) continue;
+        const weighted = scored * field.weight;
+        if (best === null || weighted > best) best = weighted;
+      }
+      if (best === null) return;
+      total += best;
+    }
+    hits.push({ bot, at, total });
   });
+  return hits.sort((a, b) => b.total - a.total || a.at - b.at).map((hit) => hit.bot);
 }
 
 // What localStorage holds as a cache: { <machine or "">: { bots, at } }. Anything else is no cache at all.
