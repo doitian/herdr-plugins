@@ -111,7 +111,8 @@ export class Picker {
     this.folder = startPath(value, info.home);
     this.spelling = this.folder;
     this.ready = true;
-    await this.load();
+    const typed = this.tryTypedPath(this.query, this.pathSeq);
+    await Promise.all([this.load(), typed]);
   }
 
   async load() {

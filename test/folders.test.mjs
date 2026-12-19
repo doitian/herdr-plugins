@@ -61,9 +61,18 @@ test("a typed path ending in a separator names a folder relative to the current 
   assert.equal(typedPathFolder("/work", "src", "/home/me"), null);
   assert.equal(typedPathFolder("/work", "/", "/home/me"), null);
   assert.equal(typedPathFolder("/work", "foo/", ""), "/work/foo");
+  // Literal whitespace is part of a typed path (both sibling folders exist).
+  assert.equal(typedPathFolder("/work", "/tmp/team /", "/home/me"), "/tmp/team ");
+  assert.equal(typedPathFolder("/work", "/tmp/team/", "/home/me"), "/tmp/team");
+  assert.equal(typedPathFolder("/work", "~/team /", "/home/me"), "/home/me/team ");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "src/", "C:\\Users\\me", true), "C:\\Users\\me\\work\\src");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "C:/", "C:\\Users\\me", true), "C:\\");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "D:\\code\\", "C:\\Users\\me", true), "D:\\code");
+  // A single leading separator roots a Windows path at the current drive, not the current folder.
+  assert.equal(typedPathFolder("D:\\work", "\\src\\", "C:\\Users\\me", true), "D:\\src");
+  assert.equal(typedPathFolder("D:/work", "\\src\\sub\\", "C:\\Users\\me", true), "D:\\src\\sub");
+  assert.equal(typedPathFolder("D:\\work", "/src/", "C:\\Users\\me", true), "D:\\src");
+  assert.equal(typedPathFolder("D:\\work", "\\\\server\\share\\", "C:\\Users\\me", true), "\\\\server\\share");
   assert.equal(typedPathFolder("C:\\Users\\me\\work", "src\\", "C:\\Users\\me", false), null);
 });
 
@@ -118,6 +127,9 @@ test("subfolders match what is typed fuzzily, case-insensitively, with starts an
   // Whole code points are matched, never surrogate halves from two different emoji.
   assert.deepEqual(matchFolders(["😁🪀", "launch🚀"], "🚀"), ["launch🚀"]);
   assert.deepEqual(matchFolders(["😁🪀"], "🚀"), []);
+  // Whole-string case conversion keeps final sigma, so the exact name is not dropped.
+  assert.deepEqual(matchFolders(["οσ-other", "ΟΣ"], "ΟΣ"), ["ΟΣ"]);
+  assert.deepEqual(matchFolders(["ΟΣ-more", "ΟΣ"], "ος"), ["ΟΣ", "ΟΣ-more"]);
   // A space is a query of its own, not trimmed away.
   assert.deepEqual(matchFolders(["a b", "ab", "a"], " "), ["a b"]);
   assert.deepEqual(matchFolders(["ab"], " "), []);

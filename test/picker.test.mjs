@@ -65,6 +65,12 @@ test("characters are matched as whole Unicode code points", () => {
   assert.equal(score("🪀😁", "😁🪀"), null);
 });
 
+test("case is converted over the whole string, so final sigma matches", () => {
+  assert.ok(score("ΟΣ", "ΟΣ") > score("ΟΣ", "ΟΣ-more"));
+  assert.ok(score("ος", "ΟΣ") > 0);
+  assert.equal(score("ΟΣ", "οσ-other"), null);
+});
+
 test("case is not part of it, in the query or in the tab", () => {
   assert.equal(score("SC-15", "sc-15226-backoffice"), score("sc-15", "SC-15226-backoffice"));
   assert.ok(score("Bofc", "backoffice") > 0);

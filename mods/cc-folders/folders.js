@@ -279,16 +279,41 @@ export function expandStart(value, home) {
   return normalizePath(startPath(value, home));
 }
 
+// A typed path keeps its whitespace, unlike a configured start that is trimmed: expanding its home token or taking it
+// absolute only removes trailing separators. Dot segments are left for the target filesystem to resolve.
+function typedStartPath(value, home) {
+  const userHome = trimTrailing(home);
+  if (!userHome) return trimTrailing(value);
+  const token = HOME_TOKEN.exec(value);
+  if (token) {
+    const rest = token[2].replace(isWindowsPath(userHome) ? /^[\\/]+/ : /^\/+/, "");
+    return trimTrailing(rest ? joinRaw(userHome, rest) : userHome);
+  }
+  return trimTrailing(value);
+}
+
+function windowsDriveRoot(folder, home) {
+  for (const path of [folder, home]) {
+    const match = /^([A-Za-z]):/.exec(String(path ?? ""));
+    if (match) return `${match[1].toUpperCase()}:\\`;
+  }
+  return "";
+}
+
 // The folder a typed path names once the text ends with a separator (`/`, or `\` on Windows), or null when it doesn't.
-// Absolute paths and home tokens start from home; anything else is taken from the current folder. Dot segments are left
-// for the target filesystem to resolve, as with the configured start.
+// Absolute paths and home tokens start from home; a Windows path with a single leading separator starts at the
+// current drive root; anything else is taken from the current folder.
 export function typedPathFolder(folder, query, home = "", windows = false) {
   const text = String(query ?? "");
   if (!text.endsWith("/") && !(windows && text.endsWith("\\"))) return null;
   const body = text.slice(0, -1);
   if (!body) return null;
   const value = windows && /^[A-Za-z]:$/.test(body) ? `${body[0].toUpperCase()}:\\` : body;
-  if (HOME_TOKEN.test(value) || value.startsWith("/") || isWindowsPath(value)) return startPath(value, home);
+  if (windows && (/^\\[^\\]/.test(value) || /^\/(?!\/)/.test(value))) {
+    const root = windowsDriveRoot(folder, home);
+    if (root) return `${root}${value.replace(/^[\\/]+/, "")}`;
+  }
+  if (HOME_TOKEN.test(value) || value.startsWith("/") || isWindowsPath(value)) return typedStartPath(value, home);
   return folder ? joinRaw(folder, value) : null;
 }
 
