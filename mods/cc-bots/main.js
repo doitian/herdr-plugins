@@ -84,7 +84,7 @@ export default class Bots extends View {
     // The bot the picker is starting or waiting to focus. The overlay stays open while a spawned task runs, since
     // closing the copy would cancel it before it could focus the tab.
     this.busy = null;
-    this.input = InputState.new({ placeholder: "Go to a bot: name, machine or status" });
+    this.input = InputState.new({ placeholder: "Go to a bot: any part of its name, machine, state, command or error" });
     this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; cx.notify(); });
     this.input.on("submit", (_e, cx) => { if (!this.busy) this.go(this.rows()[this.at], cx); });
     this.input.focus();
