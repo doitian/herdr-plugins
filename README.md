@@ -420,7 +420,7 @@ parent's details list them under Subtasks, and a child's details name its parent
 
 A task its tracker calls done (or cancelled) is not listed, nor are the agents on its branch; the same goes for a
 task whose key is in settings' `ignore`. An agent whose terminal has a label settings' `ignoreLabels` names
-(`cc-bot` by default, whatever its value: `hc label $HC_TERMINAL_ID cc-bot=1`) is not listed at all. An agent that is a
+(`hc-bot` by default, whatever its value: `hc label $HC_TERMINAL_ID hc-bot=triage`) is not listed at all. An agent that is a
 task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
 
 The **Tasks** button at the end of the tab row (or ⌘⌥T, ⌘⌃T; Ctrl+Alt+T on Windows and Linux) brings the list up when
@@ -874,7 +874,7 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 |---|---|---|
 | `repoRoots` | `null` | folders Start lists repos from, three levels deep, here and on each machine Herdr reaches (a machine with its own `command-center.json` uses that file's); `null`: the parent folders of the repos open in Herdr |
 | `ignore` | `[]` | tasks to leave out of the sidebar, by key as it shows them: `["SC-1234", "fiber#931"]` |
-| `ignoreLabels` | `["cc-bot"]` | agents to leave out of the sidebar: one whose terminal has any of these labels, whatever its value; `[]` lists them all |
+| `ignoreLabels` | `["hc-bot"]` | agents to leave out of the sidebar: one whose terminal has any of these labels, whatever its value; `[]` lists them all |
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |

@@ -881,11 +881,11 @@ test("the stages a new settings file gets are cc-tasks' own defaults", () => {
 
 test("an agent whose terminal has an ignored label is left out, whatever the label's value", () => {
   const agents = [{ address: "t1" }, { address: "t2" }, { address: "d7r/t3" }, { address: "t4" }];
-  const terms = [{ address: "t1", labels: { "cc-bot": "" } }, { address: "t2", labels: { "cc.task": "SC-1" } },
-    { address: "d7r/t3", labels: { "cc-bot": "reviewer" } }, { address: "t4" }];
+  const terms = [{ address: "t1", labels: { "hc-bot": "" } }, { address: "t2", labels: { "cc.task": "SC-1" } },
+    { address: "d7r/t3", labels: { "hc-bot": "reviewer" } }, { address: "t4" }];
   const shown = (labels) => unlabelled(agents, terms, labels).map((a) => a.address);
   assert.deepEqual(shown(undefined), ["t2", "t4"]);
-  assert.deepEqual(shown("cc-bot"), ["t2", "t4"]);
+  assert.deepEqual(shown("hc-bot"), ["t2", "t4"]);
   assert.deepEqual(shown([]), ["t1", "t2", "d7r/t3", "t4"]);
   assert.deepEqual(shown(["cc.task"]), ["t1", "d7r/t3", "t4"]);
 });

@@ -9,9 +9,9 @@ export const JIRA_JQL = "assignee = currentUser() AND sprint in openSprints() OR
 export const DEFAULTS = {
   repoRoots: null, // folders Start lists repos from, here and on each machine (its own file's when it has one); null: the parent folders of the repos open in Herdr
   ignore: [], // tasks to leave out, by key as the sidebar shows it: "SC-1234", "fiber#931"
-  // Agents to leave out: one whose terminal has any of these labels, whatever its value (hc label <terminal> cc-bot=1).
+  // Agents to leave out: one whose terminal has any of these labels, whatever its value (hc label <terminal> hc-bot=triage).
   // cc-tasks has this as its default until this file is read.
-  ignoreLabels: ["cc-bot"],
+  ignoreLabels: ["hc-bot"],
   // The stages you can move a task to by hand, in the order they follow, each { id, name, color }: the first is where a
   // task goes when its work comes back to be reviewed, and the others hold until one of its agents works again. `id` is
   // what shared state keeps, so edit the name and keep the id to rename a stage, and take a stage out to move its tasks

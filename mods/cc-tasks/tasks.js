@@ -114,8 +114,8 @@ export const DEFAULT_HOLD_HOURS = 24;
 export const holdWindow = (hours) => 3_600_000 * (typeof hours === "number" && Number.isFinite(hours) && hours >= 0 ? hours : DEFAULT_HOLD_HOURS);
 
 // The agents the sidebar shows, from settings' `ignoreLabels`: none whose terminal has one of those labels, whatever
-// its value (`hc label $HC_TERMINAL_ID cc-bot=1`). Anything that isn't a list is the default; [] leaves nobody out.
-export const DEFAULT_IGNORE_LABELS = ["cc-bot"];
+// its value (`hc label $HC_TERMINAL_ID hc-bot=triage`). Anything that isn't a list is the default; [] leaves nobody out.
+export const DEFAULT_IGNORE_LABELS = ["hc-bot"];
 export function unlabelled(agents, terminals, labels) {
   const names = (Array.isArray(labels) ? labels : DEFAULT_IGNORE_LABELS).map(String);
   if (!names.length) return agents;

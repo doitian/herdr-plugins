@@ -243,7 +243,7 @@ a summary of its agent's work.
 - An issue whose tracker state is completed or cancelled is not listed, and neither are the agents on its branch;
   nor is one whose key (`SC-1234`, `fiber#931` or `owner/fiber#931`, any case) is in settings' `ignore`.
   An agent whose terminal (`terminals()`, by address) has a label named in settings' `ignoreLabels` (default
-  `["cc-bot"]`, the value not looked at) is dropped before `buildTasks` (`unlabelled` in `tasks.js`); `goneAgents`
+  `["hc-bot"]`, the value not looked at) is dropped before `buildTasks` (`unlabelled` in `tasks.js`); `goneAgents`
   still sees it, so its old record is not taken for a closed agent.
 - The active task is the one with an agent in the focused pane (else in the focused tab). When the focused pane
   changes: the list scrolls to the active task (`ScrollHandle.scroll_to_item`), unfolding its stage; the details
