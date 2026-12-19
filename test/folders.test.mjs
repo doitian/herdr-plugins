@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -306,7 +306,7 @@ test("the popup's Enter and Backspace transitions use the actual input value", (
 });
 
 test("typed shortcuts go home, to a root, to a Windows drive or to another machine", () => {
-  const machines = ["d7l", "box-2", "c"];
+  const machines = ["d7l", "box-2", "c", "build"];
   const unavailable = ["away"];
   assert.deepEqual(shortcutAction({ query: "~/", machines }), { kind: "home" });
   assert.deepEqual(shortcutAction({ query: "~/", windows: true, machines }), { kind: "home" });
@@ -316,29 +316,35 @@ test("typed shortcuts go home, to a root, to a Windows drive or to another machi
     { kind: "drive", folder: "C:\\", fallback: { kind: "machine", machine: "c" } });
   assert.deepEqual(shortcutAction({ query: "z:", windows: true, machines }), { kind: "drive", folder: "Z:\\", fallback: null });
   assert.equal(shortcutAction({ query: "z:", machines }), null);
-  assert.deepEqual(shortcutAction({ query: "c:", machines }), { kind: "machine", machine: "c" });
+  assert.deepEqual(shortcutAction({ query: "c:", machines, submit: true }), { kind: "machine", machine: "c" });
   assert.equal(shortcutAction({ query: "~/", machines, ready: false }), null);
   assert.equal(shortcutAction({ query: "/", machines, ready: false }), null);
   assert.equal(shortcutAction({ query: "c:", windows: true, machines, ready: false }), null);
   assert.equal(shortcutAction({ query: "d7l:", machines, ready: false }), null);
-  assert.deepEqual(shortcutAction({ query: "d7l:", machines }), { kind: "machine", machine: "d7l" });
-  assert.deepEqual(shortcutAction({ query: "box-2:", machines }), { kind: "machine", machine: "box-2" });
-  assert.deepEqual(shortcutAction({ query: "away:", machines, unavailable }), { kind: "unavailable", machine: "away" });
-  assert.equal(shortcutAction({ query: "nope:", machines, unavailable }), null);
-  assert.equal(shortcutAction({ query: "d7l:", machines: ["D7L"] }), null);
-  assert.equal(shortcutAction({ query: ":", machines }), null);
+  assert.deepEqual(shortcutAction({ query: "d7l:", machines, ready: false, submit: true }), { kind: "machine", machine: "d7l" });
+  // A machine shortcut waits for Enter so a longer folder query can still be typed.
+  assert.equal(shortcutAction({ query: "build:", machines }), null);
+  assert.deepEqual(shortcutAction({ query: "build:", machines, submit: true }), { kind: "machine", machine: "build" });
+  assert.deepEqual(shortcutAction({ query: "box-2:", machines, submit: true }), { kind: "machine", machine: "box-2" });
+  assert.deepEqual(shortcutAction({ query: "away:", machines, unavailable, submit: true }), { kind: "unavailable", machine: "away" });
+  assert.equal(shortcutAction({ query: "nope:", machines, unavailable, submit: true }), null);
+  assert.equal(shortcutAction({ query: "d7l:", machines: ["D7L"], submit: true }), null);
+  assert.equal(shortcutAction({ query: ":", machines, submit: true }), null);
   // A one-letter machine gives way to a Windows drive, and back when that drive isn't there.
   assert.deepEqual(machineShortcut("c", { machines }), { kind: "machine", machine: "c" });
   assert.deepEqual(machineShortcut("away", { machines, unavailable }), { kind: "unavailable", machine: "away" });
   assert.equal(machineShortcut("nope", { machines, unavailable }), null);
   // A partial match is an ordinary query, and so is a drive-like query off Windows.
-  assert.equal(shortcutAction({ query: "d7", machines }), null);
-  assert.equal(shortcutAction({ query: "~/codebase", machines }), null);
-  assert.equal(shortcutAction({ query: "~", machines }), null);
+  assert.equal(shortcutAction({ query: "d7", machines, submit: true }), null);
+  assert.equal(shortcutAction({ query: "~/codebase", machines, submit: true }), null);
+  assert.equal(shortcutAction({ query: "~", machines, submit: true }), null);
   assert.equal(windowsFromUname("Linux"), false);
   assert.equal(windowsFromUname("Darwin"), false);
   assert.equal(windowsFromUname("MINGW64_NT-10.0"), true);
   assert.equal(windowsFromUname(""), false);
+  // Only a machine where no listing backend could start is unreachable; a missing folder was still answered.
+  assert.equal(unreachableAnswers([{ error: new Error("offline") }, { error: new Error("offline") }, { error: new Error("offline") }]), true);
+  assert.equal(unreachableAnswers([{ error: new Error("node missing") }, { code: 1, stderr: "not a readable folder" }, { error: new Error("powershell missing") }]), false);
 });
 
 const KEY = process.platform === "darwin" ? "cmd-shift-g" : "alt-shift-g";

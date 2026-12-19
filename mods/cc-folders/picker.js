@@ -1,0 +1,301 @@
+// The folder picker's state and transitions apart from Herdr: loading a folder, moving around, typed shortcuts and
+// staged machine switches. The view passes the host, listing and UI callbacks in, so test/folder-picker.test.mjs runs
+// these transitions under Node.
+
+import { backspaceAction, descendFolder, enterAction, matchFolders, shortcutAction, startPath } from "./folders.js";
+
+const failureLine = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 200);
+
+export class Picker {
+  constructor({
+    machine = null,
+    home = "",
+    hostDirs,
+    startOn,
+    listDirs,
+    machineGroups = () => ({ machines: [], unavailable: [] }),
+    notify = () => {},
+    open = () => {},
+    focus = () => {},
+    scrollTop = () => {},
+    setInput = () => {},
+    changed = () => {},
+  } = {}) {
+    this.machine = machine;
+    this.home = machine ? "" : home;
+    this.windows = false;
+    this.ready = false;
+    this.folder = "";
+    this.spelling = "";
+    this.query = "";
+    this.children = [];
+    this.at = 0;
+    this.loading = true;
+    this.error = "";
+    this.switching = null;
+    this.closed = false;
+    this.startSeq = 0;
+    this.loadSeq = 0;
+    this.driveSeq = 0;
+    this.hostDirs = hostDirs;
+    this.startOn = startOn;
+    this.listDirs = listDirs;
+    this.machineGroups = machineGroups;
+    this.notify = notify;
+    this.open = open;
+    this.focus = focus;
+    this.scrollTop = scrollTop;
+    this.setInput = setInput;
+    this.changed = changed;
+  }
+
+  close() {
+    this.closed = true;
+    this.startSeq++;
+    this.loadSeq++;
+    this.driveSeq++;
+  }
+
+  matches() {
+    return matchFolders(this.children, this.query);
+  }
+
+  setQuery(value) {
+    this.query = String(value ?? "");
+    this.at = 0;
+    this.changed();
+  }
+
+  clearInput() {
+    this.query = "";
+    this.at = 0;
+    this.setInput("");
+  }
+
+  async start() {
+    const seq = ++this.startSeq;
+    const machine = this.machine;
+    this.loading = true;
+    this.ready = false;
+    this.changed();
+    const info = await this.hostDirs(machine).catch(() => null);
+    if (seq !== this.startSeq || this.closed) return;
+    if (!info) {
+      this.loading = false;
+      this.error = `${machine} didn't answer`;
+      this.changed();
+      return;
+    }
+    this.home = info.home;
+    this.windows = info.windows;
+    const value = await this.startOn(machine, info).catch(() => null);
+    if (seq !== this.startSeq || this.closed) return;
+    if (value === null) {
+      this.loading = false;
+      this.error = `${machine} didn't answer`;
+      this.changed();
+      return;
+    }
+    this.folder = startPath(value, info.home);
+    this.spelling = this.folder;
+    this.ready = true;
+    await this.load();
+  }
+
+  async load() {
+    const seq = ++this.loadSeq;
+    const folder = this.folder;
+    const machine = this.machine;
+    this.children = [];
+    this.at = 0;
+    this.loading = true;
+    this.error = "";
+    this.changed();
+    try {
+      const result = await this.listDirs(machine, folder);
+      if (seq !== this.loadSeq) return;
+      this.folder = result.path;
+      this.spelling = folder;
+      this.children = result.names;
+    } catch (error) {
+      if (seq !== this.loadSeq) return;
+      this.folder = folder;
+      this.spelling = folder;
+      this.children = [];
+      this.error = failureLine(error);
+    }
+    this.loading = false;
+    this.focus();
+    this.changed();
+  }
+
+  change(value) {
+    this.query = String(value ?? "");
+    this.at = 0;
+    this.changed();
+    if (this.closed || this.switching) return null;
+    const action = shortcutAction({
+      query: this.query,
+      windows: this.windows,
+      ready: this.ready,
+      submit: false,
+      ...this.machineGroups(),
+    });
+    if (!action) return null;
+    return this.runShortcut(action, this.query);
+  }
+
+  submit(value) {
+    this.query = String(value ?? "");
+    if (this.closed || this.switching) return null;
+    const action = shortcutAction({
+      query: this.query,
+      windows: this.windows,
+      ready: this.ready,
+      submit: true,
+      ...this.machineGroups(),
+    });
+    if (action) return this.runShortcut(action, this.query);
+    const enter = enterAction({
+      folder: this.folder,
+      query: this.query,
+      matches: this.matches(),
+      at: this.at,
+      loading: this.loading,
+      error: this.error,
+    });
+    if (!enter) return null;
+    if (enter.kind === "open") {
+      this.openFolder(enter.folder);
+      return null;
+    }
+    return this.descend(enter.name);
+  }
+
+  runShortcut(action, query) {
+    if (action.kind === "home") {
+      if (!this.home) return null;
+      return this.goTo(this.home);
+    }
+    if (action.kind === "root") return this.goTo("/");
+    if (action.kind === "machine" || action.kind === "unavailable") return this.applyMachine(action);
+    if (action.kind === "drive") return this.tryDrive(action, query);
+    return null;
+  }
+
+  applyMachine(action) {
+    if (action.kind === "unavailable") {
+      this.refuseMachine(action.machine);
+      return null;
+    }
+    if (action.kind === "machine") return this.switchMachine(action.machine);
+    return null;
+  }
+
+  refuseMachine(machine) {
+    this.clearInput();
+    this.changed();
+    this.notify({ title: `${machine} can't be reached now`, level: "error", timeout: 5000 });
+  }
+
+  async switchMachine(machine) {
+    if (this.closed) return;
+    const token = ++this.startSeq;
+    this.switching = machine;
+    this.clearInput();
+    this.driveSeq++;
+    this.changed();
+    const info = await this.hostDirs(machine).catch(() => null);
+    if (token !== this.startSeq || this.closed) return;
+    if (!info) {
+      this.switching = null;
+      this.changed();
+      this.notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
+      return;
+    }
+    const value = await this.startOn(machine, info).catch(() => null);
+    if (token !== this.startSeq || this.closed) return;
+    if (value === null) {
+      this.switching = null;
+      this.changed();
+      this.notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
+      return;
+    }
+    const folder = startPath(value, info.home);
+    let result = null;
+    let failure = null;
+    try {
+      result = await this.listDirs(machine, folder);
+    } catch (error) {
+      failure = error;
+    }
+    if (token !== this.startSeq || this.closed) return;
+    if (failure && failure.unreachable) {
+      this.switching = null;
+      this.changed();
+      this.notify({ title: `${machine} didn't answer`, level: "error", timeout: 5000 });
+      return;
+    }
+    this.machine = machine;
+    this.home = info.home;
+    this.windows = info.windows;
+    this.folder = result ? result.path : folder;
+    this.spelling = folder;
+    this.children = result ? result.names : [];
+    this.error = failure ? failureLine(failure) : "";
+    this.loading = false;
+    this.ready = true;
+    this.switching = null;
+    this.loadSeq++;
+    this.clearInput();
+    this.scrollTop();
+    this.focus();
+    this.changed();
+  }
+
+  async tryDrive(action, query) {
+    const token = ++this.driveSeq;
+    const machine = this.machine;
+    const result = await this.listDirs(machine, action.folder).catch(() => null);
+    if (token !== this.driveSeq || this.closed || this.machine !== machine || this.query !== query || this.switching) return null;
+    if (result) return this.goTo(result.path);
+    if (action.fallback) return this.applyMachine(action.fallback);
+    return null;
+  }
+
+  goTo(folder) {
+    if (!folder || this.switching) return null;
+    this.folder = folder;
+    this.spelling = folder;
+    this.clearInput();
+    this.scrollTop();
+    this.changed();
+    return this.load();
+  }
+
+  descend(name) {
+    if (!name || this.switching) return null;
+    return this.goTo(descendFolder(this.folder, this.spelling, name));
+  }
+
+  openFolder(folder) {
+    if (!folder || this.loading || this.error || this.switching) return;
+    this.open(folder, this.machine, this.spelling);
+  }
+
+  backspace(value) {
+    this.query = String(value ?? this.query);
+    if (this.closed || this.switching) return null;
+    const action = backspaceAction({ folder: this.folder, query: this.query });
+    if (!action) return null;
+    if (action.kind === "native") return { kind: "native" };
+    return { kind: "parent", task: this.goTo(action.folder) };
+  }
+
+  moveSelection(by) {
+    if (!this.query || this.switching) return;
+    const matches = this.matches();
+    if (!matches.length) return;
+    this.at = (this.at + by + matches.length) % matches.length;
+  }
+}
