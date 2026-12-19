@@ -21,25 +21,33 @@ export const aboveOf = (row) => ABOVE[row.kind] ?? 0;
 // own text, which is what used to let a long space name paint over the row beside it.
 export const MARKER = 12;
 export const ROW = { pad: 10, margin: 4, gap: 10, name: 160, status: 60, whereSpace: 88, whereGap: 4, whereMatch: 64, whereSep: 9, who: 112 };
+// The cell that says which machine a remote space is on, when the list holds one. It takes the room it needs from the
+// two columns beside it — 28 px from the space, 32 from who is in the tab — so the name and every breakpoint keep the
+// width they had at the same popup size.
+const MACHINE = { cell: 56, fromSpace: 28, fromWho: 32 };
 
 // The width of each column in a list `width` wide, and 0 for the cells a narrow popup leaves out: the name is the row's
-// own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has two: the space, then
-// what the row matched. In that order they give way — the match first, then who is in the tab, last the space, which is
-// what tells a row in one space from a row in another; below that the name alone is left. `where` is the whole column,
-// both cells and the gap between them; the match cell holds the "›" and its text, so `whereText` is what is left of it
-// for the text and the column's budget cannot be overrun by the glyph.
-export function rowColumns(width, { searching = false } = {}) {
+// own content, so cells go rather than squeezing it under `ROW.name`. The space/path column has the space, the machine
+// when the list has remote spaces, and what the row matched. In that order they give way — the match first, then who
+// is in the tab, last the space and machine, which are what tell a row on one machine in one space from another's;
+// below that the name alone is left. `where` is the whole column, all its cells and the gaps between them; the match
+// cell holds the "›" and its text, so `whereText` is what is left of it for the text and the column's budget cannot be
+// overrun by the glyph.
+export function rowColumns(width, { searching = false, remote = false } = {}) {
   const inner = Math.max(0, width - 2 * (ROW.pad + ROW.margin));
-  let whereSpace = searching ? ROW.whereSpace : 0;
+  const machine = searching && remote;
+  let whereSpace = searching ? ROW.whereSpace - (machine ? MACHINE.fromSpace : 0) : 0;
+  let whereMachine = machine ? MACHINE.cell : 0;
   let whereMatch = searching ? ROW.whereMatch : 0;
-  let who = ROW.who;
-  const where = () => (whereSpace ? whereSpace + (whereMatch ? ROW.whereGap + whereMatch : 0) : 0);
+  let who = ROW.who - (machine ? MACHINE.fromWho : 0);
+  const where = () => (whereSpace ? whereSpace + (whereMachine ? ROW.whereGap + whereMachine : 0) + (whereMatch ? ROW.whereGap + whereMatch : 0) : 0);
   const name = () => inner - MARKER - ROW.status - where() - who - ROW.gap * (2 + (whereSpace ? 1 : 0) + (who ? 1 : 0));
   if (name() < ROW.name) whereMatch = 0;
   if (name() < ROW.name) who = 0;
   if (name() < ROW.name) whereSpace = 0;
+  if (!whereSpace) whereMachine = 0;
   const whereText = whereMatch ? Math.max(0, whereMatch - ROW.whereSep - ROW.whereGap) : 0;
-  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMatch, whereSep: whereMatch ? ROW.whereSep : 0, whereText, who };
+  return { marker: MARKER, name: Math.max(0, name()), status: ROW.status, where: where(), whereSpace, whereMachine, whereMatch, whereSep: whereMatch ? ROW.whereSep : 0, whereText, who };
 }
 
 // The list is one strip of fixed-height rows under a window: where each row starts and how long the strip is.
@@ -195,6 +203,7 @@ export function newRows(machines = []) {
 // space under its name, the quiet ones folded under "earlier" unless they are out, then the rows for new work.
 export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = false } = {}) {
   const typed = words(query);
+  const hasMachine = (rows) => rows.some((row) => row.kind === "ctx" && Boolean(row.space.machine));
   if (!typed.length) {
     const rows = [];
     const add = (group) => { rows.push({ kind: "head", id: `head:${group.space.id}`, space: group.space }); rows.push(...group.rows); };
@@ -204,7 +213,7 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
       if (showEarlier) quiet.forEach(add);
     }
     rows.push(...news);
-    return { rows, matched: rows.filter((row) => row.kind === "ctx").length };
+    return { rows, matched: rows.filter((row) => row.kind === "ctx").length, hasMachine: hasMachine(rows) };
   }
   const ranked = rank([...ctx, ...news], typed);
   // A tab found by something its title doesn't show says what that was, and every tab found by its own name says which
@@ -216,7 +225,14 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
   });
   const shown = new Set(rows.map((row) => row.id));
   rows.push(...news.filter((row) => !shown.has(row.id)));
-  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length };
+  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length, hasMachine: hasMachine(rows) };
+}
+
+// Where the selected terminal is, for the fixed line above the list: its space, and the machine when it is on another
+// computer, unshortened by any row's cell width. New work and the earlier fold have no place yet.
+export function selectedPlace(row) {
+  if (!row || row.kind !== "ctx") return null;
+  return { space: row.space.name, machine: row.space.machine ?? null };
 }
 
 // What a row was found by when that is not its own name — the branch, the folder, the machine, the agent — so a match on
@@ -226,18 +242,20 @@ function whyOf(field, space) {
   return label === space.name ? null : label;
 }
 
-// The space/path column: the space the row is in, and — when the match was on something the row does not otherwise
-// show — what it matched. A folder or a branch is on no other column, while an agent's name is already in the who
-// column. The space is a cell of its own, so two tabs called "1" that both matched the branch `main` in two spaces read
-// differently ("frontend › main", "backend › main"), and a path that begins with its own space's name is shortened to
-// the part that says something ("sc-14758-…" under "gradual-platform").
+// The space/path column: the space the row is in, the machine when it is on another computer, and — when the match was
+// on something the row does not otherwise show — what it matched. A folder or a branch is on no other column, while an
+// agent's name is already in the who column and the machine is in its own cell. The space is a cell of its own, so two
+// tabs called "1" that both matched the branch `main` in two spaces read differently ("frontend › main", "backend ›
+// main"), and a path that begins with its own space's name is shortened to the part that says something ("sc-14758-…"
+// under "gradual-platform").
 function whereOf(row, why) {
   const space = row.space.name;
-  if (!why || why === row.who) return { space, match: null };
+  const machine = row.space.machine ?? null;
+  if (!why || why === row.who || why === machine) return { space, machine, match: null };
   const match = String(why).startsWith(`${space}/`) ? String(why).slice(space.length + 1) : why;
   // What is left of a path may be the tab's own name — a worktree under its space's folder, say — and then the name
   // column already shows it: the column says the space alone rather than the same string twice.
-  return { space, match: match === row.tab.name ? null : match };
+  return { space, machine, match: match === row.tab.name ? null : match };
 }
 
 // Rows whose every typed word is found somewhere in them, best first; a tie keeps the order they came in, which is

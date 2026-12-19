@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -397,8 +397,18 @@ test("every column of a row is at one x, and the name takes what the others leav
   const grouped = rowColumns(LIST, { searching: false });
   assert.equal(grouped.where, 0);
   assert.equal(grouped.whereSpace, 0);
+  assert.equal(grouped.whereMachine, 0);
   assert.equal(grouped.name, cols.name + cols.where + ROW.gap);
   assert.equal(grouped.marker + grouped.name + grouped.status + grouped.who + 3 * ROW.gap, inner);
+  // With a remote space in the list the column gains a machine cell of its own, and the space and who cells give it
+  // the room, so the name still gets the same width.
+  const remote = rowColumns(LIST, { searching: true, remote: true });
+  assert.equal(remote.whereMachine, 56);
+  assert.equal(remote.whereSpace, 60);
+  assert.equal(remote.where, remote.whereSpace + ROW.whereGap + remote.whereMachine + ROW.whereGap + remote.whereMatch);
+  assert.equal(remote.name, cols.name, "the name has the width it had without the machine cell");
+  assert.ok(remote.name >= ROW.name);
+  assert.equal(remote.marker + remote.name + remote.status + remote.where + remote.who + 4 * ROW.gap, inner);
 });
 
 test("a narrow popup gives up whole cells rather than squeezing the name", () => {
@@ -430,31 +440,52 @@ test("a narrow popup gives up whole cells rather than squeezing the name", () =>
     const c = at(popup);
     assert.ok(Object.values(c).every((w) => w >= 0), `no negative column at ${popup}: ${JSON.stringify(c)}`);
   }
+  // A remote list gives up its cells in the same order, keeping the space and machine together last and never
+  // squeezing the name below its minimum.
+  const remote = (popup) => rowColumns(popup - 36, { searching: true, remote: true });
+  assert.equal(remote(604).whereMatch, ROW.whereMatch);
+  assert.equal(remote(603).whereMatch, 0);
+  assert.equal(remote(536).who > 0, true);
+  assert.equal(remote(535).who, 0);
+  assert.equal(remote(446).whereSpace > 0 && remote(446).whereMachine > 0, true);
+  assert.equal(remote(445).whereSpace, 0);
+  assert.equal(remote(445).whereMachine, 0);
+  assert.equal(remote(445).where, 0);
+  for (const popup of [640, 604, 603, 536, 535, 446, 445, 414, 413, 316]) {
+    const c = remote(popup);
+    const gaps = 2 + (c.whereSpace ? 1 : 0) + (c.who ? 1 : 0);
+    assert.equal(c.marker + c.name + c.status + c.where + c.who + ROW.gap * gaps, inner(popup), `the remote columns are the row at ${popup}`);
+    assert.ok(c.name >= ROW.name, `the remote name has ${c.name} px at ${popup}`);
+  }
+  for (const popup of [0, 80, 200, 300, 315]) {
+    const c = remote(popup);
+    assert.ok(Object.values(c).every((w) => w >= 0), `no negative remote column at ${popup}: ${JSON.stringify(c)}`);
+  }
 });
 
 test("the space/path column says where a row is, or what it was found by when that is not on the row", () => {
   const base = buildRows(world(), { machines });
   // Found by its own name: the space it is in, and no match to show.
-  assert.deepEqual(arrange(base, { query: "fuzzy" }).rows[0].where, { space: "herdr-plugins", match: null });
+  assert.deepEqual(arrange(base, { query: "fuzzy" }).rows[0].where, { space: "herdr-plugins", machine: null, match: null });
   // Found by a folder or a branch: that in the match cell, since no other column of the row shows it.
-  assert.deepEqual(arrange(base, { query: "backoffice" }).rows[0].where, { space: "herdr-plugins", match: "sc-15226-backoffice" });
-  assert.deepEqual(arrange(base, { query: "worktrees" }).rows[0].where, { space: "herdr-plugins", match: "platform/sc-15226-backoffice" });
+  assert.deepEqual(arrange(base, { query: "backoffice" }).rows[0].where, { space: "herdr-plugins", machine: null, match: "sc-15226-backoffice" });
+  assert.deepEqual(arrange(base, { query: "worktrees" }).rows[0].where, { space: "herdr-plugins", machine: null, match: "platform/sc-15226-backoffice" });
   // A path that begins with its space's own name says only the part that adds something.
   const nested = world();
   nested.spaces.push(space("s4", "quiet", [tab("t5", "5")]));
   nested.panes.push(pane("t5", { cwd: "/Users/ian/codebase/quiet/notes" }));
-  assert.deepEqual(arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows[0].where, { space: "quiet", match: "notes" });
+  assert.deepEqual(arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows[0].where, { space: "quiet", machine: null, match: "notes" });
   // A path whose remainder is the tab's own name says the space alone: the name column already shows it.
   nested.spaces[3].tabs.push(tab("t6", "notes"));
   nested.panes.push(pane("t6", { cwd: "/Users/ian/codebase/quiet/notes" }));
   const byPath = arrange(buildRows(nested, { machines }), { query: "codebase/quiet" }).rows;
-  assert.deepEqual(byPath.find((r) => r.tab?.id === "t6").where, { space: "quiet", match: null });
+  assert.deepEqual(byPath.find((r) => r.tab?.id === "t6").where, { space: "quiet", machine: null, match: null });
   // Found by an agent: the space, since the who column already names the agent.
   const claude = arrange(base, { query: "claude" }).rows[0];
   assert.equal(claude.who, "Claude Code");
-  assert.deepEqual(claude.where, { space: "herdr-plugins", match: null });
+  assert.deepEqual(claude.where, { space: "herdr-plugins", machine: null, match: null });
   // Found by a machine: the machine, which is on no other column.
-  assert.deepEqual(arrange(base, { query: "d7l" }).rows[0].where, { space: "platform", match: "d7l" });
+  assert.deepEqual(arrange(base, { query: "d7l" }).rows[0].where, { space: "platform", machine: "d7l", match: null });
   // The grouped list has no such column: the space is on the heading above the row.
   assert.ok(arrange(base, {}).rows.filter((r) => r.kind === "ctx").every((r) => r.where === undefined));
 });
@@ -466,10 +497,78 @@ test("two tabs named the same in different spaces are told apart by the space/pa
   const panes = both.map((w) => pane(w.tabs[0].id, { cwd: `/Users/ian/codebase/${w.name}`, branch: "main" }));
   const { rows } = arrange(buildRows({ spaces: both, panes }, {}), { query: "main" });
   const drawn = rows.filter((r) => r.kind === "ctx");
-  assert.deepEqual(drawn.map((r) => r.where), [{ space: "frontend", match: "main" }, { space: "backend", match: "main" }]);
+  assert.deepEqual(drawn.map((r) => r.where), [{ space: "frontend", machine: null, match: "main" }, { space: "backend", machine: null, match: "main" }]);
   assert.equal(new Set(drawn.map((r) => r.where.space)).size, drawn.length, "no two rows read the same");
   assert.deepEqual(drawn.map((r) => r.tab.name), ["1", "1"]);
   // Found by its own name, the space is the whole column, and that alone tells the two apart too.
   const named = arrange(buildRows({ spaces: both, panes }, {}), { query: "1" }).rows.filter((r) => r.kind === "ctx");
-  assert.deepEqual(named.map((r) => r.where), [{ space: "frontend", match: null }, { space: "backend", match: null }]);
+  assert.deepEqual(named.map((r) => r.where), [{ space: "frontend", machine: null, match: null }, { space: "backend", machine: null, match: null }]);
+});
+
+test("a row on another machine says which machine on every query, not only when the query matched it", () => {
+  const base = buildRows(world(), { machines });
+  // Found by its tab name, branch or agent, the row still names the machine it is on; a local row has none.
+  assert.deepEqual(arrange(base, { query: "3" }).rows.find((r) => r.id === "ctx:t3").where, { space: "platform", machine: "d7l", match: null });
+  assert.deepEqual(arrange(base, { query: "main" }).rows.find((r) => r.id === "ctx:t3").where, { space: "platform", machine: "d7l", match: "main" });
+  assert.deepEqual(arrange(base, { query: "fuzzy" }).rows.find((r) => r.id === "ctx:t1").where, { space: "herdr-plugins", machine: null, match: null });
+  // The grouped list carries the machine on the space's heading instead, and the picker knows the list has one. The
+  // default list, with quiet spaces still folded, already shows the busy remote space's machine on its heading.
+  const grouped = arrange(base, {});
+  assert.equal(grouped.hasMachine, true);
+  assert.equal(grouped.rows.find((r) => r.id === "head:s2").space.machine, "d7l");
+  assert.equal(grouped.rows.find((r) => r.id === "ctx:t3").space.machine, "d7l");
+  const expanded = arrange(base, { showEarlier: true });
+  assert.equal(expanded.rows.find((r) => r.id === "head:s1").space.machine, null);
+  assert.equal(arrange(buildRows({ spaces: [space("s1", "local", [tab("t1", "one")])] }, {}), { query: "one" }).hasMachine, false);
+});
+
+test("two spaces with the same name on different machines are told apart by the machine each row names", () => {
+  // Machine names that share a prefix still differ in the model, not only short ids like d7l, and the selected-place
+  // line carries each full name rather than a cell's truncated text.
+  const machineNames = ["ians-mbp-1", "ians-mbp-2"];
+  const same = machineNames.map((machine, i) => space(`s${i}`, "platform", [tab(`t${i}`, "3")], { machine }));
+  const { rows, hasMachine } = arrange(buildRows({ spaces: same }, {}), { query: "3" });
+  assert.equal(hasMachine, true);
+  const drawn = rows.filter((r) => r.kind === "ctx");
+  assert.deepEqual(drawn.map((r) => r.where.space), ["platform", "platform"]);
+  assert.deepEqual(drawn.map((r) => r.where.machine), machineNames);
+  assert.equal(new Set(drawn.map((r) => r.where.machine)).size, drawn.length, "no two rows name the same machine");
+  assert.deepEqual(drawn.map(selectedPlace), machineNames.map((machine) => ({ space: "platform", machine })));
+  // The grouped list keeps the machine on each space's heading.
+  const grouped = arrange(buildRows({ spaces: same }, {}), { showEarlier: true }).rows.filter((r) => r.kind === "head");
+  assert.deepEqual(grouped.map((r) => r.space.machine), machineNames);
+});
+
+test("a query that finds only local tabs keeps the local column layout despite remote tabs elsewhere", () => {
+  const base = buildRows(world(), { machines });
+  const local = arrange(base, { query: "fuzzy" });
+  assert.equal(local.matched, 1);
+  assert.equal(local.hasMachine, false, "the remote tab was filtered out, so its machine cell is not reserved");
+  // At 420 px the local layout still keeps the space cell, which tells two local spaces apart.
+  const cols = rowColumns(420 - 36, { searching: true, remote: local.hasMachine });
+  assert.equal(cols.whereMachine, 0);
+  assert.equal(cols.whereSpace, ROW.whereSpace);
+  assert.ok(cols.whereSpace > 0);
+  // Finding the remote tab does put the machine cell in the layout.
+  assert.equal(arrange(base, { query: "3" }).hasMachine, true);
+});
+
+test("the selected terminal's place stays shown after its space heading scrolls out of the grouped window", () => {
+  const tabs = Array.from({ length: 14 }, (_, i) => tab(`t${i}`, String(i + 1)));
+  const { rows } = arrange(buildRows({ spaces: [space("s1", "platform", tabs, { machine: "ians-mbp-1", status: "blocked" })] }, {}), {});
+  const pickable = rows.filter((r) => r.kind !== "head");
+  const { tops, total } = strip(rows);
+  const height = 320;
+  const at = 10;
+  const scroll = scrollToSelection({ rows, tops, total, selectable: pickable, at, scroll: 0, height });
+  const { first, last } = visibleWindow({ rows, tops, total, scroll, height });
+  const drawn = rows.slice(first, last);
+  assert.ok(drawn.every((r) => r.id !== "head:s1"), "the space's heading is outside the window");
+  assert.ok(tops[0] < scroll);
+  const sel = pickable[at];
+  assert.equal(sel.kind, "ctx");
+  assert.ok(drawn.includes(sel), "the selected tab itself is still drawn");
+  assert.deepEqual(selectedPlace(sel), { space: "platform", machine: "ians-mbp-1" });
+  assert.equal(selectedPlace(pickable.find((r) => r.kind === "new")), null);
+  assert.equal(selectedPlace(undefined), null);
 });

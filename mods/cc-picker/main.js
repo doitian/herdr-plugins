@@ -10,7 +10,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, settings, theme, props, closeOverlay, shared, setShared, notify, appHome, readTextFile, writeTextFile } from "herdr";
-import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, strip, visibleWindow } from "./rows.js";
+import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
 import { guarded } from "./errors.js";
 
@@ -181,7 +181,9 @@ export default class Picker extends View {
       return h_flex().mx(ROW.margin).px(ROW.pad).h(boxOf(r)).pt(10).pb(3).items_center().text_size(11).font_semibold().text_color(t.dim)
         .child(div().w(MARKER + gap).flex_none()
           .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.space)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.space.name))))
-        .child(div().min_w(0).truncate().child(r.space.name));
+        .child(h_flex().min_w(0).flex_1().gap(6).items_center()
+          .child(div().min_w(0).truncate().child(r.space.name))
+          .when(Boolean(r.space.machine), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`on ${r.space.machine}`))));
     }
     if (r.kind === "earlier") {
       return h_flex().id("cc-picker-earlier").mx(ROW.margin).px(ROW.pad).mt(aboveOf(r)).h(boxOf(r)).gap(gap).items_center()
@@ -215,6 +217,9 @@ export default class Picker extends View {
       // inside the match cell's width, so the column is exactly `cols.where` wide however long either one is.
       .when(cols.whereSpace > 0, (el) => el.child(h_flex().w(cols.where).flex_none().gap(ROW.whereGap).items_center()
         .child(div().w(cols.whereSpace).flex_none().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.where?.space ?? ""))
+        .when(cols.whereMachine > 0, (d) => d.child(div().w(cols.whereMachine).flex_none().min_w(0).truncate().text_size(10).text_color(t.dim)
+          .when(Boolean(r.where?.machine), (c) => c.tooltip(`on ${r.where.machine}`))
+          .child(r.where?.machine ?? "")))
         .when(Boolean(cols.whereMatch) && Boolean(r.where?.match), (d) => d
           .child(h_flex().w(cols.whereMatch).flex_none().gap(ROW.whereGap).items_center()
             .child(div().w(cols.whereSep).flex_none().text_size(11).text_color(t.dim).child("›"))
@@ -226,12 +231,13 @@ export default class Picker extends View {
 
   render() {
     const t = theme();
-    const { rows, matched } = this.rows();
+    const { rows, matched, hasMachine } = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are, and on the best match once something is typed.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.here));
     this.at = Math.min(this.at, Math.max(0, pickable.length - 1));
     const sel = pickable[this.at];
+    const place = selectedPlace(sel);
     // One continuous strip under the search box: rows at a fixed height, at most 320 px of them, scrolled only as far
     // as it takes to keep the selected row in view, so ↑ and ↓ can't run the selection off the list. Its height never
     // depends on the rows it holds, so a filtered list comes back into the same window.
@@ -244,7 +250,7 @@ export default class Picker extends View {
     // While a query is in, every tab row was ranked, so the space/path column has something to say on each of them; the
     // grouped list says the space on its lead row instead. `rowColumns` turns the list's width into the widths.
     const searching = rows.some((r) => r.kind === "ctx" && r.where !== undefined);
-    const cols = rowColumns(this.listWidth, { searching });
+    const cols = rowColumns(this.listWidth, { searching, remote: hasMachine });
 
     return v_flex()
       .id("cc-picker")
@@ -291,6 +297,11 @@ export default class Picker extends View {
         .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)))
       .when(Boolean(this.query.trim()) && !matched, (el) => el.child(div().px(10).text_size(12).text_color(t.dim)
         .child(`No tab matches “${this.query.trim()}”`)))
+      // The selected terminal's place, full and independent of the scrolling list: the space's heading can be out of
+      // the window, and a machine cell in a ranked row can truncate two machines of a shared prefix alike.
+      .when(Boolean(place), (el) => el.child(h_flex().id("cc-picker-place").flex_none().h(18).px(10).gap(6).items_center().text_size(11)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(place.space))
+        .when(Boolean(place.machine), (d) => d.child(div().flex_none().text_color(t.dim).child(`on ${place.machine}`)))))
       .child(
         v_flex()
           .id("cc-picker-list")
