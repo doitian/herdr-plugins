@@ -10,46 +10,7 @@ export const HOME_TOKEN = /^(~|\$HOME|\$\{HOME\}|%USERPROFILE%)(.*)$/i;
 // there, for any OS and any name; sh and PowerShell as fallbacks. The folder is always data (an argument, or base64
 // text inside PowerShell), never executable source. Each returns the resolved folder path with the names, so a
 // configured ../.. is walked by that filesystem rather than collapsed lexically.
-export const LIST_JS = String.raw`const fs=require("fs");
-function resolve(input){
- const win=process.platform==="win32", sep=win?"\\":"/";
- const split=(p)=>p.split(win?/[\\/]+/:"/").filter(Boolean);
- const abs=(p)=>win?/^([A-Za-z]:[\\/]|[\\/]{2})/.test(p):p.startsWith("/");
- if(!abs(input)) return resolve(process.cwd()+(win?"\\":"/")+input);
- let prefix="";
- const setRoot=(p)=>{
-  if(win){
-   const unc=/^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)(.*)$/.exec(p);
-   if(unc){ prefix="\\\\"+unc[1]+"\\"+unc[2]; return unc[3]; }
-   const drive=/^([A-Za-z]:)(.*)$/.exec(p);
-   if(!drive) throw new Error("not an absolute path: "+p);
-   prefix=drive[1]+"\\"; return drive[2];
-  }
-  return p.slice(1);
- };
- const make=(parts)=>{
-  if(win){ if(!parts.length) return prefix; return prefix+(prefix.endsWith(sep)?"":sep)+parts.join(sep); }
-  return "/"+parts.join("/");
- };
- let queue=split(setRoot(input)), stack=[], links=0;
- while(queue.length){
-  const part=queue.shift();
-  if(!part||part===".") continue;
-  if(part===".."){ if(stack.length) stack.pop(); continue; }
-  const candidate=make([...stack, part]);
-  const st=fs.lstatSync(candidate);
-  if(st.isSymbolicLink()){
-   if(++links>64) throw new Error("too many symbolic links: "+input);
-   const target=fs.readlinkSync(candidate);
-   if(abs(target)){ const r=setRoot(target); stack=[]; queue=split(r).concat(queue); }
-   else queue=split(target).concat(queue);
-   continue;
-  }
-  stack.push(part);
- }
- return make(stack);
-}
-try{const d=resolve(process.argv[1]),n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(require("path").join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}`;
+export const LIST_JS = String.raw`const fs=require("fs"),p=require("path");try{process.chdir(process.argv[1]);let d=process.cwd();try{d=fs.realpathSync(d)}catch{}const n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(p.join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}`;
 export const LIST_SH = 'd=$(CDPATH= cd -P "$1" 2>/dev/null && pwd -P) || { printf "not a readable folder: %s\\n" "$1" >&2; exit 1; }; if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ]; then printf "not a readable folder: %s\\n" "$1" >&2; exit 1; fi; printf "%s\\0" "$d"; for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do [ -d "$p" ] || continue; b=${p##*/}; printf "%s\\0" "$b"; done';
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -103,11 +64,11 @@ export function powershellListCommand(folder) {
   const encoded = base64Utf8(folder);
   return "$ErrorActionPreference='Stop'; try { "
     + `$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')); `
-    + "$d=(Resolve-Path -LiteralPath $p).Path; "
-    + "if (-not (Test-Path -LiteralPath $d -PathType Container)) { throw 'not a folder' }; "
+    + "[IO.Directory]::SetCurrentDirectory($p); "
+    + "$d=[IO.Directory]::GetCurrentDirectory(); "
     + "$o=[Text.Encoding]::UTF8; "
     + "[Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($d))); "
-    + "Get-ChildItem -LiteralPath $d -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } "
+    + "Get-ChildItem -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } "
     + "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
 }
 
@@ -265,8 +226,10 @@ export function startFromText(text) {
 function joinRaw(base, rest) {
   if (!rest) return base;
   if (!base) return rest;
-  if (!isWindowsPath(base) && base === "/") return `/${rest.replace(/^\/+/, "")}`;
-  return /[\\/]$/.test(base) ? `${base}${rest}` : `${base}${sepOf(base)}${rest}`;
+  const windows = isWindowsPath(base);
+  if (!windows && base === "/") return `/${rest.replace(/^\/+/, "")}`;
+  const atSeparator = windows ? /[\\/]$/.test(base) : base.endsWith("/");
+  return atSeparator ? `${base}${rest}` : `${base}${sepOf(base)}${rest}`;
 }
 
 // The configured start as an absolute path with its "." and ".." components left in place for the target filesystem
@@ -335,8 +298,11 @@ export function targetMachine(spaces, focused) {
   return space?.machine ?? null;
 }
 
+const foldersOf = (folder) => (Array.isArray(folder) ? folder : [folder]).filter((path) => typeof path === "string" && path);
+
 export function findOpenSpace(spaces, panes, folder, machine = null) {
-  if (!folder) return null;
+  const targets = foldersOf(folder);
+  if (!targets.length) return null;
   const on = machine ?? null;
   const cwds = new Map();
   for (const pane of panes ?? []) {
@@ -346,16 +312,17 @@ export function findOpenSpace(spaces, panes, folder, machine = null) {
     cwds.set(pane.tab, list);
   }
   const here = (spaces ?? []).filter((space) => (space.machine ?? null) === on);
-  const byFolder = here.filter((space) => space.folder && samePath(space.folder, folder));
+  const byFolder = here.filter((space) => space.folder && targets.some((target) => samePath(space.folder, target)));
   const byPane = here.filter((space) => !byFolder.includes(space)
-    && (space.tabs ?? []).some((tab) => (cwds.get(tab.id) ?? []).some((cwd) => samePath(cwd, folder))));
+    && (space.tabs ?? []).some((tab) => (cwds.get(tab.id) ?? []).some((cwd) => targets.some((target) => samePath(cwd, target)))));
   const pick = (list) => list.find((space) => space.active) ?? list[0] ?? null;
   return pick(byFolder) ?? pick(byPane);
 }
 
 export function openFolderAction(spaces, panes, folder, machine = null) {
-  const open = findOpenSpace(spaces, panes, folder, machine);
-  return open ? ["space.select", { id: open.id }] : ["space.new", { folder, machine: machine ?? "" }];
+  const targets = foldersOf(folder);
+  const open = findOpenSpace(spaces, panes, targets, machine);
+  return open ? ["space.select", { id: open.id }] : ["space.new", { folder: targets[0] ?? "", machine: machine ?? "" }];
 }
 
 // What Enter does: open the current folder only when the input is truly empty; otherwise descend into the chosen

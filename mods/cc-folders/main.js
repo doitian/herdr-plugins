@@ -83,6 +83,7 @@ export default class Folders extends View {
     this.machine = targetMachine(spaces(), focused());
     this.home = this.machine ? "" : home();
     this.folder = "";
+    this.spelling = "";
     this.query = "";
     this.children = [];
     this.at = 0;
@@ -142,6 +143,7 @@ export default class Folders extends View {
     this.home = info.home;
     const value = await startOn(this.machine, info);
     this.folder = startPath(value, info.home);
+    this.spelling = this.folder;
     await this.load(cx);
   }
 
@@ -157,10 +159,12 @@ export default class Folders extends View {
       const result = await listDirs(this.machine, folder);
       if (seq !== this.seq) return;
       this.folder = result.path;
+      this.spelling = folder;
       this.children = result.names;
     } catch (error) {
       if (seq !== this.seq) return;
       this.folder = folder;
+      this.spelling = folder;
       this.children = [];
       this.error = String(error?.message ?? error).split("\n")[0].slice(0, 200);
     }
@@ -172,6 +176,7 @@ export default class Folders extends View {
   goTo(folder, cx) {
     if (!folder) return;
     this.folder = folder;
+    this.spelling = folder;
     this.query = "";
     this.at = 0;
     this.input.set_value("");
@@ -182,12 +187,13 @@ export default class Folders extends View {
 
   descend(name, cx) {
     if (!name) return;
-    this.goTo(joinFolder(this.folder, name), cx);
+    this.goTo(joinFolder(this.spelling || this.folder, name), cx);
   }
 
   openFolder(folder) {
     if (!folder || this.loading || this.error) return;
-    const [command, args] = openFolderAction(spaces(), panes(), folder, this.machine);
+    const targets = [folder, this.spelling].filter((path, at, all) => path && all.indexOf(path) === at);
+    const [command, args] = openFolderAction(spaces(), panes(), targets, this.machine);
     this.close();
     run(command, args);
   }

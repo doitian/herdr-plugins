@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
 import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, startFromText, startOf, startPath, targetMachine } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { POSIX, appHome, install, read, uninstall } from "./install-home.mjs";
@@ -45,6 +45,10 @@ test("a start folder expands ~ and $HOME on the machine it opens on", () => {
   assert.equal(expandStart("./codebase", "C:\\Users\\me"), "C:\\Users\\me\\codebase");
   assert.equal(expandStart("..\\codebase", "C:\\Users\\me"), "C:\\Users\\codebase");
   assert.equal(expandStart("C:\\Users\\me\\..\\codebase", "C:\\Users\\me"), "C:\\Users\\codebase");
+  // On POSIX a final backslash in the home is part of its name, not a separator.
+  assert.equal(startPath("$HOME/codebase", "/srv/me\\"), "/srv/me\\/codebase");
+  assert.equal(startPath("codebase", "/srv/me\\"), "/srv/me\\/codebase");
+  assert.equal(expandStart("$HOME/codebase", "/srv/me\\"), "/srv/me\\/codebase");
 });
 
 test("paths join and walk up on Unix and Windows, stopping at the root", () => {
@@ -153,6 +157,20 @@ test("listing resolves .. after a symlink on the target filesystem and keeps an 
     assert.deepEqual(backspaceAction({ folder: missing, query: "" }), { kind: "parent", folder: `${home}/link/..` });
     const recovered = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, `${home}/link/..`], { encoding: "utf8" }));
     assert.equal(recovered.path, realpathSync(team));
+    // A regular file in the middle is rejected by OS traversal, not skipped by lexical ..
+    writeFileSync(join(home, "file"), "not a directory");
+    const throughFile = startPath("file/../codebase", home);
+    const badNode = spawnSync(process.execPath, ["-e", LIST_JS, throughFile], { encoding: "utf8" });
+    assert.notEqual(badNode.status, 0);
+    assert.match(badNode.stderr, /ENOTDIR|not a directory/i);
+    const badSh = spawnSync("sh", ["-c", LIST_SH, "sh", throughFile], { encoding: "utf8" });
+    assert.notEqual(badSh.status, 0);
+    // A space recorded under the alias path still matches when the picker also knows the resolved path.
+    const alias = startPath("link", home);
+    const aliasResolved = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, alias], { encoding: "utf8" })).path;
+    const aliasSpace = [{ id: "alias-space", machine: null, active: false, folder: alias, tabs: [] }];
+    assert.equal(aliasResolved, realpathSync(project));
+    assert.deepEqual(openFolderAction(aliasSpace, [], [aliasResolved, alias], null), ["space.select", { id: "alias-space" }]);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
