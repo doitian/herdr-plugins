@@ -10,7 +10,46 @@ export const HOME_TOKEN = /^(~|\$HOME|\$\{HOME\}|%USERPROFILE%)(.*)$/i;
 // there, for any OS and any name; sh and PowerShell as fallbacks. The folder is always data (an argument, or base64
 // text inside PowerShell), never executable source. Each returns the resolved folder path with the names, so a
 // configured ../.. is walked by that filesystem rather than collapsed lexically.
-export const LIST_JS = 'const fs=require("fs"),p=require("path");try{const d=fs.realpathSync(process.argv[1]),n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(p.join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}';
+export const LIST_JS = String.raw`const fs=require("fs");
+function resolve(input){
+ const win=process.platform==="win32", sep=win?"\\":"/";
+ const split=(p)=>p.split(win?/[\\/]+/:"/").filter(Boolean);
+ const abs=(p)=>win?/^([A-Za-z]:[\\/]|[\\/]{2})/.test(p):p.startsWith("/");
+ if(!abs(input)) return resolve(process.cwd()+(win?"\\":"/")+input);
+ let prefix="";
+ const setRoot=(p)=>{
+  if(win){
+   const unc=/^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)(.*)$/.exec(p);
+   if(unc){ prefix="\\\\"+unc[1]+"\\"+unc[2]; return unc[3]; }
+   const drive=/^([A-Za-z]:)(.*)$/.exec(p);
+   if(!drive) throw new Error("not an absolute path: "+p);
+   prefix=drive[1]+"\\"; return drive[2];
+  }
+  return p.slice(1);
+ };
+ const make=(parts)=>{
+  if(win){ if(!parts.length) return prefix; return prefix+(prefix.endsWith(sep)?"":sep)+parts.join(sep); }
+  return "/"+parts.join("/");
+ };
+ let queue=split(setRoot(input)), stack=[], links=0;
+ while(queue.length){
+  const part=queue.shift();
+  if(!part||part===".") continue;
+  if(part===".."){ if(stack.length) stack.pop(); continue; }
+  const candidate=make([...stack, part]);
+  const st=fs.lstatSync(candidate);
+  if(st.isSymbolicLink()){
+   if(++links>64) throw new Error("too many symbolic links: "+input);
+   const target=fs.readlinkSync(candidate);
+   if(abs(target)){ const r=setRoot(target); stack=[]; queue=split(r).concat(queue); }
+   else queue=split(target).concat(queue);
+   continue;
+  }
+  stack.push(part);
+ }
+ return make(stack);
+}
+try{const d=resolve(process.argv[1]),n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(require("path").join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}`;
 export const LIST_SH = 'd=$(CDPATH= cd -P "$1" 2>/dev/null && pwd -P) || { printf "not a readable folder: %s\\n" "$1" >&2; exit 1; }; if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ]; then printf "not a readable folder: %s\\n" "$1" >&2; exit 1; fi; printf "%s\\0" "$d"; for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do [ -d "$p" ] || continue; b=${p##*/}; printf "%s\\0" "$b"; done';
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
