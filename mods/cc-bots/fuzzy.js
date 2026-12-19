@@ -21,22 +21,34 @@ const PREFIX = 15;
 const EXACT = 25;
 const SEPARATORS = " -_/.:#([{,;@+=\\";
 
-// Whether the character at `at` starts a word in `text`. Case is read from the text as written, so a camel hump
+// Whether the character at `at` starts a word in `chars`. Case is read from the text as written, so a camel hump
 // counts, while the comparison itself ignores case.
-export function startsWord(text, at) {
+function startsWordAt(chars, at) {
   if (at === 0) return true;
-  const before = text[at - 1], here = text[at];
+  const before = chars[at - 1], here = chars[at];
   if (SEPARATORS.includes(before)) return true;
   return /[a-z0-9]/.test(before) && /[A-Z]/.test(here);
 }
 
+// Whether the code point at `at` starts a word in `text`. Case is read from the text as written, so a camel hump
+// counts, while the comparison itself ignores case.
+export function startsWord(text, at) {
+  return startsWordAt(Array.from(text ?? ""), at);
+}
+
 // How well `pattern` matches `text`: a positive number, higher for a plainer match, or null when the pattern's
-// characters are not all there in that order. An empty pattern matches anything with 0.
+// characters are not all there in that order. An empty pattern matches anything with 0. Characters are whole Unicode
+// code points, never halves of a surrogate pair.
 export function score(pattern, text) {
   if (!pattern) return 0;
   if (!text) return null;
-  const want = pattern.toLowerCase();
-  const have = text.toLowerCase();
+  const wantText = pattern.toLowerCase();
+  const want = Array.from(wantText);
+  const source = Array.from(text);
+  const have = [];
+  for (let at = 0; at < source.length; at++) {
+    for (const ch of source[at].toLowerCase()) have.push({ ch, at });
+  }
   const n = have.length, m = want.length;
   if (m > n) return null;
   // row[j]: the best score with the last character of `want` matched so far landing at `have[j]`.
@@ -48,8 +60,8 @@ export function score(pattern, text) {
     for (let j = i; j < n; j++) {
       const dropped = j - GAP_STEPS - 1;
       if (dropped >= 0 && row[dropped] > far) far = row[dropped];
-      if (have[j] !== want[i]) continue;
-      const here = MATCH + (startsWord(text, j) ? BOUNDARY : 0);
+      if (have[j].ch !== want[i]) continue;
+      const here = MATCH + (startsWordAt(source, have[j].at) ? BOUNDARY : 0);
       if (i === 0) {
         next[j] = here - Math.min(j * LEAD, LEAD_CAP);
         continue;
@@ -68,8 +80,9 @@ export function score(pattern, text) {
   let best = -Infinity;
   for (let j = 0; j < n; j++) if (row[j] > best) best = row[j];
   if (best === -Infinity) return null;
-  if (have === want) return best + EXACT;
-  if (have.startsWith(want)) return best + PREFIX;
+  const haveText = text.toLowerCase();
+  if (haveText === wantText) return best + EXACT;
+  if (haveText.startsWith(wantText)) return best + PREFIX;
   return best;
 }
 

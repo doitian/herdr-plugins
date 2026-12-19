@@ -295,22 +295,25 @@ export function displayPath(folder, home) {
   return f;
 }
 
-// The subfolders `query` keeps, best first: the query's characters have to come in order, anywhere in the name,
-// scored the same way as the tab picker's search (`fuzzy.js`), with an exact or starting name first. A folder name is
-// one string and spaces are part of it, so the query is scored whole rather than split into words. Ties are
-// alphabetical; an empty query lists every subfolder alphabetically.
+// The subfolders `query` keeps, best first: an exact name, then one that starts with the query, then any other
+// fuzzy match, each tier ranked by the tab picker's search score (`fuzzy.js`). A folder name is one string and spaces
+// are part of it, so the query is scored whole rather than split into words. Ties are alphabetical; an empty query
+// lists every subfolder alphabetically.
 export function matchFolders(names, query) {
   const all = [...new Set((names ?? []).filter((name) => typeof name === "string" && name))];
   const q = String(query ?? "");
   const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
   if (!q) return all.sort(byName);
+  const lowerQuery = q.toLowerCase();
   const hits = [];
   for (const name of all) {
     const rank = score(q, name);
     if (rank === null) continue;
-    hits.push({ name, rank });
+    const lowerName = name.toLowerCase();
+    const tier = lowerName === lowerQuery ? 0 : lowerName.startsWith(lowerQuery) ? 1 : 2;
+    hits.push({ name, tier, rank });
   }
-  hits.sort((a, b) => b.rank - a.rank || byName(a.name, b.name));
+  hits.sort((a, b) => a.tier - b.tier || b.rank - a.rank || byName(a.name, b.name));
   return hits.map((hit) => hit.name);
 }
 

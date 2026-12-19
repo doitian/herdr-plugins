@@ -58,6 +58,13 @@ test("a query is found by its characters in order, and nothing else", () => {
   assert.equal(score("zzz", "backoffice-feature-flag"), null);
 });
 
+test("characters are matched as whole Unicode code points", () => {
+  assert.equal(score("🚀", "😁🪀"), null);
+  assert.ok(score("🚀", "launch🚀") > 0);
+  assert.ok(score("😁🪀", "😁🪀") > 0);
+  assert.equal(score("🪀😁", "😁🪀"), null);
+});
+
 test("case is not part of it, in the query or in the tab", () => {
   assert.equal(score("SC-15", "sc-15226-backoffice"), score("sc-15", "SC-15226-backoffice"));
   assert.ok(score("Bofc", "backoffice") > 0);

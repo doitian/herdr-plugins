@@ -95,6 +95,13 @@ test("subfolders match what is typed fuzzily, case-insensitively, with starts an
   // A tighter match ranks above a scattered one, and a tie is alphabetical.
   assert.deepEqual(matchFolders(["a123456789b123456789c", "xabc", "abc"], "abc"), ["abc", "xabc", "a123456789b123456789c"]);
   assert.deepEqual(matchFolders(["ac", "ab"], "a"), ["ab", "ac"]);
+  // An exact or starting name beats a fuzzier match that would score higher on its own.
+  assert.deepEqual(matchFolders(["aBcDeFg-h", "abcdefgh-more", "abcdefgh"], "abcdefgh"),
+    ["abcdefgh", "abcdefgh-more", "aBcDeFg-h"]);
+  assert.deepEqual(matchFolders(["ABCDEFGH", "abcdefgh-more"], "abcdefgh"), ["ABCDEFGH", "abcdefgh-more"]);
+  // Whole code points are matched, never surrogate halves from two different emoji.
+  assert.deepEqual(matchFolders(["😁🪀", "launch🚀"], "🚀"), ["launch🚀"]);
+  assert.deepEqual(matchFolders(["😁🪀"], "🚀"), []);
   // A space is a query of its own, not trimmed away.
   assert.deepEqual(matchFolders(["a b", "ab", "a"], " "), ["a b"]);
   assert.deepEqual(matchFolders(["ab"], " "), []);
