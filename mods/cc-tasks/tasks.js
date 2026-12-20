@@ -58,12 +58,19 @@ export const repoKey = (cwd, machine) => (machine ? `${machine}:${cwd}` : cwd);
 // Whether a branch is work on the item. Linear and Jira: the issue's own branch name, or its key as a whole word
 // (sc-12 is not in sc-123-fix). GitHub issues: the number leading the branch (12-fix, gh-12-fix, me/12-fix) in that
 // repo. Reviews: the PR's head branch in that repo.
+function branchMatcher(item) {
+  if (item.provider === "review") return (branch, _lower, slugs) => branch === item.branch && inRepo(item.repo, slugs);
+  if (item.provider === "github") {
+    const pattern = new RegExp(`(^|/)(gh-|issue-)?${item.number}(-|$)`);
+    return (_branch, lower, slugs) => pattern.test(lower) && inRepo(item.repo, slugs);
+  }
+  const exact = (item.branchName ?? "").toLowerCase(), key = item.identifier.toLowerCase();
+  const pattern = new RegExp(`(^|[^a-z0-9])${esc(key)}($|[^0-9])`);
+  return (_branch, lower) => lower === exact || (lower.includes(key) && pattern.test(lower));
+}
+
 export function onBranch(item, branch, slugs) {
-  if (!branch) return false;
-  const b = branch.toLowerCase();
-  if (item.provider === "review") return inRepo(item.repo, slugs) && branch === item.branch;
-  if (item.provider === "github") return inRepo(item.repo, slugs) && new RegExp(`(^|/)(gh-|issue-)?${item.number}(-|$)`).test(b);
-  return b === (item.branchName ?? "").toLowerCase() || new RegExp(`(^|[^a-z0-9])${esc(item.identifier.toLowerCase())}($|[^0-9])`).test(b);
+  return Boolean(branch) && branchMatcher(item)(branch, branch.toLowerCase(), slugs);
 }
 
 // What the filters go by. An agent that is its own task counts as GitHub's once its branch has a PR; "none" is an
@@ -286,6 +293,13 @@ export function buildTasks(data, live) {
   const documents = Boolean(data.documents);
   const notes = data.notes ?? {};
   const tasks = items.map((item) => ({ key: `${item.provider}:${item.identifier}`, item, title: item.title, agents: [] }));
+  // A month of closed agents can make thousands of comparisons in one render.
+  const matchers = items.map(branchMatcher);
+  const byBranch = (branch, slugs) => {
+    if (!branch) return null;
+    const lower = branch.toLowerCase();
+    return tasks.find((_, i) => matchers[i](branch, lower, slugs));
+  };
   const own = new Map();
 
   for (const a of live.agents) {
@@ -307,7 +321,7 @@ export function buildTasks(data, live) {
     // Linked by hand first, else by its branch. An agent on no issue's branch is a task of its own, one per tab: an
     // agent and its helpers in panes beside it.
     let task = (agent.link && tasks.find((t) => named(t.item, agent.link)))
-      || (agent.link === "none" ? null : tasks.find((t) => onBranch(t.item, agent.branch, repo?.slugs)));
+      || (agent.link === "none" ? null : byBranch(agent.branch, repo?.slugs));
     if (!task) {
       task = own.get(tab.id);
       if (!task) own.set(tab.id, task = { key: `tab:${tab.id}`, item: null, title: agent.label, agents: [] });
@@ -321,18 +335,18 @@ export function buildTasks(data, live) {
   // agent's own tab also holds is still shown: two agents in one folder are two agents.
   for (const closed of live.closed ?? []) {
     const task = (closed.link && tasks.find((t) => named(t.item, closed.link)))
-      || (closed.link === "none" ? null : tasks.find((t) => onBranch(t.item, closed.branch, closed.repo?.slugs)))
+      || (closed.link === "none" ? null : byBranch(closed.branch, closed.repo?.slugs))
       || (closed.tab ? own.get(closed.tab) : null);
     if (task) (task.closed ??= []).push({ ...closed, closed: true, depth: depthOf(closed) });
   }
 
-  const all = [...tasks, ...own.values()].map((task) => {
+  const all = [...tasks, ...own.values()].map((task, i) => {
     const { item, agents } = task;
     // Its PRs: each agent's branch's, and for an issue any other whose branch is named after it, unless that one
     // was closed without merging. A review is its own PR. `pr` is the first, for where one stands for the task.
     for (const a of agents) a.pr = a.branch ? prs.find((p) => p.branch === a.branch && inRepo(p.repo, a.repo?.slugs)) ?? null : null;
     const found = item?.provider === "review" ? [item.pr]
-      : [...agents.map((a) => a.pr).filter(Boolean), ...(item ? prs.filter((p) => p.state !== "closed" && onBranch(item, p.branch, p.repo)) : [])];
+      : [...agents.map((a) => a.pr).filter(Boolean), ...(item ? prs.filter((p) => p.state !== "closed" && p.branch && matchers[i](p.branch, p.branch.toLowerCase(), p.repo)) : [])];
     task.prs = found.filter((p, n) => found.findIndex((q) => q.url === p.url) === n)
       .sort((a, b) => PR_ORDER.indexOf(a.state) - PR_ORDER.indexOf(b.state) || b.number - a.number);
     task.pr = task.prs[0] ?? null;

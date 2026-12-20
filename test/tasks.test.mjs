@@ -907,6 +907,24 @@ test("a closed agent stays on its task, greyed, and decides nothing of it", () =
   assert.deepEqual([busy.stage, busy.agents.map((a) => a.address), busy.closed.map((a) => a.address)], ["review", ["t0"], ["t9"]]);
 });
 
+test("branch matching stays consistent across many closed agents, live agents, and PRs", () => {
+  const issue = { provider: "github", identifier: "acme/api#57", number: 57, repo: "acme/api", title: "Issue" };
+  const data = { linear: { issues: [linear("A-1", { branchName: "Me/Custom" }), linear("A-10")] }, repos: repos(2),
+    github: { issues: [issue], prs: [prOf("a-1-fix", "open"), prOf("me/57-fix", "open"), prOf("57-other", "open", "acme/web")] } };
+  const history = Array.from({ length: 250 }, (_, i) => closedAgent(`old${i}`, `retired-${i}`));
+  const closed = [...history, closedAgent("custom", "me/custom"), closedAgent("linear", "a-1-previous"),
+    closedAgent("longer", "a-10-previous"), closedAgent("github", "gh-57-old", { repo: { slugs: ["Acme/API"] } }),
+    closedAgent("other-repo", "gh-57-old", { repo: { slugs: ["acme/web"] } })];
+  const tasks = buildTasks(data, { ...live(["idle", "a-1-now"], ["idle", "57-now"]), closed });
+  assert.deepEqual(Object.fromEntries(tasks.map((task) => [task.key, {
+    live: task.agents.map((a) => a.address), closed: task.closed.map((a) => a.address), prs: task.prs.map((pr) => pr.branch),
+  }])), {
+    "linear:A-1": { live: ["t0"], closed: ["custom", "linear"], prs: ["a-1-fix"] },
+    "linear:A-10": { live: [], closed: ["longer"], prs: [] },
+    "github:acme/api#57": { live: ["t1"], closed: ["github"], prs: ["me/57-fix"] },
+  });
+});
+
 test("a closed agent joins by its link by hand, and stays beside a live agent of the same program in the same folder", () => {
   const data = { linear: { issues: [linear("A-1"), linear("A-2")] }, repos: repos(2) };
   const linked = closedAgent("t8", "none-of-ours", { link: "a-2" });
