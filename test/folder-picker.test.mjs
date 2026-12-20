@@ -83,6 +83,173 @@ test("a machine shortcut waits for Enter so a folder query with its prefix can s
   assert.deepEqual(offline.inputs, []);
 });
 
+test("a typed path ending in / goes there immediately when the folder exists", async () => {
+  const listed = [];
+  const { picker, inputs } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      listed.push([m, folder]);
+      if (["/home/me/work", "/home/me/work/src", "/srv/app", "/home/me/code"].includes(folder)) {
+        return { path: folder, names: ["child"] };
+      }
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  await picker.start();
+  await picker.change("src/");
+  assert.equal(picker.folder, "/home/me/work/src");
+  assert.equal(picker.query, "");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.equal(picker.loading, false);
+  assert.equal(picker.error, "");
+  assert.equal(inputs.at(-1), "");
+  await picker.change("/srv/app/");
+  assert.equal(picker.folder, "/srv/app");
+  assert.equal(picker.query, "");
+  await picker.change("~/code/");
+  assert.equal(picker.folder, "/home/me/code");
+  assert.equal(picker.query, "");
+  // A missing typed folder leaves the query and current listing alone.
+  await picker.change("missing/");
+  assert.equal(picker.folder, "/home/me/code");
+  assert.equal(picker.query, "missing/");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.deepEqual(picker.matches(), []);
+  assert.ok(listed.some(([, folder]) => folder === "/home/me/code/missing"));
+});
+
+test("a typed path keeps literal spaces and Windows drive-root paths", async () => {
+  const asked = [];
+  const { picker } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      asked.push(folder);
+      if (["/home/me/work", "/tmp/team", "/tmp/team "].includes(folder)) return { path: folder, names: ["child"] };
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  await picker.start();
+  await picker.change("/tmp/team /");
+  assert.equal(picker.folder, "/tmp/team ");
+  await picker.change("/tmp/team/");
+  assert.equal(picker.folder, "/tmp/team");
+  assert.ok(asked.includes("/tmp/team "));
+
+  const windowsAsked = [];
+  const win = makePicker({
+    machine: null,
+    home: "D:\\Users\\me",
+    hostDirs: async () => ({ home: "D:\\Users\\me", appHome: "D:\\Users\\me\\.config\\herdr-app", windows: true }),
+    startOn: async () => "D:\\work",
+    listDirs: async (m, folder) => {
+      windowsAsked.push(folder);
+      if (folder === "D:\\work" || folder === "D:\\src") return { path: folder, names: ["child"] };
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  await win.picker.start();
+  await win.picker.change("\\src\\");
+  assert.equal(win.picker.folder, "D:\\src");
+  assert.ok(windowsAsked.includes("D:\\src"));
+});
+
+test("typed paths classify home tokens and Windows syntax for the target platform", async () => {
+  const asked = [];
+  const { picker } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/work",
+    listDirs: async (m, folder) => {
+      asked.push(folder);
+      if (["/work", "/work/~scratch", "/home/me/scratch", "/work/C:/src"].includes(folder)) {
+        return { path: folder, names: ["child"] };
+      }
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  await picker.start();
+  await picker.change("~scratch/");
+  assert.equal(picker.folder, "/work/~scratch");
+  await picker.change("/work/");
+  await picker.change("~/scratch/");
+  assert.equal(picker.folder, "/home/me/scratch");
+  await picker.change("/work/");
+  await picker.change("C:/src/");
+  assert.equal(picker.folder, "/work/C:/src");
+  assert.ok(asked.includes("/work/C:/src"));
+  assert.ok(!asked.includes("C:/src"));
+});
+
+test("a typed path entered while startup is pending goes there when ready", async () => {
+  const host = deferred();
+  const asked = [];
+  const { picker, inputs } = makePicker({
+    home: "/home/me",
+    hostDirs: async () => host.promise,
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      asked.push(folder);
+      if (folder === "/home/me/work" || folder === "/srv/app") return { path: folder, names: ["child"] };
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  const starting = picker.start();
+  assert.equal(picker.change("/srv/app/"), null);
+  assert.equal(picker.query, "/srv/app/");
+  host.resolve({ home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false });
+  await starting;
+  assert.equal(picker.folder, "/srv/app");
+  assert.equal(picker.query, "");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.equal(inputs.at(-1), "");
+  assert.ok(asked.includes("/srv/app"));
+});
+
+test("a superseded typed path is not revived when startup becomes ready", async () => {
+  const host = deferred();
+  const asked = [];
+  const { picker } = makePicker({
+    home: "/home/me",
+    hostDirs: async () => host.promise,
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      asked.push(folder);
+      if (folder === "/home/me/work") return { path: folder, names: ["child"] };
+      throw new Error(`not a readable folder: ${folder}`);
+    },
+  });
+  const starting = picker.start();
+  picker.change("/srv/app/");
+  picker.change("child");
+  host.resolve({ home: "/home/me", appHome: "/home/me/.config/herdr-app", windows: false });
+  await starting;
+  assert.equal(picker.folder, "/home/me/work");
+  assert.equal(picker.query, "child");
+  assert.deepEqual(picker.children, ["child"]);
+  assert.ok(!asked.includes("/srv/app"));
+});
+
+test("a typed path answer that arrives after the input changed is ignored", async () => {
+  const slow = deferred();
+  const { picker } = makePicker({
+    home: "/home/me",
+    startOn: async () => "/home/me/work",
+    listDirs: async (m, folder) => {
+      if (folder === "/home/me/work/slow") return slow.promise;
+      return { path: folder, names: ["child"] };
+    },
+  });
+  await picker.start();
+  const task = picker.change("slow/");
+  picker.change("child");
+  slow.resolve({ path: "/home/me/work/slow", names: ["old-child"] });
+  await task;
+  assert.equal(picker.folder, "/home/me/work");
+  assert.equal(picker.query, "child");
+  assert.deepEqual(picker.children, ["child"]);
+});
+
 test("a failed initial host probe still lets a machine shortcut switch on Enter", async () => {
   const { picker, notes } = makePicker({
     machine: "d7l",

@@ -2,7 +2,7 @@
 // staged machine switches. The view passes the host, listing and UI callbacks in, so test/folder-picker.test.mjs runs
 // these transitions under Node.
 
-import { backspaceAction, descendFolder, enterAction, folderStyleError, machineShortcut, matchFolders, shortcutAction, startPath } from "./folders.js";
+import { backspaceAction, descendFolder, enterAction, folderStyleError, machineShortcut, matchFolders, shortcutAction, startPath, typedPathFolder } from "./folders.js";
 
 const failureLine = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 200);
 
@@ -42,6 +42,7 @@ export class Picker {
     this.retrySeq = 0;
     this.loadSeq = 0;
     this.driveSeq = 0;
+    this.pathSeq = 0;
     this.hostDirs = hostDirs;
     this.startOn = startOn;
     this.switchStartOn = switchStartOn ?? startOn;
@@ -63,6 +64,7 @@ export class Picker {
     this.retrySeq++;
     this.loadSeq++;
     this.driveSeq++;
+    this.pathSeq++;
   }
 
   matches() {
@@ -76,6 +78,7 @@ export class Picker {
   }
 
   clearInput() {
+    this.pathSeq++;
     this.query = "";
     this.at = 0;
     this.setInput("");
@@ -108,7 +111,8 @@ export class Picker {
     this.folder = startPath(value, info.home);
     this.spelling = this.folder;
     this.ready = true;
-    await this.load();
+    const typed = this.tryTypedPath(this.query, this.pathSeq);
+    await Promise.all([this.load(), typed]);
   }
 
   async load() {
@@ -142,6 +146,7 @@ export class Picker {
     this.query = String(value ?? "");
     this.at = 0;
     this.retrySeq++;
+    const token = ++this.pathSeq;
     this.changed();
     if (this.closed || this.switching) return null;
     const action = shortcutAction({
@@ -151,8 +156,35 @@ export class Picker {
       submit: false,
       ...this.machineGroups(),
     });
-    if (!action) return null;
-    return this.runShortcut(action, this.query);
+    if (action) return this.runShortcut(action, this.query);
+    return this.tryTypedPath(this.query, token);
+  }
+
+  // A typed path ending in a separator goes there as soon as the folder exists, without Enter: a full path can be
+  // typed straight through. A path that doesn't list leaves the query and the current listing as they were.
+  tryTypedPath(query, token) {
+    if (!this.ready) return null;
+    const folder = typedPathFolder(this.folder, query, this.home, this.windows);
+    if (!folder) return null;
+    return this.goTypedPath(folder, query, token);
+  }
+
+  async goTypedPath(folder, query, token) {
+    const machine = this.machine;
+    const result = await this.listDirs(machine, folder).catch(() => null);
+    if (!result || token !== this.pathSeq || this.closed || this.switching || this.machine !== machine || this.query !== query) return null;
+    this.folder = result.path;
+    this.spelling = folder;
+    this.children = result.names;
+    this.loading = false;
+    this.error = "";
+    this.incompatibleFolder = "";
+    this.loadSeq++;
+    this.clearInput();
+    this.scrollTop();
+    this.focus();
+    this.changed();
+    return null;
   }
 
   submit(value) {

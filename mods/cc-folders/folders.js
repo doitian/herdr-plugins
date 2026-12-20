@@ -1,6 +1,8 @@
 // Folder picking apart from Herdr: where it starts, how paths move, what the typed text matches, and which space an
 // opened folder belongs to. No Herdr imports, so test/folders.test.mjs runs it under Node.
 
+import { score } from "./fuzzy.js";
+
 export const DEFAULT_START = "$HOME/codebase";
 export const FOLDER_ACTION = "mod.open:cc-folders";
 export const folderKey = (platform) => (platform === "darwin" ? "cmd-shift-g" : "alt-shift-g");
@@ -277,6 +279,57 @@ export function expandStart(value, home) {
   return normalizePath(startPath(value, home));
 }
 
+// A typed path keeps its whitespace, unlike a configured start that is trimmed: expanding its home token or taking it
+// absolute only removes trailing separators. Dot segments are left for the target filesystem to resolve.
+function typedStartPath(value, home, windows) {
+  const userHome = trimTrailing(home);
+  if (!userHome) return trimTrailing(value);
+  const token = typedHomeToken(value, windows);
+  if (token) {
+    const rest = token[2].replace(windows ? /^[\\/]+/ : /^\/+/, "");
+    return trimTrailing(rest ? joinRaw(userHome, rest) : userHome);
+  }
+  return trimTrailing(value);
+}
+
+// A home token names the home folder only when it is a complete path component: the whole path is the token or a
+// separator follows it. `~scratch` is a folder of that literal name, not home's `scratch`.
+function typedHomeToken(value, windows) {
+  const match = HOME_TOKEN.exec(value);
+  if (!match) return null;
+  const rest = match[2];
+  if (rest && !(windows ? /^[\\/]/.test(rest) : rest.startsWith("/"))) return null;
+  return match;
+}
+
+function windowsDriveRoot(folder, home) {
+  for (const path of [folder, home]) {
+    const match = /^([A-Za-z]):/.exec(String(path ?? ""));
+    if (match) return `${match[1].toUpperCase()}:\\`;
+  }
+  return "";
+}
+
+// The folder a typed path names once the text ends with a separator (`/`, or `\` on Windows), or null when it doesn't.
+// Classification follows the target platform: home tokens must be complete components, absolute paths and complete
+// home tokens start from home, a Windows path with a single leading separator starts at the current drive root, and
+// Windows drive/UNC syntax counts only on Windows; anything else is taken from the current folder.
+export function typedPathFolder(folder, query, home = "", windows = false) {
+  const text = String(query ?? "");
+  if (!text.endsWith("/") && !(windows && text.endsWith("\\"))) return null;
+  const body = text.slice(0, -1);
+  if (!body) return null;
+  const value = windows && /^[A-Za-z]:$/.test(body) ? `${body[0].toUpperCase()}:\\` : body;
+  if (windows && (/^\\[^\\]/.test(value) || /^\/(?!\/)/.test(value))) {
+    const root = windowsDriveRoot(folder, home);
+    if (root) return `${root}${value.replace(/^[\\/]+/, "")}`;
+  }
+  if (typedHomeToken(value, windows) || value.startsWith("/") || (windows && isWindowsPath(value))) {
+    return typedStartPath(value, home, windows);
+  }
+  return folder ? joinRaw(folder, value) : null;
+}
+
 export function displayPath(folder, home) {
   const f = trimTrailing(folder);
   const h = trimTrailing(home);
@@ -293,19 +346,25 @@ export function displayPath(folder, home) {
   return f;
 }
 
+// The subfolders `query` keeps, best first: an exact name, then one that starts with the query, then any other
+// fuzzy match, each tier ranked by the tab picker's search score (`fuzzy.js`). A folder name is one string and spaces
+// are part of it, so the query is scored whole rather than split into words. Ties are alphabetical; an empty query
+// lists every subfolder alphabetically.
 export function matchFolders(names, query) {
   const all = [...new Set((names ?? []).filter((name) => typeof name === "string" && name))];
-  const q = String(query ?? "").toLowerCase();
+  const q = String(query ?? "");
   const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
   if (!q) return all.sort(byName);
+  const lowerQuery = q.toLowerCase();
   const hits = [];
   for (const name of all) {
-    const lower = name.toLowerCase();
-    const at = lower.indexOf(q);
-    if (at < 0) continue;
-    hits.push({ name, rank: at === 0 ? (lower === q ? 0 : 1) : 2, at, length: name.length });
+    const rank = score(q, name);
+    if (rank === null) continue;
+    const lowerName = name.toLowerCase();
+    const tier = lowerName === lowerQuery ? 0 : lowerName.startsWith(lowerQuery) ? 1 : 2;
+    hits.push({ name, tier, rank });
   }
-  hits.sort((a, b) => a.rank - b.rank || a.at - b.at || a.length - b.length || byName(a.name, b.name));
+  hits.sort((a, b) => a.tier - b.tier || b.rank - a.rank || byName(a.name, b.name));
   return hits.map((hit) => hit.name);
 }
 
@@ -323,6 +382,9 @@ export function targetMachine(spaces, focused) {
   return space?.machine ?? null;
 }
 
+// The existing space open on `machine` at `folder`, or null. Both the space and any pane whose live folder gives it
+// away must be on the target machine, and the folder must match: sharing a name is not enough. A space whose own start
+// folder matches wins over one only holding a pane that cd'd there.
 export function findOpenSpace(spaces, panes, folder, machine = null, spelling = null) {
   const resolved = Array.isArray(folder) ? folder[0] : folder;
   const alias = spelling ?? (Array.isArray(folder) ? folder[1] : null);
@@ -332,6 +394,7 @@ export function findOpenSpace(spaces, panes, folder, machine = null, spelling = 
   const cwds = new Map();
   for (const pane of panes ?? []) {
     if (!pane?.terminal || !pane.cwd || !pane.tab) continue;
+    if (machineOfAddress(pane.terminal) !== on) continue;
     const list = cwds.get(pane.tab) ?? [];
     list.push(pane.cwd);
     cwds.set(pane.tab, list);

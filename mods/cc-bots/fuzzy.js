@@ -21,22 +21,58 @@ const PREFIX = 15;
 const EXACT = 25;
 const SEPARATORS = " -_/.:#([{,;@+=\\";
 
-// Whether the character at `at` starts a word in `text`. Case is read from the text as written, so a camel hump
+// Whether the character at `at` starts a word in `chars`. Case is read from the text as written, so a camel hump
 // counts, while the comparison itself ignores case.
-export function startsWord(text, at) {
+function startsWordAt(chars, at) {
   if (at === 0) return true;
-  const before = text[at - 1], here = text[at];
+  const before = chars[at - 1], here = chars[at];
   if (SEPARATORS.includes(before)) return true;
   return /[a-z0-9]/.test(before) && /[A-Z]/.test(here);
 }
 
+// Whether the code point at `at` starts a word in `text`. Case is read from the text as written, so a camel hump
+// counts, while the comparison itself ignores case.
+export function startsWord(text, at) {
+  return startsWordAt(Array.from(text ?? ""), at);
+}
+
+// The text lowercased as a whole, split into code points, and for each lowered code point the index of the original
+// code point it came from, so word starts are still read from the text as written. Whole-string lowercasing is what
+// makes final sigma and other contextual case mappings match; per-character lowering would turn `ΟΣ` into `οσ`.
+function lowerUnits(text) {
+  const source = Array.from(text);
+  const lowerText = text.toLowerCase();
+  const have = Array.from(lowerText);
+  const atOf = new Array(have.length);
+  const pieces = source.map((ch) => Array.from(ch.toLowerCase()));
+  const total = pieces.reduce((sum, piece) => sum + piece.length, 0);
+  if (total === have.length) {
+    let j = 0;
+    for (let at = 0; at < pieces.length; at++) {
+      for (let k = 0; k < pieces[at].length; k++) atOf[j++] = at;
+    }
+  } else {
+    // A contextual mapping changed how many code points a character expands to: walk prefixes to keep the positions.
+    let prefix = "", j = 0;
+    for (let at = 0; at < source.length; at++) {
+      prefix += source[at];
+      const count = Array.from(prefix.toLowerCase()).length;
+      while (j < count && j < atOf.length) atOf[j++] = at;
+    }
+    while (j < atOf.length) atOf[j++] = Math.max(0, source.length - 1);
+  }
+  return { source, lowerText, have, atOf };
+}
+
 // How well `pattern` matches `text`: a positive number, higher for a plainer match, or null when the pattern's
-// characters are not all there in that order. An empty pattern matches anything with 0.
+// characters are not all there in that order. An empty pattern matches anything with 0. Characters are whole Unicode
+// code points, never halves of a surrogate pair.
 export function score(pattern, text) {
   if (!pattern) return 0;
   if (!text) return null;
-  const want = pattern.toLowerCase();
-  const have = text.toLowerCase();
+  const wantText = pattern.toLowerCase();
+  const want = Array.from(wantText);
+  const { source, lowerText, have, atOf } = lowerUnits(text);
   const n = have.length, m = want.length;
   if (m > n) return null;
   // row[j]: the best score with the last character of `want` matched so far landing at `have[j]`.
@@ -49,7 +85,7 @@ export function score(pattern, text) {
       const dropped = j - GAP_STEPS - 1;
       if (dropped >= 0 && row[dropped] > far) far = row[dropped];
       if (have[j] !== want[i]) continue;
-      const here = MATCH + (startsWord(text, j) ? BOUNDARY : 0);
+      const here = MATCH + (startsWordAt(source, atOf[j]) ? BOUNDARY : 0);
       if (i === 0) {
         next[j] = here - Math.min(j * LEAD, LEAD_CAP);
         continue;
@@ -68,8 +104,8 @@ export function score(pattern, text) {
   let best = -Infinity;
   for (let j = 0; j < n; j++) if (row[j] > best) best = row[j];
   if (best === -Infinity) return null;
-  if (have === want) return best + EXACT;
-  if (have.startsWith(want)) return best + PREFIX;
+  if (lowerText === wantText) return best + EXACT;
+  if (lowerText.startsWith(wantText)) return best + PREFIX;
   return best;
 }
 
