@@ -12,8 +12,10 @@ export const HOME_TOKEN = /^(~|\$HOME|\$\{HOME\}|%USERPROFILE%)(.*)$/i;
 // there, for any OS and any name; sh and PowerShell as fallbacks. The folder is always data (an argument, or base64
 // text inside PowerShell), never executable source. Each returns the resolved folder path with the names, so a
 // configured ../.. is walked by that filesystem rather than collapsed lexically.
-export const LIST_JS = String.raw`const fs=require("fs"),p=require("path");try{process.chdir(process.argv[1]);let d=process.cwd();try{d=fs.realpathSync(d)}catch{}const n=[];for(const e of fs.readdirSync(d)){try{if(fs.statSync(p.join(d,e)).isDirectory())n.push(e)}catch{}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(1)}`;
-export const LIST_SH = 'd=$(CDPATH= cd -P "$1" 2>/dev/null && pwd -P) || { printf "not a readable folder: %s\\n" "$1" >&2; exit 1; }; if [ ! -d "$d" ] || [ ! -r "$d" ] || [ ! -x "$d" ]; then printf "not a readable folder: %s\\n" "$1" >&2; exit 1; fi; printf "%s\\0" "$d"; for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do [ -d "$p" ] || continue; b=${p##*/}; printf "%s\\0" "$b"; done';
+// Exit 42 means the script ran but the path failed, so trying another shell won't help.
+export const FOLDER_READ_FAILED = 42;
+export const LIST_JS = String.raw`const fs=require("fs"),p=require("path");try{process.chdir(process.argv[1]);let d=process.cwd();try{d=fs.realpathSync(d)}catch{}const n=[];if(process.argv[2]!=="resolve")for(const e of fs.readdirSync(d,{withFileTypes:true})){if(e.isDirectory())n.push(e.name);else if(e.isSymbolicLink()){try{if(fs.statSync(p.join(d,e.name)).isDirectory())n.push(e.name)}catch{}}}process.stdout.write(JSON.stringify({path:d,names:n}))}catch(e){process.stderr.write(String(e&&e.message||e));process.exit(${FOLDER_READ_FAILED})}`;
+export const LIST_SH = `d=$(CDPATH= cd -P "$1" 2>/dev/null && pwd -P) || { printf "not a readable folder: %s\\n" "$1" >&2; exit ${FOLDER_READ_FAILED}; }; if [ "$2" = resolve ]; then printf "%s\\0" "$d"; exit 0; fi; if [ ! -r "$d" ] || [ ! -x "$d" ]; then printf "not a readable folder: %s\\n" "$1" >&2; exit ${FOLDER_READ_FAILED}; fi; printf "%s\\0" "$d"; for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do [ -d "$p" ] || continue; b=\${p##*/}; printf "%s\\0" "$b"; done`;
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function utf8Bytes(text) {
@@ -62,7 +64,7 @@ export function fromBase64Utf8(text) {
   return out;
 }
 
-export function powershellListCommand(folder) {
+export function powershellListCommand(folder, resolveOnly = false) {
   const encoded = base64Utf8(folder);
   return "$ErrorActionPreference='Stop'; try { "
     + `$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')); `
@@ -70,8 +72,8 @@ export function powershellListCommand(folder) {
     + "$d=[IO.Directory]::GetCurrentDirectory(); "
     + "$o=[Text.Encoding]::UTF8; "
     + "[Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($d))); "
-    + "Get-ChildItem -LiteralPath $d -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } "
-    + "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+    + (resolveOnly ? "" : "Get-ChildItem -LiteralPath $d -Force -Directory | ForEach-Object { [Console]::Out.WriteLine([Convert]::ToBase64String($o.GetBytes($_.Name))) } ")
+    + `} catch { [Console]::Error.WriteLine($_.Exception.Message); exit ${FOLDER_READ_FAILED} }`;
 }
 
 export function parseNodeList(stdout) {
@@ -342,6 +344,26 @@ export function typedPathFolder(folder, query, home = "", windows = false) {
   return folder ? joinRaw(folder, value) : null;
 }
 
+// Use the literal root (absolute, home, or leading dot components) as the search base. Each remaining component
+// matches a separate directory name, not the joined path; backslashes only separate components on Windows.
+export function folderSearchPlan(folder, query, home, windows) {
+  const separator = windows ? /[\\/]/ : /\//;
+  if (!separator.test(query)) return null;
+  const unc = windows && /^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?/.exec(query);
+  const drive = windows && /^[A-Za-z]:[\\/]/.exec(query);
+  const rooted = unc?.[0] || drive?.[0] || (separator.test(query[0]) ? query[0] : "");
+  const parts = query.slice(rooted.length).split(separator).filter(Boolean);
+  let base = rooted
+    ? (windows && rooted.length === 1 ? windowsDriveRoot(folder, home) : rooted)
+    : folder;
+  if (!rooted && parts.length && typedHomeToken(parts[0], windows)) {
+    base = home;
+    parts.shift();
+  }
+  while (parts[0] === "." || parts[0] === "..") base = joinRaw(base, parts.shift());
+  return base && parts.length ? { base, parts } : null;
+}
+
 export function displayPath(folder, home) {
   const f = trimTrailing(folder);
   const h = trimTrailing(home);
@@ -362,15 +384,22 @@ export function displayPath(folder, home) {
 // fuzzy match, each tier ranked by the tab picker's search score (`fuzzy.js`). A folder name is one string and spaces
 // are part of it, so the query is scored whole rather than split into words. Ties are alphabetical; an empty query
 // lists every subfolder alphabetically.
-export function matchFolders(names, query) {
-  const all = [...new Set((names ?? []).filter((name) => typeof name === "string" && name))];
+const nameOrder = { numeric: true, sensitivity: "base" };
+const byName = typeof Intl === "undefined"
+  ? (a, b) => a.localeCompare(b, undefined, nameOrder)
+  : new Intl.Collator(undefined, nameOrder).compare;
+
+function* folderMatches(names, query) {
   const q = String(query ?? "");
-  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-  if (!q) return all.sort(byName);
-  const lowerQuery = q.toLowerCase();
+  const seen = new Set();
   const hits = [];
-  for (const name of all) {
-    const rank = score(q, name);
+  const lowerQuery = q.toLowerCase();
+  let scanned = 0;
+  for (const name of names ?? []) {
+    if (++scanned % 256 === 0) yield;
+    if (typeof name !== "string" || !name || seen.has(name)) continue;
+    seen.add(name);
+    const rank = q ? score(q, name) : 0;
     if (rank === null) continue;
     const lowerName = name.toLowerCase();
     const tier = lowerName === lowerQuery ? 0 : lowerName.startsWith(lowerQuery) ? 1 : 2;
@@ -378,6 +407,25 @@ export function matchFolders(names, query) {
   }
   hits.sort((a, b) => a.tier - b.tier || b.rank - a.rank || byName(a.name, b.name));
   return hits.map((hit) => hit.name);
+}
+
+export function matchFolders(names, query) {
+  if (!query) return [...new Set((names ?? []).filter((name) => typeof name === "string" && name))].sort(byName);
+  const match = folderMatches(names, query);
+  for (let step; ; ) {
+    step = match.next();
+    if (step.done) return step.value;
+  }
+}
+
+// Long scans yield to Herdr's input loop and stop as soon as the query is obsolete.
+export async function matchFoldersAsync(names, query, pause, current) {
+  const match = folderMatches(names, query);
+  for (let step = match.next(); ; step = match.next()) {
+    if (step.done) return step.value;
+    await pause(1);
+    if (!current()) return [];
+  }
 }
 
 function machineOfAddress(address) {

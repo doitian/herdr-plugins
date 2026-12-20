@@ -11,7 +11,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, switchStartOn, listDirs, machineGroups, refreshMachines, open } = {}) {
+function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, switchStartOn, listDirs, pause, readBookmarks, saveBookmarks, machineGroups, refreshMachines, open, changed } = {}) {
   const notes = [];
   const opened = [];
   const inputs = [];
@@ -24,6 +24,9 @@ function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, swit
     startOn: startOn ?? (async (m) => m ? `/home/${m}/codebase` : "/home/me/work"),
     switchStartOn,
     listDirs: listDirs ?? (async (_m, folder) => ({ path: folder, names: [] })),
+    pause,
+    readBookmarks,
+    saveBookmarks,
     machineGroups: machineGroups ?? (() => ({ machines: [], unavailable: [] })),
     refreshMachines,
     notify: (note) => notes.push(note),
@@ -31,10 +34,287 @@ function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, swit
     focus: () => {},
     scrollTop: () => {},
     setInput: (value) => inputs.push(value),
-    changed: () => {},
+    changed,
   });
   return { picker, notes, opened, inputs };
 }
+
+test("Ctrl+Enter opens the current or selected folder without listing the selected folder's children", async () => {
+  const requests = [];
+  const { picker, opened } = makePicker({
+    machine: "box",
+    listDirs: async (machine, folder, resolveOnly) => {
+      requests.push([machine, folder, Boolean(resolveOnly)]);
+      if (folder.endsWith("/Alias-build")) return { path: "/srv/build", names: [] };
+      if (folder.endsWith("/Alias")) return { path: "/srv/main", names: ["app"] };
+      return { path: folder, names: ["Alias", "Alias-build"] };
+    },
+  });
+  const root = "/home/box/codebase";
+  await picker.start();
+  await picker.submit("", true);
+  await picker.change("alias");
+  picker.moveSelection(1);
+  await picker.submit("alias", true);
+  assert.deepEqual(opened, [[root, "box", root], ["/srv/build", "box", `${root}/Alias-build`]]);
+  assert.equal(picker.folder, root);
+
+  await picker.change("Alias");
+  await picker.submit("Alias");
+  assert.equal(picker.folder, "/srv/main");
+  assert.deepEqual(picker.matches(), ["app"]);
+  assert.deepEqual(requests, [["box", root, false], ["box", `${root}/Alias-build`, true], ["box", `${root}/Alias`, false]]);
+});
+
+test("Ctrl+Enter opens a remote folder even while its children are still loading", async () => {
+  const listing = deferred();
+  const requested = deferred();
+  const { picker, opened } = makePicker({
+    machine: "box",
+    listDirs: async (_machine, folder, resolveOnly) => {
+      if (resolveOnly) return { path: "/srv/code", names: [] };
+      requested.resolve();
+      await listing.promise;
+      return { path: folder, names: ["child"] };
+    },
+  });
+  const starting = picker.start();
+  await requested.promise;
+  await picker.submit("", true);
+  assert.deepEqual(opened, [["/srv/code", "box", "/home/box/codebase"]]);
+  assert.equal(picker.loading, true);
+  listing.resolve();
+  await starting;
+});
+
+test("remote typing coalesces path searches and a stale branch cannot start another request or replace fresh results", async () => {
+  const timers = [];
+  const slow = deferred();
+  const started = deferred();
+  const requests = [];
+  const root = "/home/box/codebase";
+  const { picker } = makePicker({
+    machine: "box",
+    pause: () => {
+      const timer = deferred();
+      timers.push(timer);
+      return timer.promise;
+    },
+    listDirs: async (_machine, folder) => {
+      requests.push(folder);
+      if (folder === root) return { path: folder, names: ["foo", "other"] };
+      if (folder === `${root}/foo`) {
+        started.resolve();
+        await slow.promise;
+        return { path: folder, names: ["bar"] };
+      }
+      throw new Error(`unexpected listing: ${folder}`);
+    },
+  });
+  await picker.start();
+  const trailing = picker.change("foo/");
+  const middle = picker.change("foo/ba");
+  const deep = picker.change("foo/bar/test");
+  assert.equal(picker.query, "foo/bar/test");
+  assert.deepEqual(requests, [root]);
+  timers[0].resolve();
+  timers[1].resolve();
+  await Promise.all([trailing, middle]);
+  assert.deepEqual(requests, [root]);
+
+  timers[2].resolve();
+  await started.promise;
+  const fresh = picker.change("other");
+  assert.deepEqual(picker.matches(), []);
+  timers[3].resolve();
+  await fresh;
+  assert.deepEqual(picker.matches(), ["other"]);
+  slow.resolve();
+  await deep;
+  assert.deepEqual(requests, [root, `${root}/foo`]);
+  assert.deepEqual(picker.matches(), ["other"]);
+  assert.equal(picker.folder, root);
+});
+
+test("a long remote list yields to fresh input during fuzzy matching", async () => {
+  const yielded = deferred();
+  const resume = deferred();
+  const root = "/home/box/codebase";
+  const { picker } = makePicker({
+    machine: "box",
+    pause: async (ms) => {
+      if (ms > 1) return;
+      yielded.resolve();
+      await resume.promise;
+    },
+    listDirs: async () => ({
+      path: root,
+      names: Array.from({ length: 512 }, (_, i) => `project-${i}`),
+    }),
+  });
+  await picker.start();
+  const search = picker.change("pro");
+  await yielded.promise;
+  picker.change("");
+  assert.equal(picker.query, "");
+  assert.equal(picker.matches()[0], "project-0");
+  resume.resolve();
+  await search;
+  assert.equal(picker.matches()[0], "project-0");
+  assert.equal(picker.matches().at(-1), "project-511");
+});
+
+test("each path component fans out across all matching branches, with incremental results and cached prefixes", async () => {
+  const root = "/home/box/codebase";
+  const slow = deferred();
+  const partial = deferred();
+  const requests = [];
+  const tree = new Map([
+    ["", ["foo", "foo-next", "foo-offline", "unrelated"]],
+    ["foo", ["bar", "bar-tools", "unrelated"]],
+    ["foo-next", ["bar-assets"]],
+    ["foo/bar", ["tests", "test"]],
+    ["foo/bar-tools", ["testing"]],
+    ["foo-next/bar-assets", ["test-plugins", "testdata"]],
+  ]);
+  const { picker, opened } = makePicker({
+    machine: "box",
+    changed: () => {
+      if (picker.matches().includes("foo-next/bar-assets/test-plugins")) partial.resolve();
+    },
+    listDirs: async (_m, folder, resolveOnly) => {
+      const relative = folder.slice(root.length + 1);
+      requests.push(relative);
+      if (relative === "foo") await slow.promise;
+      if (relative === "foo-offline") throw new Error("not readable");
+      if (resolveOnly) return { path: "/srv/testdata", names: [] };
+      assert.ok(tree.has(relative), `unexpected listing: ${folder}`);
+      return { path: folder, names: tree.get(relative) };
+    },
+  });
+  await picker.start();
+  const search = picker.change("foo/bar/test");
+  await partial.promise;
+  assert.deepEqual(picker.matches(), ["foo-next/bar-assets/test-plugins", "foo-next/bar-assets/testdata"]);
+  picker.moveSelection(1);
+  slow.resolve();
+  await search;
+  assert.deepEqual(picker.matches(), [
+    "foo/bar/test", "foo/bar/tests", "foo/bar-tools/testing",
+    "foo-next/bar-assets/test-plugins", "foo-next/bar-assets/testdata",
+  ]);
+  await picker.submit("foo/bar/test", true);
+  assert.deepEqual(opened, [["/srv/testdata", "box", `${root}/foo-next/bar-assets/testdata`]]);
+  const before = requests.length;
+  await picker.change("foo/bar/testdata");
+  assert.deepEqual(picker.matches(), ["foo-next/bar-assets/testdata"]);
+  // A failed branch can be retried, but editing the leaf doesn't re-list any successful prefix.
+  assert.deepEqual(requests.slice(before), ["foo-offline"]);
+});
+
+test("Windows path searches accept mixed separators and pending Enter searches the latest text immediately", async () => {
+  const timer = deferred();
+  const root = "C:\\work";
+  const tree = new Map([
+    [root, ["FooOne", "FooTwo"]],
+    [`${root}\\FooOne`, ["bar-one"]],
+    [`${root}\\FooTwo`, ["bar-two"]],
+    [`${root}\\FooOne\\bar-one`, ["tests"]],
+    [`${root}\\FooTwo\\bar-two`, ["build", "testing"]],
+    [`${root}\\FooOne\\bar-one\\tests`, ["fixtures"]],
+  ]);
+  const { picker } = makePicker({
+    machine: "win",
+    hostDirs: async () => ({ home: "C:\\Users\\me", windows: true }),
+    startOn: async () => root,
+    pause: () => timer.promise,
+    listDirs: async (_m, folder) => {
+      assert.ok(tree.has(folder), `unexpected listing: ${folder}`);
+      return { path: folder, names: tree.get(folder) };
+    },
+  });
+  await picker.start();
+  const queued = picker.change("foo\\bar/test");
+  await picker.submit("foo\\bar/test");
+  assert.equal(picker.folder, `${root}\\FooOne\\bar-one\\tests`);
+  assert.deepEqual(picker.matches(), ["fixtures"]);
+  timer.resolve();
+  await queued;
+});
+
+test("bookmarks persist per machine, pin a direct child once, and extend relative search only at the resolved starter", async () => {
+  const saved = new Map([["box", ["/srv/extra/remote-tools"]], ["other", ["/other/favorite"]]]);
+  const tree = new Map([
+    ["/home/box/codebase", { path: "/work", names: ["aaa", "remote-local", "zeta"] }],
+    ["/work", { path: "/work", names: ["aaa", "remote-local", "zeta"] }],
+    ["/work/aaa", { path: "/work/aaa", names: ["remote-ordinary"] }],
+    ["/work/remote-local", { path: "/work/remote-local", names: ["build"] }],
+    ["/srv/extra/remote-tools", { path: "/srv/extra/remote-tools", names: ["tests"] }],
+    ["/home/other/codebase", { path: "/other", names: ["first", "favorite"] }],
+  ]);
+  const { picker, opened } = makePicker({
+    machine: "box",
+    machineGroups: () => ({ machines: ["other"], unavailable: [] }),
+    readBookmarks: (machine) => saved.get(machine) ?? [],
+    saveBookmarks: (machine, bookmarks) => saved.set(machine, bookmarks),
+    listDirs: async (_machine, folder) => {
+      if (folder === "/srv/extra/remote-tools/tests") return { path: folder, names: [] };
+      assert.ok(tree.has(folder), `unexpected listing: ${folder}`);
+      return tree.get(folder);
+    },
+  });
+  await picker.start();
+  await picker.change("ze");
+  await picker.toggleBookmark();
+  assert.equal(picker.bookmarkFor("/work/zeta"), "/work/zeta");
+  assert.deepEqual(saved.get("box"), ["/srv/extra/remote-tools", "/work/zeta"]);
+  await picker.change("");
+  assert.deepEqual(picker.matches(), ["/srv/extra/remote-tools", "zeta", "aaa", "remote-local"]);
+
+  await picker.change("remote");
+  assert.deepEqual(picker.matches(), ["/srv/extra/remote-tools", "remote-local"]);
+  await picker.change("remote/test");
+  assert.deepEqual(picker.matches(), ["/srv/extra/remote-tools/tests"]);
+  await picker.submit("remote/test", true);
+  assert.deepEqual(opened, [["/srv/extra/remote-tools/tests", "box", "/srv/extra/remote-tools/tests"]]);
+
+  await picker.goTo("/work/aaa");
+  await picker.change("remote");
+  assert.deepEqual(picker.matches(), ["remote-ordinary"]);
+  await picker.goTo("/work");
+  await picker.change("ze");
+  await picker.toggleBookmark();
+  await picker.change("");
+  assert.deepEqual(picker.matches(), ["/srv/extra/remote-tools", "aaa", "remote-local", "zeta"]);
+  assert.deepEqual(saved.get("box"), ["/srv/extra/remote-tools"]);
+
+  await picker.submit("other:");
+  assert.deepEqual(picker.matches(), ["favorite", "first"]);
+  assert.deepEqual(saved.get("other"), ["/other/favorite"]);
+});
+
+test("bookmarking the current folder outside the starter pins it after reopening the picker", async () => {
+  let saved = [];
+  const options = {
+    readBookmarks: () => saved,
+    saveBookmarks: (_machine, bookmarks) => { saved = bookmarks; },
+    listDirs: async (_machine, folder) => ({ path: folder, names: ["child"] }),
+  };
+  const first = makePicker(options).picker;
+  await first.start();
+  await first.goTo("/srv/tools");
+  await first.toggleBookmark();
+  assert.deepEqual(first.matches(), ["child"]);
+  assert.equal(first.bookmarkTarget(), "/srv/tools");
+  assert.equal(first.bookmarkFor(first.bookmarkTarget()), "/srv/tools");
+  first.close();
+
+  const reopened = makePicker(options).picker;
+  await reopened.start();
+  assert.deepEqual(reopened.matches(), ["/srv/tools", "child"]);
+  await reopened.change("tool");
+  assert.deepEqual(reopened.matches(), ["/srv/tools"]);
+});
 
 test("a machine shortcut waits for Enter so a folder query with its prefix can still be typed", async () => {
   const hostCalls = [];

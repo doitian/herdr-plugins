@@ -267,9 +267,14 @@ A folder picker for the machine the focused terminal is on (`mods/cc-folders`; a
 **Folders: go to or open a folder** and `herdr-app do mod.open --name cc-folders`). It opens on the current folder
 followed by a text box: type any part of a subfolder's name to narrow the list under it, fuzzy like Go to… — its
 characters in order, anywhere in the name, without finishing a word, with an exact or starting name first, and the
-best match on Enter — ↑ ↓ to choose, Enter to go into the chosen subfolder and make it the current folder, and Enter
-on an empty box to use the current folder. Backspace in
-an empty box goes up to its parent folder. Esc leaves. A typed path ending in `/` (such as `src/`, `../other/`,
+best match on Enter — ↑ ↓ to choose, Enter to go into the chosen subfolder, and Ctrl+Enter to open it directly. With
+an empty box, Enter or Ctrl+Enter opens the current folder. Search several levels with `foo/bar/test`: each component
+matches folder names at that level across all matching branches. Remote search waits briefly while you type and shows
+matches as they arrive. Click the star or press Ctrl+B to bookmark or unbookmark the selected folder (the current
+folder when the box is empty). Bookmarks are saved separately for each machine. At the configured starting folder,
+starred folders appear at the top of the same scrolling list and are included in searches, even if they live
+elsewhere. A bookmarked subfolder is moved to the top, not listed twice. Backspace in an empty box goes up to its
+parent folder. Esc leaves. A typed path ending in `/` (such as `src/`, `../other/`,
 `/srv/code/` or `~/code/`; `\` on Windows too) goes straight there as soon as that folder exists, without Enter, so a
 full path can be typed in one go. Typing `~/`, `/` or `X:` as the whole box goes there at once:
 `~/` to that machine's home, `/` to the filesystem root on Linux and macOS, and `X:` to a drive root on Windows when

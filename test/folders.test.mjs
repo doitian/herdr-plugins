@@ -163,6 +163,8 @@ test("the folder listers return subfolders with spaces, quotes, $, backticks and
     assert.ok(node);
     assert.equal(node.path, realpathSync(dir));
     assert.deepEqual(node.names.sort(), [...names, "linked"].sort());
+    const resolved = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, join(dir, "linked"), "resolve"], { encoding: "utf8" }));
+    assert.deepEqual(resolved, { path: realpathSync(join(dir, "one")), names: [] });
     const missingNode = spawnSync(process.execPath, ["-e", LIST_JS, join(dir, "missing")], { encoding: "utf8" });
     assert.notEqual(missingNode.status, 0);
     if (process.platform !== "win32") {
@@ -171,6 +173,8 @@ test("the folder listers return subfolders with spaces, quotes, $, backticks and
       assert.ok(sh);
       assert.equal(sh.path, realpathSync(dir));
       assert.deepEqual(sh.names.sort(), [...names, "linked"].sort());
+      const resolved = parseShList(execFileSync("sh", ["-c", LIST_SH, "sh", join(dir, "linked"), "resolve"], { encoding: "utf8" }));
+      assert.deepEqual(resolved, { path: realpathSync(join(dir, "one")), names: [] });
       const empty = mkdtempSync(join(tmpdir(), "cc-folders-empty-"));
       try {
         const ok = runSh(empty);
