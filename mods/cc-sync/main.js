@@ -15,6 +15,7 @@ import { StartJobs } from "./start.js";
 import { CreateJobs } from "./create.js";
 import { WorklogJobs } from "./worklog.js";
 import { StateSync } from "./sync.js";
+import { InboxSync } from "./inbox.js";
 import { backoff } from "./backoff.js";
 import { hostInfo, hostSettings } from "./hosts.js";
 import { launchArgv } from "./launch.js";
@@ -70,6 +71,10 @@ export default class Sync extends View {
     this.creating = new CreateJobs(spawn);
     this.worklogs = new WorklogJobs(spawn);
     this.stateSync = new StateSync({ get: shared, set: setShared }, spawn);
+    // The window may skip rendering while covered. Arm the next timer on completion, not on redraw.
+    this.inbox = new InboxSync(exec, spawn, (rows) => setShared("cc.inbox", rows), (cx) => {
+      if (!this.settings.demo) this.wakeIn(cx, this.inbox.check(cx));
+    });
     if (checking()) return;
     // Settings first, then the rest: before they load, every source would look unconfigured.
     spawn(cx, async (cx) => {
@@ -97,6 +102,7 @@ export default class Sync extends View {
       for (;;) {
         const c = await nextCommand();
         if (c === "refresh") this.refresh(cx);
+        if (c === "inbox" && this.loaded && !this.settings.demo) this.inbox.check(cx, true);
         if (c === "settings") this.openSettings();
         cx.notify();
       }
@@ -147,12 +153,13 @@ export default class Sync extends View {
   // Starts what is due; each job keeps its own time and runs one at a time. Nothing polls: this runs when something
   // it depends on may have changed (a render, which shared state, spaces and panes cause; a job or read finishing; a
   // watched checkout changing) and when the earliest wait it found ends.
-  due(cx) {
+  due(cx, hosts, terms) {
     if (!this.loaded) return;
     const waits = [this.refreshGit(cx)];
     this.jobs.check(cx, this);
     if (!this.settings.demo) {
-      waits.push(this.fetchDue(cx), this.stateSync.check(cx, this.settings.sync));
+      this.inbox.observe(hosts ?? machines(), terms ?? terminals());
+      waits.push(this.fetchDue(cx), this.stateSync.check(cx, this.settings.sync), this.inbox.check(cx));
       this.creating.check(cx, this);
       this.worklogs.check(cx, this);
     }
@@ -425,7 +432,9 @@ export default class Sync extends View {
       // What changed may be a job posted, a branch checked out or a checkout opened; one look however many renders.
       if (!this.dueAsked) {
         this.dueAsked = true;
-        spawn(cx, async (cx) => { this.dueAsked = false; this.due(cx); });
+        // Read live data in render so Herdr subscribes the strip to status and connection changes.
+        const hosts = machines(), terms = terminals();
+        spawn(cx, async (cx) => { this.dueAsked = false; this.due(cx, hosts, terms); });
       }
     }
     return div().size_full().bg(theme().chrome);

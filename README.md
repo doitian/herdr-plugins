@@ -323,6 +323,16 @@ a remote (so a fork's PR in its upstream is found), whoever opened it; and for a
 PRs from a branch named after it, unless it was closed without merging. Each shows its number, Draft / Open /
 Merged, checks, and review state.
 
+The **Inbox** bar stays at the bottom of both views. Its dot lights up when messages are pending on this computer
+or a connected Herdr machine. Hover for the breakdown; **Partial** means a machine couldn't be read or is still
+being checked. Each machine needs a running hc-inbox server and `hc-inbox-cli` with `count --status pending`.
+
+Click the count to open `hc-inbox-tui` on a machine with work (or an available inbox at zero). **Previous** and
+**Next** cycle through machines with pending messages. The list refreshes on opening and every two seconds while
+the window is open. Close with **×** or quit the TUI with `q`. Normally checks start two minutes apart and double
+to sixteen while the total stays the same. Agent status changes also prompt a check of the affected machines,
+at most once every two minutes.
+
 The sidebar shows one view at a time, picked in its header:
 
 - **Tasks**, the list. Each task is two to four lines: its agent's app icon, or its tracker's mark while no agent is

@@ -16,6 +16,7 @@ import { manualStages, unlabelled, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, sh
 import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
+import { inboxName, inboxSummary, inboxTargets, startInbox } from "./inbox.js";
 import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
@@ -312,6 +313,12 @@ export default class Tasks extends View {
   }
 
   init(_props, cx) {
+    if (props()?.inbox) {
+      this.role = "inbox";
+      // Only this window's title bar requests live counts. Its timer goes away with the terminal.
+      if (!checking()) cx.timer.every(2_000, () => run("cc-sync.inbox"));
+      return;
+    }
     this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.notes || props()?.link || props()?.parent ? "pick" : props()?.create ? "create"
       : props()?.standup ? "standup" : "panel";
     this.known = this.seenStore();
@@ -387,8 +394,88 @@ export default class Tasks extends View {
     });
     // `cc-tasks.list` and `cc-tasks.details` (a key, or `herdr-app do`) switch the view, as the header's tabs do.
     spawn(cx, async (cx) => {
-      for (;;) { const c = await nextCommand(); if (c === "list" || c === "details") this.show(c); cx.notify(); }
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "list" || c === "details") this.show(c);
+        if (c === "inbox") this.openInbox(cx);
+        if (c === "inbox-next" || c === "inbox-prev") this.openInbox(cx, c === "inbox-next" ? 1 : -1);
+        cx.notify();
+      }
     });
+  }
+
+  close() {
+    if (this.role !== "inbox") return;
+    const { terminal } = props().inbox;
+    if (this.inboxLive(terminal)) run("terminal.kill", { terminal });
+    run("cc-sync.inbox");
+  }
+
+  inboxLive(address) {
+    return terminals().some((term) => term.address === address && term.state === "live" && term.labels?.["cc.inbox"] === "peek");
+  }
+
+  openInbox(cx, step) {
+    if (this.openingInbox || checking()) return;
+    run("cc-sync.inbox");
+    const current = this.peek;
+    // A second click must not replace a live answer form with a fresh TUI.
+    const live = current && this.inboxLive(current.terminal);
+    if (step ? !live : live) return;
+    const targets = inboxTargets(shared("cc.inbox") ?? [], step ? current.machine : undefined, step);
+    if (!targets.length) {
+      if (!step) notify({ title: "No inbox available", body: "Check that hc-inbox-cli supports count and the inbox server is running.", level: "warning" });
+      return;
+    }
+    this.openingInbox = true;
+    spawn(cx, async (cx) => {
+      try {
+        const { terminal, machine, failed } = await startInbox(hc, targets);
+        if (failed.length) notify({ title: "Couldn’t open hc-inbox-tui", body: failed.join("\n").slice(0, 300), level: "warning" });
+        if (!terminal) return;
+        // The core can return the address before the window has received the terminal's creation.
+        for (let i = 0; i < 50 && !this.inboxLive(terminal); i++) await cx.sleep(50);
+        if (!this.inboxLive(terminal)) {
+          await hc(["kill", terminal]).catch(() => null);
+          notify({ title: `Couldn’t attach to hc-inbox-tui on ${inboxName(machine)}`, level: "warning" });
+          return;
+        }
+        if (step && !this.inboxLive(current.terminal)) {
+          run("terminal.kill", { terminal });
+          return;
+        }
+        const inbox = { terminal, machine };
+        openOverlay({ kind: "window", key: "cc-inbox", width: 0.82, height: 0.82, layout: { type: "column", children: [
+          { type: "block", size: { px: 36 }, content: { mod: "cc-tasks", props: { inbox } } },
+          { type: "block", content: { terminal } },
+        ] } });
+        this.peek = inbox;
+      } finally {
+        this.openingInbox = false;
+        cx.notify();
+      }
+    });
+  }
+
+  inboxHeader(t) {
+    const { inbox: { machine }, overlay } = props(), rows = shared("cc.inbox") ?? [];
+    const here = rows.find((row) => row.machine === machine);
+    const stop = (_e, cx) => cx.stop_propagation();
+    const button = (id, text, tip, action) => div().id(id).h(24).px(8).flex_none().flex().items_center().rounded(5)
+      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+      .on_mouse_down("left", stop).on_click(click(action)).child(text);
+    const cycle = (step) => {
+      const next = inboxTargets(rows, machine, step)[0];
+      const forward = step > 0, id = forward ? "inbox-next" : "inbox-prev";
+      return button(id, forward ? "Next ›" : "‹ Previous", `${inboxName(next.machine)} · ${next.count} pending`, () => run(`cc-tasks.${id}`));
+    };
+    return h_flex().size_full().px(12).items_center().gap(8).bg(t.surface).border_b(1).border_color(t.border).text_size(12).text_color(t.muted)
+      .child(div().font_semibold().text_color(t.foreground).child("Inbox"))
+      .child(div().min_w(0).truncate().child(inboxName(machine)))
+      .child(div().flex_none().child(here?.count == null ? "Unavailable" : `${here.count} pending${here.stale ? " (last known)" : ""}`))
+      .child(div().flex_1())
+      .when(rows.some((row) => row.machine !== machine && row.count > 0), (el) => el.child(cycle(-1)).child(cycle(1)))
+      .child(button("close-inbox", "✕", "Close inbox", () => closeOverlay(overlay)));
   }
 
   show(view) {
@@ -1551,6 +1638,7 @@ export default class Tasks extends View {
 
   render(cx) {
     const t = theme();
+    if (this.role === "inbox") return this.inboxHeader(t);
     if (this.role === "button") return this.button(t);
     if (this.role === "menu") return this.menu(t);
     if (this.role === "pick") return this.picker(t);
@@ -1641,11 +1729,19 @@ export default class Tasks extends View {
       ...sources.filter((s) => s.enabled && s.ready === false && !settings.demo).map((s) =>
         `${SOURCE[s.name]}: add ${s.name === "linear" ? "linear.apiKey" : "jira.site, email and apiToken"} in settings, or set enabled to false`),
     ].filter(Boolean);
+    const { total, partial, tip } = inboxSummary(shared("cc.inbox") ?? []);
+    const footer = h_flex().flex_none().h(34).px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
+      .child(h_flex().id("cc-inbox").h(26).px(8).gap(7).rounded(6).items_center().cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`Open hc-inbox-tui\n${tip}`)
+        .on_mouse_down("left", stop).on_click(click((_e, cx) => this.openInbox(cx)))
+        .child(dot(total ? "blocked" : "dim")).child("Inbox")
+        .child(div().font_semibold().text_color(total ? t.foreground : t.muted).child(total === null ? "—" : `${total} pending`)))
+      .when(partial && total !== null, (el) => el.child(div().text_size(11).text_color(t.dim).child("Partial")));
     const root = (...children) => v_flex().id("cc-tasks").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
-      .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children);
+      .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children).child(footer);
 
     if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, markBox, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
-      : div().p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
+      : div().flex_1().min_h(0).p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
 
     // The filters narrow the list: the source, the priority, the machine its agents run on and how deep their
     // shown agents may be. The groups narrow together, and with none set everything shows.
