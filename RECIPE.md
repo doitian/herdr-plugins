@@ -20,9 +20,9 @@ a summary of its agent's work.
     shown one filled `selected`), then when the sources were last read ("2m ago", "checking…"), a refresh
     icon and a gear. Under it, in `blocked`, one line per problem: a source's error, a source that is on with no
     token, a settings file that doesn't parse.
-  - A 34 px **Inbox** bar below either view, outside the scroll area: a `dim` dot at zero, `blocked` with pending
-    messages, and their total over this computer and connected machines. Skip machines without `hc-inbox-cli`
-    until reconnect or reload; hide the bar when none has it. Click for a floating `hc-inbox-tui`
+  - A 24 px **Inbox** bar with 10.5 px text below either view, outside the scroll area: a `dim` dot at zero,
+    `blocked` with pending messages, and their total over this computer and connected machines. Skip machines
+    without `hc-inbox-cli` until reconnect or reload; hide the bar when none has it. Click for a floating `hc-inbox-tui`
     terminal on its own machine. Its title bar cycles through machines with pending messages, refreshed on open
     and every two seconds until closed. Otherwise check after 2, 4, 8, then 16 minutes while the total holds,
     and on agent status changes on the affected machines at most once every two minutes.
