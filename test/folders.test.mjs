@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, isWithin, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -316,6 +316,34 @@ test("an opened folder focuses a space already there on the same machine, else m
     { id: "folder-space", machine: null, active: false, folder: "/Users/me/code", tabs: [] },
   ];
   assert.equal(findOpenSpace(more, [{ terminal: "t9", tab: "t9", cwd: "/Users/me/code" }], "/Users/me/code", null).id, "folder-space");
+  // A space's folder is only where its new terminals start: when every live terminal it has moved elsewhere, the
+  // stale folder must not focus that space (the herdr-plugins space left at ~/.dotfiles/repos/public while its one
+  // terminal lives in ~/codebase/herdr-plugins).
+  const stale = [{ id: "moved", machine: null, active: true, folder: "/Users/me/public", tabs: [{ id: "t4" }] }];
+  assert.equal(findOpenSpace(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/plugins" }], "/Users/me/public", null), null);
+  assert.deepEqual(openFolderAction(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/plugins" }], "/Users/me/public", null),
+    ["space.new", { folder: "/Users/me/public", machine: "" }]);
+  // A sibling sharing a name prefix is outside the folder; a descendant is inside, so the folder still names it.
+  assert.equal(findOpenSpace(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/public-old" }], "/Users/me/public", null), null);
+  assert.equal(findOpenSpace(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/public/sub" }], "/Users/me/public", null).id, "moved");
+  // A pane at the folder still matches the space even when another pane in it (in another tab, or reporting no
+  // folder at all) is elsewhere.
+  const twoTabs = [{ id: "two", machine: null, active: true, folder: "/Users/me/public", tabs: [{ id: "t4" }, { id: "t7" }] }];
+  assert.equal(findOpenSpace(twoTabs, [
+    { terminal: "t4", tab: "t4", cwd: "/Users/me/public" },
+    { terminal: "t5", tab: "t7", cwd: "/tmp/elsewhere" },
+  ], "/Users/me/public", null).id, "two");
+  assert.equal(findOpenSpace(twoTabs, [
+    { terminal: "t4", tab: "t4", cwd: null },
+    { terminal: "t5", tab: "t7", cwd: "/Users/me/public/sub" },
+  ], "/Users/me/public", null).id, "two");
+  // A pane on another machine does not make the space moved away.
+  assert.equal(findOpenSpace(stale, [{ terminal: "box/t5", tab: "t4", cwd: "/srv/elsewhere" }], "/Users/me/public", null).id, "moved");
+  // A space with no live pane folder (a mod pane or no pane yet) still matches by its folder.
+  assert.equal(findOpenSpace([{ id: "mods", machine: null, active: true, folder: "/Users/me/public", tabs: [{ id: "t6" }] }], [], "/Users/me/public", null).id, "mods");
+  assert.equal(isWithin("C:\\Users\\me\\code\\sub", "C:\\Users\\me\\code"), true);
+  assert.equal(isWithin("C:\\Users\\me\\code-old", "C:\\Users\\me\\code"), false);
+  assert.equal(isWithin("C:\\Users\\me\\code", "c:/Users/me/code"), true);
   // A literal backslash name and a path with only `/` separators are different folders on POSIX.
   const odd = [
     { id: "plain", machine: null, active: true, folder: "/tmp/foo", tabs: [] },

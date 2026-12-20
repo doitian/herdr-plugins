@@ -209,6 +209,18 @@ export function samePath(a, b) {
   return norm(a) === norm(b);
 }
 
+// Whether `path` is `folder` itself or a descendant of it, comparing whole path components so a sibling whose name
+// only shares a prefix (`codebase/herdr-plugins-old` for `codebase/herdr-plugins`) is outside.
+export function isWithin(path, folder) {
+  const p = cleanPath(path), base = cleanPath(folder);
+  if (!p || !base) return false;
+  if (samePath(p, base)) return true;
+  if (!isWindowsPath(base)) return base === "/" ? p.startsWith("/") : p.startsWith(`${base}/`);
+  const lower = (value) => value.replace(/\//g, "\\").toLowerCase();
+  const [pw, bw] = [lower(p), lower(base)];
+  return bw.endsWith("\\") ? pw.startsWith(bw) : pw.startsWith(`${bw}\\`);
+}
+
 // The same path spelling without collapsing "." or ".." (so a raw "link/../codebase" alias never matches a lexically
 // collapsed sibling). Used only for an alternate spelling kept for an existing space opened under an alias.
 export function sameSpelling(a, b) {
@@ -383,14 +395,17 @@ export function targetMachine(spaces, focused) {
 }
 
 // The existing space open on `machine` at `folder`, or null. Both the space and any pane whose live folder gives it
-// away must be on the target machine, and the folder must match: sharing a name is not enough. A space whose own start
-// folder matches wins over one only holding a pane that cd'd there.
+// away must be on the target machine, and the folder must match: sharing a name is not enough. A space's own folder is
+// only the default where its new terminals start, so it names the space only while every live terminal it has is
+// still there or below it; a space whose terminals all moved elsewhere is not focused. A space whose own folder
+// matches wins over one only holding a pane that cd'd there.
 export function findOpenSpace(spaces, panes, folder, machine = null, spelling = null) {
   const resolved = Array.isArray(folder) ? folder[0] : folder;
   const alias = spelling ?? (Array.isArray(folder) ? folder[1] : null);
   if (!resolved) return null;
   const on = machine ?? null;
   const matches = (path) => samePath(path, resolved) || (alias && samePath(alias, resolved) === false && sameSpelling(path, alias));
+  const within = (path) => isWithin(path, resolved) || Boolean(alias && samePath(alias, resolved) === false && isWithin(path, alias));
   const cwds = new Map();
   for (const pane of panes ?? []) {
     if (!pane?.terminal || !pane.cwd || !pane.tab) continue;
@@ -399,10 +414,10 @@ export function findOpenSpace(spaces, panes, folder, machine = null, spelling = 
     list.push(pane.cwd);
     cwds.set(pane.tab, list);
   }
+  const live = (space) => (space.tabs ?? []).flatMap((tab) => cwds.get(tab.id) ?? []);
   const here = (spaces ?? []).filter((space) => (space.machine ?? null) === on);
-  const byFolder = here.filter((space) => space.folder && matches(space.folder));
-  const byPane = here.filter((space) => !byFolder.includes(space)
-    && (space.tabs ?? []).some((tab) => (cwds.get(tab.id) ?? []).some((cwd) => matches(cwd))));
+  const byFolder = here.filter((space) => space.folder && matches(space.folder) && live(space).every(within));
+  const byPane = here.filter((space) => !byFolder.includes(space) && live(space).some(matches));
   const pick = (list) => list.find((space) => space.active) ?? list[0] ?? null;
   return pick(byFolder) ?? pick(byPane);
 }
