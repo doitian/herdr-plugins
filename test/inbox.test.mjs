@@ -7,10 +7,11 @@ const minute = 60_000;
 const ready = (name) => ({ name, layout: "ready" });
 const agent = (address, status) => ({ address, status });
 
-function scanner(counts) {
+function scanner(counts, lookup = async () => { throw new Error("unreachable"); }) {
   const calls = [], jobs = [];
   let time = 0, rows;
-  const exec = async (_program, _args, { on }) => {
+  const exec = async (program, _args, { on }) => {
+    if (program !== "hc-inbox-cli") return lookup(program, on);
     calls.push(on);
     const count = await counts.get(on);
     if (count instanceof Error) throw count;
@@ -30,7 +31,7 @@ function scanner(counts) {
 }
 
 test("aggregate only connected hosts; failed counts aren't zero or truncated lists", async () => {
-  const counts = new Map([[null, 1001], ["desk", 2], ["old", new Error("not installed")]]);
+  const counts = new Map([[null, 1001], ["desk", 2], ["old", new Error("unreachable")]]);
   const s = scanner(counts);
   s.observe([], [ready(null), ready("desk"), ready("old"), { name: "off", layout: "unavailable" }, { name: "slow", layout: "loading" }]);
   assert.deepEqual(await s.scan(), [null, "desk", "old"]);
@@ -46,6 +47,57 @@ test("aggregate only connected hosts; failed counts aren't zero or truncated lis
   s.observe([], [ready("desk")]);
   assert.deepEqual(await s.scan(), ["desk"]);
   assert.equal(inboxSummary(s.rows).total, 1005);
+});
+
+test("no CLI disables the bar and stops scheduled, agent and peek scans", async () => {
+  const s = scanner(new Map([[null, new Error("not found")]]), async () => ({ code: 1 }));
+  s.observe();
+  await s.scan();
+  assert.deepEqual(s.rows, []);
+  assert.equal(s.wake, Infinity);
+  s.advance(17 * minute);
+  s.observe([agent("t1", "blocked")]);
+  assert.deepEqual(await s.scan(), []);
+  assert.deepEqual(await s.scan(true), []);
+});
+
+test("a missing CLI drops the host's old count, not other inboxes; reconnect probes again", async () => {
+  const counts = new Map([[null, 2], ["pc", 3]]);
+  const s = scanner(counts, async (program) => {
+    if (program === "sh") throw new Error("no shell");
+    return { code: 1 };
+  });
+  s.observe();
+  await s.scan();
+  counts.set("pc", new Error("not found"));
+  await s.scan(true);
+  assert.equal(inboxSummary(s.rows).total, 2);
+  assert.equal(inboxSummary(s.rows).partial, false);
+  assert.deepEqual(inboxTargets(s.rows, null), []);
+  s.observe([agent("pc/t1", "working")]);
+  assert.deepEqual(await s.scan(true), [null]);
+  s.observe([], [ready(null)]);
+  counts.set("pc", 4);
+  s.observe();
+  assert.deepEqual(await s.scan(), ["pc"]);
+  assert.equal(inboxSummary(s.rows).total, 6);
+});
+
+test("a remote inbox still works without a local CLI; a timeout on an installed host is retried", async () => {
+  const counts = new Map([[null, new Error("not found")], ["desk", 4]]);
+  const s = scanner(counts, async (_program, machine) => ({ code: machine ? 0 : 1 }));
+  s.observe();
+  await s.scan();
+  assert.equal(inboxTargets(s.rows)[0].machine, "desk");
+  counts.set("desk", new Error("timeout"));
+  await s.scan(true);
+  assert.equal(inboxSummary(s.rows).total, 4);
+  assert.equal(inboxSummary(s.rows).partial, true);
+  counts.set("desk", 0);
+  s.advance(2 * minute);
+  assert.deepEqual(await s.scan(), ["desk"]);
+  assert.equal(inboxSummary(s.rows).total, 0);
+  assert.equal(inboxSummary(s.rows).partial, false);
 });
 
 test("full scans wait 2, 4, 8, 16, 16 minutes from completion and reset when the total changes", async () => {

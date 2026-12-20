@@ -325,7 +325,9 @@ Merged, checks, and review state.
 
 The **Inbox** bar stays at the bottom of both views. Its dot lights up when messages are pending on this computer
 or a connected Herdr machine. Hover for the breakdown; **Partial** means a machine couldn't be read or is still
-being checked. Each machine needs a running hc-inbox server and `hc-inbox-cli` with `count --status pending`.
+being checked. Machines without `hc-inbox-cli` are skipped. If none has it, the bar stays hidden. After installing
+the CLI, reconnect that machine or reload Command Center. Each inbox needs a running server and a CLI with
+`count --status pending`.
 
 Click the count to open `hc-inbox-tui` on a machine with work (or an available inbox at zero). **Previous** and
 **Next** cycle through machines with pending messages. The list refreshes on opening and every two seconds while

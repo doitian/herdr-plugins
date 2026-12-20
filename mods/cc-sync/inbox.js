@@ -3,9 +3,20 @@ import { backoff } from "./backoff.js";
 const FIRST = 2 * 60_000;
 const MAX = 16 * 60_000;
 
-// The CLI asks the server for a count, not a page of messages. No message contents enter shared state.
+// exec rejects for both missing programs and unreachable machines. Only a successful PATH lookup
+// that reports the CLI absent disables the host; an inconclusive probe is a retryable failure.
+async function missingCli(exec, options) {
+  const probe = (command, args) => exec(command, args, options).catch(() => null);
+  const result = await probe("sh", ["-c", "command -v hc-inbox-cli >/dev/null 2>&1"])
+    ?? await probe("where.exe", ["hc-inbox-cli"]);
+  return result !== null && result.code !== 0;
+}
+
+// undefined: no CLI on this connection. null: couldn't get a count this time.
 async function pending(exec, machine) {
-  const result = await exec("hc-inbox-cli", ["count", "--status", "pending"], { on: machine, timeout: 5_000 }).catch(() => null);
+  const options = { on: machine, timeout: 5_000 };
+  const result = await exec("hc-inbox-cli", ["count", "--status", "pending"], options).catch(() => null);
+  if ((!result || result.code === 127) && await missingCli(exec, options)) return undefined;
   const text = result?.stdout.trim();
   return result?.code === 0 && /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : null;
 }
@@ -33,7 +44,7 @@ export class InboxSync {
     for (const m of machines) if (m.name && m.layout === "ready") connected.add(m.name);
     let changed = false;
     for (const [name, host] of this.hosts) if (!connected.has(name)) {
-      if (host.count) {
+      if (host?.count) {
         this.quiet = 0;
         this.next = Math.min(this.next, this.now() + FIRST);
       }
@@ -62,7 +73,12 @@ export class InboxSync {
   }
 
   snapshot() {
-    const rows = Array.from(this.hosts.values(), ({ machine, count, stale }) => ({ machine, count, stale: Boolean(stale) }));
+    const rows = [];
+    for (const host of this.hosts.values()) {
+      if (host?.stale === undefined) continue;
+      const { machine, count, stale } = host;
+      rows.push({ machine, count, stale });
+    }
     this.publish(rows);
   }
 
@@ -72,8 +88,10 @@ export class InboxSync {
     if (this.busy || !this.hosts.size) return Infinity;
     const now = this.now(), regular = now >= this.next;
     const wanted = [];
-    let wait = this.next - now, triggered = false;
+    let wait = Infinity, triggered = false;
     for (const host of this.hosts.values()) {
+      if (!host) continue;
+      wait = Math.min(wait, this.next - now);
       if (regular || immediate || host.fresh) wanted.push(host);
       else if (host.dirty) {
         if (now >= this.agentAt) { wanted.push(host); triggered = true; }
@@ -91,6 +109,12 @@ export class InboxSync {
           host.dirty = host.fresh = false;
           const count = await pending(this.exec, host.machine);
           if (this.hosts.get(host.machine) !== host) continue;
+          if (count === undefined) {
+            // Remember the absence until reconnect or mod reload, even on agent and peek refreshes.
+            this.hosts.set(host.machine, null);
+            this.snapshot();
+            continue;
+          }
           const stale = count === null;
           if (host.stale !== stale || (!stale && host.count !== count)) {
             host.stale = stale;
@@ -113,7 +137,7 @@ export class InboxSync {
 
   total() {
     let total = 0;
-    for (const host of this.hosts.values()) total += host.count ?? 0;
+    for (const host of this.hosts.values()) total += host?.count ?? 0;
     return total;
   }
 }

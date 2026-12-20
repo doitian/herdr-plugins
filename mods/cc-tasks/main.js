@@ -416,13 +416,14 @@ export default class Tasks extends View {
   }
 
   openInbox(cx, step) {
-    if (this.openingInbox || checking()) return;
+    const rows = shared("cc.inbox");
+    if (!rows?.length || this.openingInbox || checking()) return;
     run("cc-sync.inbox");
     const current = this.peek;
     // A second click must not replace a live answer form with a fresh TUI.
     const live = current && this.inboxLive(current.terminal);
     if (step ? !live : live) return;
-    const targets = inboxTargets(shared("cc.inbox") ?? [], step ? current.machine : undefined, step);
+    const targets = inboxTargets(rows, step ? current.machine : undefined, step);
     if (!targets.length) {
       if (!step) notify({ title: "No inbox available", body: "Check that hc-inbox-cli supports count and the inbox server is running.", level: "warning" });
       return;
@@ -1729,16 +1730,20 @@ export default class Tasks extends View {
       ...sources.filter((s) => s.enabled && s.ready === false && !settings.demo).map((s) =>
         `${SOURCE[s.name]}: add ${s.name === "linear" ? "linear.apiKey" : "jira.site, email and apiToken"} in settings, or set enabled to false`),
     ].filter(Boolean);
-    const { total, partial, tip } = inboxSummary(shared("cc.inbox") ?? []);
-    const footer = h_flex().flex_none().h(34).px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
-      .child(h_flex().id("cc-inbox").h(26).px(8).gap(7).rounded(6).items_center().cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`Open hc-inbox-tui\n${tip}`)
-        .on_mouse_down("left", stop).on_click(click((_e, cx) => this.openInbox(cx)))
-        .child(dot(total ? "blocked" : "dim")).child("Inbox")
-        .child(div().font_semibold().text_color(total ? t.foreground : t.muted).child(total === null ? "—" : `${total} pending`)))
-      .when(partial && total !== null, (el) => el.child(div().text_size(11).text_color(t.dim).child("Partial")));
+    const inbox = shared("cc.inbox");
+    const footer = () => {
+      const { total, partial, tip } = inboxSummary(inbox);
+      return h_flex().flex_none().h(34).px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.muted)
+        .child(h_flex().id("cc-inbox").h(26).px(8).gap(7).rounded(6).items_center().cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(`Open hc-inbox-tui\n${tip}`)
+          .on_mouse_down("left", stop).on_click(click((_e, cx) => this.openInbox(cx)))
+          .child(dot(total ? "blocked" : "dim")).child("Inbox")
+          .child(div().font_semibold().text_color(total ? t.foreground : t.muted).child(total === null ? "—" : `${total} pending`)))
+        .when(partial && total !== null, (el) => el.child(div().text_size(11).text_color(t.dim).child("Partial")));
+    };
     const root = (...children) => v_flex().id("cc-tasks").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(12.5)
-      .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children).child(footer);
+      .child(header).children(notices.map((text) => div().flex_none().px(14).py(4).text_size(11.5).text_color(t.blocked).child(text))).children(children)
+      .when(Boolean(inbox?.length), (el) => el.child(footer()));
 
     if (this.view === "details") return root(open ? this.details(cx, t, open, tasks, { icon, badge, dot, mark, markBox, key, tag, host, prBits, gitState, browse, go, stop, starting, at })
       : div().flex_1().min_h(0).p(20).text_color(t.dim).child("Click a task in the list, or go to a pane with an agent, to see it here."));
