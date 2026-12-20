@@ -546,7 +546,7 @@ test("two spaces with the same name on different machines are told apart by the 
   assert.deepEqual(drawn.map((r) => r.where.space), ["platform", "platform"]);
   assert.deepEqual(drawn.map((r) => r.where.machine), machineNames);
   assert.equal(new Set(drawn.map((r) => r.where.machine)).size, drawn.length, "no two rows name the same machine");
-  assert.deepEqual(drawn.map(selectedPlace), machineNames.map((machine) => ({ space: "platform", machine })));
+  assert.deepEqual(drawn.map(selectedPlace), machineNames.map((machine) => ({ space: "platform", machine, terminal: null })));
   // The grouped list keeps the machine on each space's heading.
   const grouped = arrange(buildRows({ spaces: same }, {}), { showEarlier: true }).rows.filter((r) => r.kind === "head");
   assert.deepEqual(grouped.map((r) => r.space.machine), machineNames);
@@ -566,9 +566,26 @@ test("a query that finds only local tabs keeps the local column layout despite r
   assert.equal(arrange(base, { query: "3" }).hasMachine, true);
 });
 
+test("the selected ID follows the tab's focused terminal, skipping mod panes and falling back to the first terminal", () => {
+  const data = world();
+  data.panes = [
+    pane("t1", { terminal: null }),
+    pane("t1", { pane: "p2", terminal: "t42" }),
+    pane("t1", { pane: "p3", terminal: "t57", focused: true }),
+    pane("t1", { pane: "p4", terminal: "t68" }),
+    pane("t2", { terminal: null }),
+  ];
+  const selected = (query) => selectedPlace(arrange(buildRows(data), { query }).rows[0]);
+  assert.equal(selected("fuzzy").terminal, "t57");
+  data.panes[2].focused = false;
+  assert.equal(selected("fuzzy").terminal, "t42");
+  assert.deepEqual(selected("docs"), { space: "herdr-plugins", machine: null, terminal: null });
+});
+
 test("the selected terminal's place stays shown after its space heading scrolls out of the grouped window", () => {
   const tabs = Array.from({ length: 14 }, (_, i) => tab(`t${i}`, String(i + 1)));
-  const { rows } = arrange(buildRows({ spaces: [space("s1", "platform", tabs, { machine: "ians-mbp-1", status: "blocked" })] }, {}), {});
+  const panes = [pane("t10", { terminal: "ians-mbp-1/t42" })];
+  const { rows } = arrange(buildRows({ spaces: [space("s1", "platform", tabs, { machine: "ians-mbp-1", status: "blocked" })], panes }), {});
   const pickable = rows.filter((r) => r.kind !== "head");
   const { tops, total } = strip(rows);
   const height = 320;
@@ -581,7 +598,7 @@ test("the selected terminal's place stays shown after its space heading scrolls 
   const sel = pickable[at];
   assert.equal(sel.kind, "ctx");
   assert.ok(drawn.includes(sel), "the selected tab itself is still drawn");
-  assert.deepEqual(selectedPlace(sel), { space: "platform", machine: "ians-mbp-1" });
+  assert.deepEqual(selectedPlace(sel), { space: "platform", machine: "ians-mbp-1", terminal: "ians-mbp-1/t42" });
   assert.equal(selectedPlace(pickable.find((r) => r.kind === "new")), null);
   assert.equal(selectedPlace(undefined), null);
 });

@@ -165,8 +165,9 @@ avatar, in the colour the Herdr mods give it), spaces that need you first, quiet
 `earlier: 3 quiet spaces ▾`, each tab's status (a spinner while an agent works, "needs you", "finished"), who is in it
 and how many agents work under them, then `new tab`, `new space` and `new space on <machine>` for each connected machine.
 A space on another computer says which one in its heading (`platform on d7l`), and while searching its rows carry the
-machine too; a fixed line under the search box names the selected terminal's place in full (`platform on d7l`), so the
-machine stays readable even when its space heading has scrolled out of the window or a row's cell truncates it.
+machine too. The fixed line under the search box shows the selected tab's space and terminal ID. Click the ID or
+press Ctrl+Y to copy it without leaving the picker. Remote IDs include the machine (`d7l/t42`). For a split tab,
+the picker uses the focused terminal, or the first terminal if none has focus.
 ↑ ↓ and ctrl+j ctrl+k move, Enter goes to the tab, ctrl+d closes it, ctrl+p and ctrl+n walk the searches, `earlier`
 unfolds, Esc leaves, the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`,
 `tab.close`, `tab.new` and `space.new`.

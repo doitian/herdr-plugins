@@ -99,6 +99,18 @@ export default class Picker extends View {
     closeOverlay(props().overlay);
   }
 
+  copyTerminal(terminal, cx) {
+    cx.write_to_clipboard(terminal);
+    this.copied = terminal;
+    this.clearCopy?.cancel();
+    this.clearCopy = cx.timer.after(1500, (cx) => {
+      this.copied = null;
+      this.clearCopy = null;
+      cx.notify();
+    });
+    cx.notify();
+  }
+
   // The rows to draw, and how many tabs among them the query keeps.
   rows() {
     const base = buildRows({ spaces: spaces(), terminals: terminals(), agents: agents(), panes: panes() }, { machines: this.machines });
@@ -265,6 +277,10 @@ export default class Picker extends View {
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
+        if (k === "y" && e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.platform && place?.terminal) {
+          cx.stop_propagation();
+          return this.copyTerminal(place.terminal, cx);
+        }
         // Herdr binds neither key, and the box's own keys don't either, so both are the history's while the picker is
         // open — and they only ever move the query: ↑ ↓, ctrl+j and ctrl+k are the selection's.
         if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && (k === "p" || k === "n")) {
@@ -302,7 +318,12 @@ export default class Picker extends View {
       // the window, and a machine cell in a ranked row can truncate two machines of a shared prefix alike.
       .when(Boolean(place), (el) => el.child(h_flex().id("cc-picker-place").flex_none().h(18).px(10).gap(6).items_center().text_size(11)
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(place.space))
-        .when(Boolean(place.machine), (d) => d.child(div().flex_none().text_color(t.dim).child(`on ${place.machine}`)))))
+        // Remote terminal IDs already include the machine. A mod-only tab still needs its machine label.
+        .when(!place.terminal && Boolean(place.machine), (d) => d.child(div().flex_none().text_color(t.dim).child(`on ${place.machine}`)))
+        .when(Boolean(place.terminal), (d) => d.child(div().id("cc-picker-copy-id").flex_none().px(4).rounded(4)
+          .cursor_pointer().text_color(this.copied === place.terminal ? t.done : t.foreground).hover((s) => s.bg(t.hover))
+          .tooltip(`Copy ${place.terminal} (Ctrl+Y)`).on_click(click((_e, cx) => this.copyTerminal(place.terminal, cx)))
+          .child(place.terminal)))))
       .child(
         v_flex()
           .id("cc-picker-list")

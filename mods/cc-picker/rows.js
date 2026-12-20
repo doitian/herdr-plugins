@@ -135,6 +135,8 @@ export function buildRows({ spaces = [], terminals = [], agents = [], panes = []
   const panesOf = new Map();
   for (const pane of panes) {
     const at = panesOf.get(pane.tab) ?? { names: [], titles: [], folders: [], branches: [] };
+    // A split tab has one row. Prefer its focused terminal, otherwise the first terminal (skip mod panes).
+    if (pane.terminal && (pane.focused || !at.terminal)) at.terminal = pane.terminal;
     if (pane.name) at.names.push(pane.name);
     if (pane.title) at.titles.push(pane.title);
     if (pane.cwd) at.folders.push(pane.cwd);
@@ -168,6 +170,7 @@ export function buildRows({ spaces = [], terminals = [], agents = [], panes = []
         kind: "ctx",
         id: `ctx:${tab.id}`,
         space, tab, mine, who,
+        terminal: at.terminal ?? null,
         team: teamOf(mine.map((a) => a.address)),
         here: space.active && tab.active,
         fields,
@@ -232,7 +235,7 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
 // computer, unshortened by any row's cell width. New work and the earlier fold have no place yet.
 export function selectedPlace(row) {
   if (!row || row.kind !== "ctx") return null;
-  return { space: row.space.name, machine: row.space.machine ?? null };
+  return { space: row.space.name, machine: row.space.machine ?? null, terminal: row.terminal };
 }
 
 // What a row was found by when that is not its own name — the branch, the folder, the machine, the agent — so a match on
