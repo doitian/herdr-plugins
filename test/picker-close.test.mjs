@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { cleanupOptions, closeAndClean, stepCleanupOption } from "../mods/cc-picker/close-terminal.js";
 
 function fixture(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "picker-close-")));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "picker-close-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const main = join(dir, "main"), worktree = join(dir, "linked checkout"), remote = join(dir, "remote.git");
   const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, encoding: "utf8", stdio: "pipe" });
@@ -71,7 +71,7 @@ test("only applicable Git targets are offered", async (t) => {
   assert.equal(upstream, undefined);
   git(worktree, "checkout", "--detach", "-q");
   const [remove, detachedBranch, detachedUpstream] = await cleanupOptions(exec, target);
-  assert.equal(remove.target, worktree);
+  assert.equal(realpathSync.native(remove.target), worktree);
   assert.equal(detachedBranch, undefined);
   assert.equal(detachedUpstream, undefined);
 });
