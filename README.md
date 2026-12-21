@@ -602,8 +602,9 @@ the field shows it while you read the rest of the step. Only a name Start derive
 branch name (its team's template, `ian/sol-8-switch`) and a review's PR branch are the item's, so they stay and no
 agent is asked for one. Otherwise the answer goes in only while the field still holds the name it was given, so a name
 you type is never overwritten, and going on to step 2 — or the first change to the field — drops the request, so an
-answer nobody waits for is never paid for. An answer that isn't a branch of that task (one without its key, or one git
-won't take) is dropped and the derived name stays.
+answer nobody waits for is never paid for. The field shows **Generating…**, **Done**, or **Failed** beside the name
+when a generation is attempted. If it fails, times out, or gives a name Git won't take or that doesn't match the
+task, the derived name stays.
 
 The key is in lower case, unless settings' `branch` keeps it as the tracker writes it. That is per ticket prefix, so
 one project can keep `SC-1120` while the next stays `sol-8`:

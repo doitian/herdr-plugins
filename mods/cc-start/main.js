@@ -113,6 +113,7 @@ export default class Start extends View {
     // The ask for the agent's branch name while this dialog waits for it ({ id, at, until, item }), else null: going on
     // without the answer, or any change to the field, sets it back to null, which is what ignores a late answer.
     this.branchAsk = null;
+    this.branchStatus = null;
     // Any change of the field is the person's, an emptied one included, and the answer is nobody's from then on: it is the
     // name it was given that the answer may replace, not what sits there after an edit.
     this.branch.on("change", (_e, cx) => { if (branchEdited(this.branch.value(), this.branchDraft)) this.dropBranchAsk(); cx.notify(); });
@@ -327,20 +328,27 @@ export default class Start extends View {
     const wait = askWait(shared("cc.settings")?.ai?.branch?.agent);
     const ask = { id: `${Date.now()}-${item.identifier}`, at: Date.now(), until: Date.now() + wait, item };
     this.branchAsk = ask;
+    this.branchStatus = "running";
     setShared(BRANCH_ASK, ask);
     spawn(cx, async (cx) => {
-      for (let waited = 0; waited < wait; waited += 250) {
+      let name = "";
+      for (;;) {
         // Gone on without it: the answer is nobody's now.
         if (this.branchAsk !== ask) return;
         const answer = shared(BRANCH_ANSWER);
         if (answer?.id === ask.id) {
-          const name = branchAnswer({ answer, ask, item: props()?.item, field: this.branch.value(), draft: this.branchDraft, step: this.step, lowercase: this.keyCase() });
-          // The field's own name from then on, not the derived one: a later settings read doesn't replace it.
-          if (name) this.branch.set_value(name);
-          return cx.notify();
+          name = branchAnswer({ answer, ask, item: props()?.item, field: this.branch.value(), draft: this.branchDraft, step: this.step, lowercase: this.keyCase() });
+          break;
         }
-        await cx.sleep(250);
+        const left = ask.until - Date.now();
+        if (left <= 0) break;
+        await cx.sleep(Math.min(left, 250));
       }
+      this.branchStatus = name ? "done" : "failed";
+      this.dropBranchAsk();
+      // The field's own name from then on, not the derived one: a later settings read doesn't replace it.
+      if (name) this.branch.set_value(name);
+      cx.notify();
     });
   }
 
@@ -349,6 +357,7 @@ export default class Start extends View {
   dropBranchAsk() {
     const ask = this.branchAsk;
     this.branchAsk = null;
+    if (this.branchStatus === "running") this.branchStatus = null;
     if (ask && shared(BRANCH_ASK)?.id === ask.id) setShared(BRANCH_ASK, null);
   }
 
@@ -457,7 +466,7 @@ export default class Start extends View {
     // What keeps a name you typed from being a branch: shown under the field, and the way on to step 2 stops there. The
     // item's own name is git's to take.
     const branchField = this.branchField(item), typed = branchField ? typedName(this.branch.value(), this.branchDraft) : "",
-      problem = typed ? branchProblem(typed) : "";
+      problem = typed ? branchProblem(typed) : "", branchStatus = this.branchStatus;
     // A dialog opened before settings loaded, or a save while it is open: the field follows them while it still holds the
     // name it was given (a name you typed stays, and so does an emptied field), and the summary with it.
     if (branchField && this.branch.value() === this.branchDraft && this.branchNow() !== this.branch.value())
@@ -519,7 +528,11 @@ export default class Start extends View {
             .child(Scrollbar.vertical("repo-list").absolute().inset_0()))
           .when(branchField, (el) => el
             .child(heading("BRANCH"))
-            .child(Input.new(this.branch).mt(8).h(30).px(9).rounded(7).border_1().border_color(problem ? t.blocked : t.input).bg(t.background).text_size(12.5))
+            .child(h_flex().mt(8).gap(8).items_center()
+              .child(Input.new(this.branch).flex_1().min_w(0).h(30).px(9).rounded(7).border_1().border_color(problem ? t.blocked : t.input).bg(t.background).text_size(12.5))
+              .when(Boolean(branchStatus), (el) => el.child(div().flex_none().w(76).text_size(11.5)
+                .text_color(branchStatus === "failed" ? t.blocked : branchStatus === "done" ? t.done : t.dim)
+                .child(branchStatus === "running" ? "Generating…" : branchStatus === "done" ? "Done" : "Failed"))))
             .when(Boolean(problem), (el) => el.child(div().pt(4).text_size(11.5).text_color(t.blocked).child(problem))))
           .child(div().pt(6).text_size(11.5).text_color(t.dim).child(summary)))
         .when(this.step === 2, (el) => el
