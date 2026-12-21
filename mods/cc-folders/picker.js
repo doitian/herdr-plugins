@@ -448,7 +448,7 @@ export class Picker {
       return this.runSearch(job).then((navigated) => {
         if (this.closed || this.switching) return null;
         if (seq === this.pathSeq) return this.activate(open);
-        if (open && navigated === this.pathSeq && !this.query) this.openFolder(this.folder);
+        if (open && navigated === this.pathSeq && !this.query) return this.openFolder(this.folder);
         return null;
       });
     }
@@ -470,10 +470,7 @@ export class Picker {
       }
       return null;
     }
-    if (enter.kind === "open") {
-      this.openFolder(enter.folder);
-      return null;
-    }
+    if (enter.kind === "open") return this.openFolder(enter.folder);
     return open ? this.openMatch(enter.name) : this.descend(enter.name);
   }
 
@@ -633,21 +630,25 @@ export class Picker {
     return this.openPath(this.targetPath(name));
   }
 
-  async openPath(spelling) {
+  async openPath(spelling, folder = "") {
     const machine = this.machine;
     const token = ++this.openSeq;
     const seq = this.pathSeq;
     const current = () => !this.closed && !this.switching && seq === this.pathSeq && token === this.openSeq;
-    const result = await this.readFolder(machine, spelling, true).catch((error) => {
-      if (current()) this.notify({ title: failureLine(error), level: "error", timeout: 5000 });
-      return null;
-    });
-    if (result && current()) this.open(result.path, machine, spelling);
+    if (!folder) {
+      const result = await this.readFolder(machine, spelling, true).catch((error) => {
+        if (current()) this.notify({ title: failureLine(error), level: "error", timeout: 5000 });
+        return null;
+      });
+      if (!result || !current()) return;
+      folder = result.path;
+    }
+    return this.open(folder, machine, spelling, current);
   }
 
   openFolder(folder) {
     if (!folder || this.closed || this.loading || this.error || this.switching) return;
-    this.open(folder, this.machine, this.spelling);
+    return this.openPath(this.spelling, folder);
   }
 
   backspace(value) {

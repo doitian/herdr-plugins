@@ -156,10 +156,11 @@ export default class Folders extends View {
       machineGroups: () => machineGroups(),
       refreshMachines: refreshCoreMachines,
       notify: (note) => notify(note),
-      open: (folder, machine, spelling) => {
-        const [command, args] = openFolderAction(spaces(), panes(), folder, machine, spelling);
+      open: async (folder, machine, spelling, current) => {
+        const action = await openFolderAction(spaces(), panes(), hc, folder, machine, spelling, current);
+        if (!action || !current()) return;
         this.close();
-        run(command, args);
+        run(...action);
       },
       focus: () => this.input.focus(),
       scrollTop: (index = 0) => this.scroll.scroll_to_item(index, index ? "center" : "top"),

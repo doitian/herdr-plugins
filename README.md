@@ -288,11 +288,12 @@ The picker starts at `$HOME/codebase` on that machine, configurable with `folder
 (below); a machine with its own `command-center.json` uses that file's when the picker is opened on it, while switching
 to another machine with `<machine>:` uses this computer's `folders.start`, resolved on the target. `~` and `$HOME` mean
 that machine's home, and a relative path is taken from it. The configured path is resolved on that machine (including
-symlinks and `..`) before it is listed, focused or opened; a space opened under the selected spelling still matches, and
-a missing folder keeps its error while Backspace walks back up it. When switching to another machine, an absolute path
-written for another platform (such as a Windows drive path used on a Linux machine) shows a folder error rather than
-being read relative to the lister's working folder. A folder that is already open as a space on that machine focuses its space; otherwise
-a new space with a shell terminal in that folder is opened there, on the same machine as the terminal you were in. A
+symlinks and `..`) before it is listed, focused or opened; a missing folder keeps its error while Backspace walks back
+up it. When switching to another machine, an absolute path written for another platform (such as a Windows drive
+path used on a Linux machine) shows a folder error rather than being read relative to the lister's working folder.
+Opening a folder selects the first tab of an existing space if a terminal there is currently in that folder, using
+herdr-core's live working directory. A space's saved folder and terminals in later tabs don't count. If no first
+tab matches, the picker opens a new shell space on that same machine. A
 key bound to something of your own is left alone and the install says so, so the palette entry and
 `herdr-app do mod.open --name cc-folders` always open it too.
 

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, findOpenSpace, folderKey, fromBase64Utf8, isWithin, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -189,7 +189,13 @@ test("the folder listers return subfolders with spaces, quotes, $, backticks and
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("listing resolves .. after a symlink on the target filesystem and keeps an unresolved path walkable", { skip: process.platform === "win32" }, () => {
+const coreAnswers = (records, calls = []) => async ([command, format, address]) => {
+  calls.push([command, format, address]);
+  const value = records[address];
+  return value ? { code: 0, stdout: JSON.stringify({ state: "live", ...value }) } : { code: 3 };
+};
+
+test("listing resolves .. after a symlink on the target filesystem and keeps an unresolved path walkable", { skip: process.platform === "win32" }, async () => {
   const base = mkdtempSync(join(tmpdir(), "cc-folders-symlink-"));
   const home = join(base, "home"), team = join(base, "team"), project = join(team, "project"), codebase = join(team, "codebase");
   try {
@@ -212,10 +218,15 @@ test("listing resolves .. after a symlink on the target filesystem and keeps an 
     assert.deepEqual(sh.names, ["both"]);
     // Focus uses the resolved folder, not the lexically collapsed folder that also exists.
     const spaces = [
-      { id: "wrong", machine: null, active: true, folder: join(home, "codebase"), tabs: [] },
-      { id: "right", machine: null, active: false, folder: realpathSync(codebase), tabs: [] },
+      { id: "wrong", machine: null, active: true, tabs: [{ id: "tab-wrong" }] },
+      { id: "right", machine: null, active: false, tabs: [{ id: "tab-right" }] },
     ];
-    assert.deepEqual(openFolderAction(spaces, [], node.path, null, raw), ["space.select", { id: "right" }]);
+    const panes = [{ terminal: "t1", tab: "tab-wrong" }, { terminal: "t2", tab: "tab-right" }];
+    const core = coreAnswers({
+      t1: { foreground: { cwd: expandStart("link/../codebase", home) } },
+      t2: { foreground: { cwd: node.path } },
+    });
+    assert.deepEqual(await openFolderAction(spaces, panes, core, node.path, null, raw), ["tab.select", { id: "tab-right" }]);
     // Descending uses the resolved path, so a child that exists under both names lands in the resolved subtree.
     const descended = descendFolder(node.path, raw, "both");
     assert.equal(descended, joinFolder(realpathSync(codebase), "both"));
@@ -237,12 +248,12 @@ test("listing resolves .. after a symlink on the target filesystem and keeps an 
     assert.match(badNode.stderr, /ENOTDIR|not a directory/i);
     const badSh = spawnSync("sh", ["-c", LIST_SH, "sh", throughFile], { encoding: "utf8" });
     assert.notEqual(badSh.status, 0);
-    // A space recorded under the alias path still matches when the picker also knows the resolved path.
+    // The selected spelling of the live cwd still matches when the picker knows the resolved path.
     const alias = startPath("link", home);
     const aliasResolved = parseNodeList(execFileSync(process.execPath, ["-e", LIST_JS, alias], { encoding: "utf8" })).path;
-    const aliasSpace = [{ id: "alias-space", machine: null, active: false, folder: alias, tabs: [] }];
     assert.equal(aliasResolved, realpathSync(project));
-    assert.deepEqual(openFolderAction(aliasSpace, [], aliasResolved, null, alias), ["space.select", { id: "alias-space" }]);
+    assert.deepEqual(await openFolderAction(spaces, panes, coreAnswers({ t2: { foreground: { cwd: alias } } }), aliasResolved, null, alias),
+      ["tab.select", { id: "tab-right" }]);
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
@@ -295,91 +306,74 @@ test("the picker uses the focused terminal's machine before the selected space's
   assert.equal(targetMachine([], null), null);
 });
 
-test("an opened folder focuses a space already there on the same machine, else makes a new space with a shell", () => {
+test("opening a folder ignores stale app and launch folders, later tabs, and other machines", async () => {
+  const requested = "/Users/me/.dotfiles/repos/public";
   const spaces = [
-    { id: "remote", machine: "box", active: true, folder: "/srv/code", tabs: [{ id: "t1" }] },
-    { id: "local", machine: null, active: true, folder: "/Users/me/code", tabs: [{ id: "t2" }] },
-    { id: "via-pane", machine: "box", active: false, folder: "/srv", tabs: [{ id: "t3" }] },
+    { id: "local", machine: null, active: true, folder: requested, tabs: [{ id: "first" }, { id: "later", active: true }] },
+    { id: "remote", machine: "box", folder: requested, tabs: [{ id: "box/first" }] },
   ];
   const panes = [
-    { terminal: "t2", tab: "t2", cwd: "/Users/me/code" },
-    { terminal: "box/t9", tab: "t3", cwd: "/srv/other" },
+    { terminal: "t1", tab: "first", cwd: requested },
+    { terminal: "t2", tab: "later", cwd: requested },
+    { terminal: "box/t1", tab: "box/first", cwd: requested },
+    { terminal: "box/t2", tab: "first", cwd: requested },
+    { terminal: null, tab: "first" },
   ];
-  assert.equal(findOpenSpace(spaces, panes, "/Users/me/code", null).id, "local");
-  assert.equal(findOpenSpace(spaces, panes, "/srv/code", "box").id, "remote");
-  assert.equal(findOpenSpace(spaces, panes, "/srv/other", "box").id, "via-pane");
-  // The same path on another machine is another place.
-  assert.equal(findOpenSpace(spaces, panes, "/Users/me/code", "box"), null);
-  assert.equal(findOpenSpace(spaces, panes, "/srv/code", null), null);
-  assert.deepEqual(openFolderAction(spaces, panes, "/Users/me/code", null), ["space.select", { id: "local" }]);
-  assert.deepEqual(openFolderAction(spaces, panes, "/Users/me/new", null), ["space.new", { folder: "/Users/me/new", machine: "" }]);
-  assert.deepEqual(openFolderAction(spaces, panes, "/srv/new", "box"), ["space.new", { folder: "/srv/new", machine: "box" }]);
-  // A space whose own folder matches wins over one only holding a pane that cd'd there.
-  const more = [
-    { id: "cwd-space", machine: null, active: true, folder: "/Users/me/elsewhere", tabs: [{ id: "t9" }] },
-    { id: "folder-space", machine: null, active: false, folder: "/Users/me/code", tabs: [] },
+  const asks = [];
+  const core = coreAnswers({
+    t1: { cwd: requested, foreground: { cwd: "/Users/me/codebase/herdr-plugins" } },
+    t2: { foreground: { cwd: requested } },
+    "box/t1": { foreground: { cwd: requested } },
+    "box/t2": { foreground: { cwd: requested } },
+  }, asks);
+  assert.deepEqual(await openFolderAction(spaces, panes, core, requested), ["space.new", { folder: requested, machine: "" }]);
+  assert.deepEqual(asks, [["get", "--json", "t1"]]);
+  assert.deepEqual(await openFolderAction(spaces, panes, core, requested, "box"), ["tab.select", { id: "box/first" }]);
+  assert.deepEqual(asks[1], ["get", "--json", "box/t1"]);
+});
+
+test("opening a folder selects the first tab with an exact live cwd, preferring the active space", async () => {
+  const requested = "C:\\Users\\me\\code";
+  const spaces = [
+    { machine: "box", tabs: [{ id: "box/other" }] },
+    { machine: "box", active: true, folder: "C:\\older", tabs: [{ id: "box/first" }, { id: "box/later", active: true }] },
   ];
-  assert.equal(findOpenSpace(more, [{ terminal: "t9", tab: "t9", cwd: "/Users/me/code" }], "/Users/me/code", null).id, "folder-space");
-  // A space's folder is only where its new terminals start: when every live terminal it has moved elsewhere, the
-  // stale folder must not focus that space (the herdr-plugins space left at ~/.dotfiles/repos/public while its one
-  // terminal lives in ~/codebase/herdr-plugins).
-  const stale = [{ id: "moved", machine: null, active: true, folder: "/Users/me/public", tabs: [{ id: "t4" }] }];
-  assert.equal(findOpenSpace(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/plugins" }], "/Users/me/public", null), null);
-  assert.deepEqual(openFolderAction(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/plugins" }], "/Users/me/public", null),
-    ["space.new", { folder: "/Users/me/public", machine: "" }]);
-  // A sibling sharing a name prefix is outside the folder; a descendant is inside, so the folder still names it.
-  assert.equal(findOpenSpace(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/public-old" }], "/Users/me/public", null), null);
-  assert.equal(findOpenSpace(stale, [{ terminal: "t4", tab: "t4", cwd: "/Users/me/public/sub" }], "/Users/me/public", null).id, "moved");
-  // A pane at the folder still matches the space even when another pane in it (in another tab, or reporting no
-  // folder at all) is elsewhere.
-  const twoTabs = [{ id: "two", machine: null, active: true, folder: "/Users/me/public", tabs: [{ id: "t4" }, { id: "t7" }] }];
-  assert.equal(findOpenSpace(twoTabs, [
-    { terminal: "t4", tab: "t4", cwd: "/Users/me/public" },
-    { terminal: "t5", tab: "t7", cwd: "/tmp/elsewhere" },
-  ], "/Users/me/public", null).id, "two");
-  assert.equal(findOpenSpace(twoTabs, [
-    { terminal: "t4", tab: "t4", cwd: null },
-    { terminal: "t5", tab: "t7", cwd: "/Users/me/public/sub" },
-  ], "/Users/me/public", null).id, "two");
-  // A pane on another machine does not make the space moved away.
-  assert.equal(findOpenSpace(stale, [{ terminal: "box/t5", tab: "t4", cwd: "/srv/elsewhere" }], "/Users/me/public", null).id, "moved");
-  // A space with no live pane folder (a mod pane or no pane yet) still matches by its folder.
-  assert.equal(findOpenSpace([{ id: "mods", machine: null, active: true, folder: "/Users/me/public", tabs: [{ id: "t6" }] }], [], "/Users/me/public", null).id, "mods");
-  assert.equal(isWithin("C:\\Users\\me\\code\\sub", "C:\\Users\\me\\code"), true);
-  assert.equal(isWithin("C:\\Users\\me\\code-old", "C:\\Users\\me\\code"), false);
-  assert.equal(isWithin("C:\\Users\\me\\code", "c:/Users/me/code"), true);
-  // A literal backslash name and a path with only `/` separators are different folders on POSIX.
-  const odd = [
-    { id: "plain", machine: null, active: true, folder: "/tmp/foo", tabs: [] },
-    { id: "slash", machine: null, active: true, folder: "/tmp/foo\\", tabs: [] },
+  const panes = [
+    { terminal: "box/t1", tab: "box/other" },
+    { terminal: "box/t2", tab: "box/first" },
+    { terminal: "box/t3", tab: "box/first" },
+    { terminal: "box/t4", tab: "box/later" },
   ];
-  assert.equal(findOpenSpace(odd, [], "/tmp/foo\\", null).id, "slash");
-  assert.equal(findOpenSpace(odd, [], "/tmp/foo", null).id, "plain");
-  // An existing space must be on the target machine and at the selected folder, not merely share its name.
-  const named = [
-    { id: "same-name-local", machine: null, name: "code", active: true, folder: "/Users/me/other", tabs: [] },
-    { id: "same-name-remote", machine: "other", name: "code", active: true, folder: "/Users/me/code", tabs: [] },
-    { id: "box-code", machine: "box", name: "code", active: false, folder: "/Users/me/code", tabs: [] },
-  ];
-  assert.equal(findOpenSpace(named, [], "/Users/me/code", null), null);
-  assert.deepEqual(openFolderAction(named, [], "/Users/me/code", null), ["space.new", { folder: "/Users/me/code", machine: "" }]);
-  assert.equal(findOpenSpace(named, [], "/Users/me/code", "box").id, "box-code");
-  // A pane on another machine cannot lend its live folder to a space on the target machine.
-  const remoteOnly = [{ id: "remote-space", machine: "box", name: "code", folder: "/srv/base", tabs: [{ id: "t1" }] }];
-  assert.equal(findOpenSpace(remoteOnly, [{ terminal: "t1", tab: "t1", cwd: "/srv/code" }], "/srv/code", "box"), null);
-  assert.equal(findOpenSpace(remoteOnly, [{ terminal: "box/t1", tab: "t1", cwd: "/srv/code" }], "/srv/code", "box").id, "remote-space");
-  // A relative start with "." resolves before matching an existing space, so it focuses it instead of duplicating it.
-  const home = "/home/me";
-  assert.equal(startPath("./codebase", home), "/home/me/./codebase");
-  const start = expandStart("./codebase", home);
-  const existing = [{ id: "codebase", machine: null, active: false, folder: "/home/me/codebase", tabs: [] }];
-  assert.equal(start, "/home/me/codebase");
-  assert.deepEqual(openFolderAction(existing, [], start, null), ["space.select", { id: "codebase" }]);
-  // A "../" start resolves to the real parent, so Backspace goes to its parent and never back down into home.
-  const above = expandStart("../codebase", home);
-  assert.equal(above, "/home/codebase");
-  assert.equal(parentFolder(above), "/home");
-  assert.deepEqual(backspaceAction({ folder: above, query: "" }), { kind: "parent", folder: "/home" });
+  const core = coreAnswers({
+    "box/t1": { foreground: { cwd: requested } },
+    "box/t2": { foreground: { cwd: `${requested}\\sub` } },
+    "box/t3": { cwd: "C:\\older", foreground: { cwd: "c:/Users/me/code" } },
+    "box/t4": { foreground: { cwd: requested } },
+  });
+  assert.deepEqual(await openFolderAction(spaces, panes, core, requested, "box"), ["tab.select", { id: "box/first" }]);
+});
+
+test("missing or finished core terminals cannot match their launch folder or last cwd", async () => {
+  const folder = "/tmp/foo\\";
+  const spaces = [{ folder, tabs: [{ id: "tab" }] }];
+  const panes = ["t1", "t2", "t3", "t4"].map((terminal) => ({ terminal, tab: "tab", cwd: folder }));
+  const core = coreAnswers({
+    t1: { cwd: folder, foreground: null },
+    t2: { state: "finished", foreground: { cwd: folder } },
+    t3: { foreground: { cwd: "/tmp/foo" } },
+  });
+  assert.deepEqual(await openFolderAction(spaces, panes, core, folder), ["space.new", { folder, machine: "" }]);
+});
+
+test("changing input during the core lookup cancels the open action", async () => {
+  let reply;
+  let current = true;
+  const core = () => new Promise((resolve) => { reply = resolve; });
+  const action = openFolderAction([{ tabs: [{ id: "tab" }] }], [{ terminal: "t1", tab: "tab" }],
+    core, "/tmp/work", null, null, () => current);
+  current = false;
+  reply({ code: 0, stdout: JSON.stringify({ state: "live", foreground: { cwd: "/tmp/work" } }) });
+  assert.equal(await action, null);
 });
 
 test("the popup's Enter and Backspace transitions use the actual input value", () => {

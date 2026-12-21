@@ -30,7 +30,7 @@ function makePicker({ machine = null, home = "/home/me", hostDirs, startOn, swit
     machineGroups: machineGroups ?? (() => ({ machines: [], unavailable: [] })),
     refreshMachines,
     notify: (note) => notes.push(note),
-    open: open ?? ((...args) => opened.push(args)),
+    open: open ?? ((folder, machine, spelling) => opened.push([folder, machine, spelling])),
     focus: () => {},
     scrollTop: () => {},
     setInput: (value) => inputs.push(value),
