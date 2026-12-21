@@ -445,12 +445,14 @@ export default class Tasks extends View {
           run("terminal.kill", { terminal });
           return;
         }
+        if (step) closeOverlay(current.overlay);
         const inbox = { terminal, machine };
-        openOverlay({ kind: "window", key: "cc-inbox", width: 0.82, height: 0.82, layout: { type: "column", children: [
+        // Herdr focuses the first terminal in a dialog layout, but not in a floating window.
+        const overlay = openOverlay({ kind: "dialog", modal: true, width: 0.82, height: 0.82, layout: { type: "column", children: [
           { type: "block", size: { px: 36 }, content: { mod: "cc-tasks", props: { inbox } } },
           { type: "block", content: { terminal } },
         ] } });
-        this.peek = inbox;
+        this.peek = { ...inbox, overlay };
       } finally {
         this.openingInbox = false;
         cx.notify();
