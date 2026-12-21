@@ -27,6 +27,12 @@ export function inboxSummary(rows) {
   return { total: known ? total : null, partial, tip: lines.join("\n") };
 }
 
+export function inboxButtonDot(rows, sidebarShown) {
+  if (sidebarShown || !rows?.length) return null;
+  const summary = inboxSummary(rows);
+  return summary.total > 0 ? summary : null;
+}
+
 // Only try machines with work when there is work. A host may have the CLI but not the TUI.
 export async function startInbox(hc, targets) {
   const failed = [];

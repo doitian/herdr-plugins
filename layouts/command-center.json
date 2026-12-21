@@ -363,7 +363,7 @@
               "id": "tasks-button",
               "type": "block",
               "size": {
-                "px": 88
+                "px": 102
               },
               "window_drag": true,
               "content": {

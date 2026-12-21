@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InboxSync } from "../mods/cc-sync/inbox.js";
-import { inboxSummary, inboxTargets, startInbox } from "../mods/cc-tasks/inbox.js";
+import { inboxButtonDot, inboxSummary, inboxTargets, startInbox } from "../mods/cc-tasks/inbox.js";
 
 const minute = 60_000;
 const ready = (name) => ({ name, layout: "ready" });
@@ -195,4 +195,18 @@ test("cycle both ways past empty machines, including when the current inbox drai
   const peek = await startInbox(hc, inboxTargets(rows));
   assert.equal(peek.terminal, "b/t7");
   assert.match(peek.failed[0], /This computer/);
+});
+
+test("collapsed Tasks button shows the inbox dot only when pending messages exist", () => {
+  const pending = [{ machine: null, count: 0, stale: false }, { machine: "desk", count: 2, stale: false }];
+  assert.equal(inboxButtonDot(pending, true), null);
+  assert.equal(inboxButtonDot(undefined, false), null);
+  assert.equal(inboxButtonDot([], false), null);
+  assert.equal(inboxButtonDot([{ machine: null, count: null, stale: true }], false), null);
+  assert.equal(inboxButtonDot([{ machine: null, count: 0, stale: false }], false), null);
+  assert.deepEqual(inboxButtonDot(pending, false), {
+    total: 2,
+    partial: false,
+    tip: "This computer: 0 pending\ndesk: 2 pending",
+  });
 });

@@ -116,8 +116,10 @@ a summary of its agent's work.
     Only an http(s) URL is a link: a relative path, an anchor and `mailto:` are left alone. Inline code, code
     fences, indented code blocks and images are not read, nor is a bare URL that runs to the end of a description
     cc-sync cut at 600 characters — that URL was cut too. Shown only while there is a row.
-- **Tasks button**, an 88 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
-  (28 px tall, 14 px icon, `selected` while the column shows). Where Herdr draws the window's buttons (Windows,
+- **Tasks button**, a 102 px block at the end of the tab row, drawn like `sheet-tabs`' Files and Changes buttons
+  (28 px tall, 14 px icon, `selected` while the column shows; while the column is hidden and `cc.inbox` has at least
+  one pending message, a `blocked` 8 px dot sits at the end of the button with the inbox breakdown in its tooltip).
+  Where Herdr draws the window's buttons (Windows,
   Linux), install.mjs makes the block wider, gives it props `{ captions: true }` and swaps the tab bar for
   `cc-sheet-tabs`, a copy of `sheet-tabs` whose `window()` reports no buttons; the block then draws minimize,
   maximize and close after Tasks, as `sheet-tabs` would (`mods/tabs/win-*.svg`).

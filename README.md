@@ -334,7 +334,9 @@ PRs from a branch named after it, unless it was closed without merging. Each sho
 Merged, checks, and review state.
 
 The **Inbox** bar stays at the bottom of both views. Its dot lights up when messages are pending on this computer
-or a connected Herdr machine. Hover for the breakdown; **Partial** means a machine couldn't be read or is still
+or a connected Herdr machine; when the Tasks sidebar is collapsed and at least one message is pending, the same dot
+appears at the end of the **Tasks** button in the toolbar. Hover for the breakdown; **Partial** means a machine
+couldn't be read or is still
 being checked. Machines without `hc-inbox-cli` are skipped. If none has it, the bar stays hidden. After installing
 the CLI, reconnect that machine or reload Command Center. Each inbox needs a running server and a CLI with
 `count --status pending`.

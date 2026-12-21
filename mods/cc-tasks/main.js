@@ -16,7 +16,7 @@ import { manualStages, unlabelled, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, sh
 import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, canLog, noLogReason, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
-import { inboxName, inboxSummary, inboxTargets, startInbox } from "./inbox.js";
+import { inboxButtonDot, inboxName, inboxSummary, inboxTargets, startInbox } from "./inbox.js";
 import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
@@ -1625,6 +1625,7 @@ export default class Tasks extends View {
   // { captions: true } here, so they come after Tasks, drawn as sheet-tabs draws them.
   button(t) {
     const column = findNode(layout(), "tasks"), on = Boolean(column) && !column.hidden;
+    const inbox = inboxButtonDot(shared("cc.inbox"), on);
     const w = appWindow(), windows = w?.platform === "windows";
     const stop = (_e, cx) => cx.stop_propagation();
     const caption = (id, icon, label, command) => div().id(id).size(windows ? 28 : 22).flex_none().flex().items_center().justify_center()
@@ -1635,8 +1636,10 @@ export default class Tasks extends View {
       .child(h_flex().h(35).items_center()
         .child(h_flex().id("cc-tasks-toggle").h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5)
           .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+          .when(Boolean(inbox), (el) => el.tooltip(`Inbox: ${inbox.total} pending\n${inbox.tip}`))
           .on_mouse_down("left", stop).on_click(click((_e, cx) => cycleTasks(cx)))
-          .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks"))
+          .child(svg("mods/cc-tasks/tasks.svg").size(14)).child("Tasks")
+          .when(Boolean(inbox), (el) => el.child(div().size(8).flex_none().rounded(4).bg(t.blocked))))
         .when(Boolean(props()?.captions && w?.buttons), (el) => el.child(h_flex().ml(16).gap(8).flex_none()
           .child(caption("cc-minimize", "min", "Minimize", "window.minimize"))
           .child(caption("cc-maximize", w.maximized ? "restore" : "max", w.maximized ? "Restore" : "Maximize", "window.maximize"))
