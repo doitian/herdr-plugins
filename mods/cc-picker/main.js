@@ -2,18 +2,19 @@
 // its name, its folder, its branch, its space or machine, its agents — instead of one exact substring, and picks the
 // best match first. It lists and does what Herdr's picker lists and does: a row per tab under the space it is in, busy
 // spaces first, quiet ones folded under "earlier", new tab and new space here or on a connected machine, ↑ ↓ (and, as in
-// vim, ctrl+j and ctrl+k) and Enter, ctrl+d closes the tab, ctrl+p and ctrl+n step through the last ten searches, Esc
+// vim, ctrl+j and ctrl+k) and Enter, ctrl+d asks to close the terminal, ctrl+p and ctrl+n step through the searches, Esc
 // leaves. install.mjs binds the picker's key to it (⌘P, Ctrl+Shift+K on Windows and Linux) and keeps Herdr's own picker
 // on a fallback (⌘⌥P, Alt+Shift+P there).
 //
 // The rows and the matching are rows.js and fuzzy.js, the searches it remembers history.js; this file draws them.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, terminals, panes, run, hc, settings, theme, props, closeOverlay, shared, setShared, notify, appHome, readTextFile, writeTextFile } from "herdr";
+import { v_flex, h_flex, Button, Checkbox, InputState, Input } from "gpui-base";
+import { agents, spaces, terminals, panes, run, exec, hc, settings, theme, props, openOverlay, closeOverlay, shared, setShared, notify, appHome, readTextFile, writeTextFile } from "herdr";
 import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
 import { guarded } from "./errors.js";
+import { CLEANUP_LABELS, cleanupOptions, closeAndClean, stepCleanupOption } from "./close-terminal.js";
 
 // The width the list has in the popup `mod.json` describes (640), less the picker's own padding (18 a side): what the
 // columns are worked out from until the first frame has been laid out.
@@ -21,6 +22,11 @@ import { guarded } from "./errors.js";
 const { click, spawn } = guarded({ mod: "cc-picker", notify, appHome, readText: readTextFile, writeText: writeTextFile });
 
 const LIST_WIDTH = 640 - 36;
+
+const CLOSE_CONTEXT = "cc-picker-confirm";
+const CLOSE_SUBMIT = "cc-picker_close_submit";
+const CLEANUP_NEXT = "cc-picker_cleanup_next";
+const CLEANUP_PREV = "cc-picker_cleanup_prev";
 
 // Herdr's picker colours a space's avatar from the theme's mark colours; the same four lines keep both switchers
 // agreeing on which space has which, since the value lives in shared "space.colors".
@@ -54,6 +60,12 @@ function spaceAvatar(name) {
 
 export default class Picker extends View {
   init(_props, cx) {
+    this.handle = cx.focus_handle();
+    const closeTerminal = props()?.closeTerminal;
+    if (closeTerminal) {
+      this.initConfirmation(closeTerminal, cx);
+      return;
+    }
     this.query = "";
     this.showEarlier = false;
     this.machines = [];
@@ -83,8 +95,7 @@ export default class Picker extends View {
     });
     this.input.on("submit", (_e, cx) => this.go(this.at, cx));
     this.input.focus();
-    cx.timer.after(600, () => this.input.focus());
-    this.handle = cx.focus_handle();
+    this.focusInput = cx.timer.after(600, () => this.input.focus());
     // The machines to offer "new space on …" for, as Herdr's picker asks hc for them.
     spawn(cx, async (cx) => {
       try {
@@ -97,6 +108,136 @@ export default class Picker extends View {
 
   close() {
     closeOverlay(props().overlay);
+  }
+
+  askToClose(row) {
+    if (!row?.terminal) return;
+    const pane = panes().find((p) => p.terminal === row.terminal && p.tab === row.tab.id);
+    if (!pane) return;
+    const target = { pane: pane.pane, tab: pane.tab, terminal: pane.terminal, cwd: pane.cwd, machine: row.space.machine };
+    this.focusInput.cancel();
+    openOverlay({ mod: "cc-picker", kind: "dialog", modal: true, width: 540, props: {
+      closeTerminal: { target, name: row.tab.name, picker: props().overlay },
+    } });
+  }
+
+  initConfirmation({ target, name, picker }, cx) {
+    const confirmation = this.confirmation = { target, name, picker, options: null, selected: [], at: -1, closing: false, problem: null };
+    cx.bind_keys([
+      { keystroke: "enter", action: CLOSE_SUBMIT, context: CLOSE_CONTEXT },
+      { keystroke: "tab", action: CLEANUP_NEXT, context: CLOSE_CONTEXT },
+      { keystroke: "shift-tab", action: CLEANUP_PREV, context: CLOSE_CONTEXT },
+    ]);
+    this.handle.focus();
+    spawn(cx, async (cx) => {
+      try {
+        confirmation.options = await cleanupOptions(exec, target);
+      } catch {
+        confirmation.options = [];
+        confirmation.problem = "Could not look up Git cleanup options.";
+      }
+      confirmation.at = stepCleanupOption(confirmation.options, -1, 1);
+      cx.notify();
+    });
+  }
+
+  confirmClose(cx) {
+    const confirmation = this.confirmation;
+    if (confirmation.closing) return;
+    confirmation.closing = true;
+    const { target, selected, picker } = confirmation;
+    const dialog = props().overlay;
+    cx.notify();
+    // Keep the modal alive while awaiting closure and cleanup; its script tasks die with the overlay.
+    spawn(cx, async (cx) => {
+      let failures;
+      try {
+        failures = await closeAndClean(target, selected, {
+          closePane: (pane) => {
+            const inTab = panes().filter((p) => p.tab === target.tab);
+            if (!inTab.some((p) => p.pane === pane && p.terminal === target.terminal)) return;
+            // Closing a tab's only pane goes through Herdr's tab confirmation. The user already confirmed here.
+            if (inTab.length === 1) run("tab.close", { id: target.tab, confirmed: true });
+            else run("pane.close", { pane });
+          },
+          isClosed: ({ pane, terminal }) => !panes().some((p) => p.pane === pane && p.terminal === terminal)
+            && !terminals().some((t) => t.address === terminal && t.state === "live"),
+          sleep: (ms) => cx.sleep(ms),
+          exec,
+        });
+      } catch (error) {
+        notify({ title: "Could not close terminal", body: error.message, level: "error" });
+        closeOverlay(dialog);
+        return;
+      }
+      closeOverlay(dialog);
+      closeOverlay(picker);
+      if (failures.length) notify({ title: "Terminal closed, but Git cleanup failed", body: failures.join("\n"), level: "error" });
+    });
+  }
+
+  renderConfirmation(t) {
+    const confirmation = this.confirmation;
+    const { target, name, options, selected, at, closing, problem } = confirmation;
+    const move = (by, cx) => {
+      if (confirmation.closing) return;
+      confirmation.at = stepCleanupOption(options, confirmation.at, by);
+      cx.notify();
+    };
+    const select = (i, checked, cx) => {
+      if (confirmation.closing || !options?.[i]) return;
+      confirmation.at = i;
+      selected[i] = checked ? options[i] : null;
+      cx.notify();
+    };
+    return v_flex().id("cc-picker-confirm").track_focus(this.handle).key_context(CLOSE_CONTEXT)
+      .w_full().p(18).gap(10).bg(t.popover).text_size(13)
+      .on_action(CLOSE_SUBMIT, (_e, cx) => { cx.stop_propagation(); this.confirmClose(cx); })
+      .on_action(CLEANUP_NEXT, (_e, cx) => { cx.stop_propagation(); move(1, cx); })
+      .on_action(CLEANUP_PREV, (_e, cx) => { cx.stop_propagation(); move(-1, cx); })
+      .on_key_down((e, cx) => {
+        if (e.modifiers.control || e.modifiers.alt || e.modifiers.platform || e.modifiers.shift) return;
+        if (!["escape", "up", "down", "space", "1", "2", "3"].includes(e.key)) return;
+        cx.stop_propagation();
+        if (confirmation.closing) return;
+        if (e.key === "up" || e.key === "down") move(e.key === "up" ? -1 : 1, cx);
+        else if (!e.is_held) {
+          if (e.key === "escape") this.close();
+          else {
+            const i = e.key === "space" ? confirmation.at : Number(e.key) - 1;
+            select(i, !selected[i], cx);
+          }
+        }
+      })
+      .child(div().text_size(15).font_semibold().text_color(t.foreground).child("Close terminal?"))
+      .child(div().truncate().text_color(t.dim).child(`${name} · ${target.terminal}`))
+      .child(div().text_color(t.muted).child(closing ? "Closing terminal and applying selected cleanup…" :
+        problem ?? (options ? "Optional cleanup after closing" : "Checking Git cleanup options…")))
+      .children(CLEANUP_LABELS.map((label, i) => {
+        const option = options?.[i];
+        const checked = Boolean(selected[i]);
+        return Checkbox.new(`cc-picker-cleanup-${i}`).checked(checked).disabled(closing || !option).tab_stop(false)
+          .w_full().px(6).py(3).rounded(5).text_color(option ? t.foreground : t.dim)
+          .when(!closing && i === at, (el) => el.bg(t.selected))
+          .when(!closing && Boolean(option), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+          .on_change(click((value, cx) => { this.handle.focus(); select(i, value, cx); }))
+          .child(h_flex().gap(8).items_center()
+            .child(div().size(15).flex_none().rounded(3).border_1().border_color(checked ? t.accent : t.border)
+              .text_center().text_size(11).text_color(t.accent).child(checked ? "✓" : ""))
+            .child(div().flex_none().child(label))
+            .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+              .when(Boolean(option), (el) => el.tooltip(option.target)).child(option?.target ?? ""))
+            .child(div().flex_none().text_size(11).text_color(t.dim).child(option ? String(i + 1) : "")));
+      }))
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().text_size(11).text_color(t.dim)
+          .child(options?.some(Boolean) ? "↑↓ / Tab move · Space toggle" : ""))
+        .child(Button.new("cc-picker-close-cancel").disabled(closing).tab_stop(false).px(10).py(5).rounded(5)
+          .text_color(t.muted).hover((s) => s.bg(t.hover))
+          .on_click(click(() => { if (!confirmation.closing) this.close(); })).child("Cancel"))
+        .child(Button.new("cc-picker-close-confirm").disabled(closing).tab_stop(false).px(10).py(5).rounded(5)
+          .border_1().border_color(t.blocked).text_color(t.blocked).hover((s) => s.bg(t.hover))
+          .on_click(click((_e, cx) => this.confirmClose(cx))).child("Close terminal ↵")));
   }
 
   copyTerminal(terminal, cx) {
@@ -244,6 +385,7 @@ export default class Picker extends View {
 
   render() {
     const t = theme();
+    if (this.confirmation) return this.renderConfirmation(t);
     const { rows, matched, hasMachine } = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are, and on the best match once something is typed.
@@ -277,9 +419,16 @@ export default class Picker extends View {
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
-        if (k === "y" && e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.platform && place?.terminal) {
-          cx.stop_propagation();
-          return this.copyTerminal(place.terminal, cx);
+        if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && !e.modifiers.platform) {
+          if (k === "y" && place?.terminal) {
+            cx.stop_propagation();
+            return this.copyTerminal(place.terminal, cx);
+          }
+          if (k === "d") {
+            cx.stop_propagation();
+            if (!e.is_held && place?.terminal) this.askToClose(sel);
+            return;
+          }
         }
         // Herdr binds neither key, and the box's own keys don't either, so both are the history's while the picker is
         // open — and they only ever move the query: ↑ ↓, ctrl+j and ctrl+k are the selection's.
@@ -294,13 +443,8 @@ export default class Picker extends View {
         // the row they land on in the window exactly as the wheel does. Nothing else answers to the two letter keys in
         // Herdr or in the box this Herdr ships, so they are the picker's while it is open; Enter is still the box's.
         const by = selectionStep(e);
-        if (by) this.at = moveSelection({ at: this.at, length: pickable.length, by });
-        else if (k === "d" && e.modifiers.control) {
-          if (sel?.kind === "ctx") {
-            this.close();
-            run("tab.close", { id: sel.tab.id });
-          }
-        } else return;
+        if (!by) return;
+        this.at = moveSelection({ at: this.at, length: pickable.length, by });
         cx.stop_propagation();
         cx.notify();
       })

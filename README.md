@@ -168,9 +168,13 @@ A space on another computer says which one in its heading (`platform on d7l`), a
 machine too. The fixed line under the search box shows the selected tab's space and terminal ID. Click the ID or
 press Ctrl+Y to copy it without leaving the picker. Remote IDs include the machine (`d7l/t42`). For a split tab,
 the picker uses the focused terminal, or the first terminal if none has focus.
-↑ ↓ and ctrl+j ctrl+k move, Enter goes to the tab, ctrl+d closes it, ctrl+p and ctrl+n walk the searches, `earlier`
-unfolds, Esc leaves, the wheel scrolls. The commands behind the rows are the ones Herdr's picker runs: `tab.select`,
-`tab.close`, `tab.new` and `space.new`.
+↑ ↓ and Ctrl+J/Ctrl+K move, Enter goes to the tab, Ctrl+P/Ctrl+N walk the searches, `earlier` unfolds, Esc leaves, and
+the wheel scrolls. Ctrl+D asks before closing only the selected terminal, not its sibling splits. The confirmation
+offers three unchecked options: delete the linked worktree, delete the local branch, and delete its tracked remote
+branch. Move between available options with ↑/↓ or Tab/Shift+Tab and toggle with Space, or press 1, 2, or 3 directly.
+Enter confirms and submits in one step, just like **Close terminal**. Esc returns to the picker without closing
+anything. Cleanup runs after the terminal closes, in the order shown. Git can refuse to
+remove a dirty worktree or delete a branch that is still checked out or unmerged.
 
 A row is drawn in fixed columns — the status mark, the name, the status word, the space/path and who is in the tab —
 and only the name is flexible (`rowColumns` in `mods/cc-picker/rows.js`). The widths are what make every row's columns
@@ -218,8 +222,8 @@ whichever moved the selection, the render scrolls it into view the way the wheel
 letters never disagree about where you are.
 
 They work while the box has the keyboard, which is where your fingers are: they are the picker's own key handler's, the
-one that already takes Esc, ctrl+d and ctrl+p/ctrl+n from the box under it. Neither key does anything else here: Herdr's
-keymap binds neither, this mod binds neither (ctrl+d closes the tab, ctrl+p and ctrl+n are the searches'), and neither
+one that already takes Esc, Ctrl+D and Ctrl+P/Ctrl+N from the box under it. Neither key does anything else here: Herdr's
+keymap binds neither, this mod binds neither, and neither
 does the box in Herdr 0.1.21 (`gpui-base` 0.11), which binds neither ctrl+j nor ctrl+k and skips every ctrl key before
 its own text path. Should a Herdr update bring one, the box would take ctrl+k before the picker saw it: GPUI runs a bound
 action first and the key stops at the box unless that action hands it on, which kill-to-end-of-line (Ctrl+K in readline,
@@ -246,8 +250,8 @@ Tab is deliberately not a key here. Peeking the selected tab's terminal before g
 reaches the program in a terminal the person only meant to look at, and Esc then closes the peek instead of leaving
 (a mod cannot bind Esc there, and cannot name that overlay to close it alone). A read-only preview drawn inside the
 popup has none of those faults, but it is a screen of text rather than the terminal, and a peek of that kind is not what
-this picker is for. So Tab stays unbound: type, ↑ ↓ (or ctrl+j ctrl+k), Enter to go, ctrl+d to close a tab, ctrl+p and
-ctrl+n for the last searches, Esc to leave.
+this picker is for. So Tab stays unbound in the search: type, ↑ ↓ (or Ctrl+J/Ctrl+K), Enter to go, Ctrl+D to ask to
+close the selected terminal, Ctrl+P/Ctrl+N for the last searches, Esc to leave.
 
 A mod can't bind a key, so `node install.mjs` writes it into `~/.config/herdr-app/keys.json`: `cmd-p` opens
 `mod.open:cc-picker` on macOS and `ctrl-shift-k` on Windows and Linux (there `cmd-p` is the Windows key's, which Windows
