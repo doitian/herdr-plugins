@@ -163,11 +163,10 @@ a summary of its agent's work.
   it: AGENT (the agents installed on that host, less the new-tab menu's apps and a program retired from the menus, so an
   installed tuicr is not offered; a shell alone when retirement took the host's last one, never a command that host says
   it hasn't got, and this computer's list when the host had none of its own to begin with), then Shell as the last row;
-  Claude Code has no mode control, it always starts in Auto
-  mode), for any agent with a row in `cc-sync/effort.js`, an Effort seg of Default | Low | Medium | High | XHigh | Max
-  (Default is no flag at all, and every Start opens there: only a level picked in this dialog is passed, never one
-  remembered); a Model field and under it a chip per model settings' `models` lists for that agent (`fable`, `opus`,
-  `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it, drawn as the task
+  Claude Code has no mode control; it always starts in Auto mode. The Model field accepts `:high` for the agent's
+  default model at high effort, or a suffix such as `opus:high` for a specific model and effort. Supported levels
+  appear under the field, and effort is not remembered. A chip appears per model settings' `models` lists for that
+  agent (`fable`, `opus`, `sonnet`, `haiku` for Claude Code by default); the FIRST MESSAGE heading with two pills beside it, drawn as the task
   list's filters are, both on when the step opens and shown while the box is empty or once the answer names their part —
   `PR` keeps the tail's PR sentence in the message or drops it, `Ticket` the ticket (the line on where it was read from,
   then the title, description and comments in tags); then a 240 px box holding the whole first message, in Linear's
@@ -541,8 +540,8 @@ a summary of its agent's work.
   OpenCode 2.4 `--prompt <message>` with a model only under `opencode mini`, and Claude Code's message after `--` (it is
   yours to edit, and one that starts with a dash mustn't turn into a flag), and `--permission-mode auto` before the
   rest: no dialog control sets it, and a job's `mode` field from when one did is ignored. An effort level is optional
-  and never remembered: Default passes no flag, and `cc-sync/effort.js` is the one table saying which agent has the control, which
-  flag carries it and how each level is named there — Claude Code `--effort low|medium|high|xhigh|max`, pi `--thinking`
+  and never remembered: no suffix passes no flag, and `cc-sync/effort.js` is the table of supported flags and
+  levels — Claude Code `--effort low|medium|high|xhigh|max`, pi `--thinking`
   with the same five, OpenCode none (its minimal interface has no effort or variant flag), and an agent with no row none
   either, rather than a guessed flag. Never clamp a level: one an agent doesn't name is not passed. Check `--help`
   before adding a row. A job's level comes from `jobEffort` (`agent-argv.js`), not from a field read straight off the
@@ -554,7 +553,7 @@ a summary of its agent's work.
 - Launcher shells differ by host: Unix `exec` closes the tab on quit; Windows' PowerShell has no exec, so the menu,
   Open notes and the settings file run `Invoke-Expression "& 'prog' …; exit $LASTEXITCODE"` instead. A mod may not
   import another's file, so each keeps its own `launch.js` (`test/launch.test.mjs` keeps them alike), and so does
-  `effort.js`: cc-sync's is the table the argv reads, and cc-start's copy drives the dialog's control
+  `effort.js`: cc-sync's is the table the argv reads, and cc-start's copy identifies the model field's effort suffixes
   (`test/effort.test.mjs` keeps them alike). A remote host's
   OS is asked once with `uname -s` (no answer: Unix; cc-tasks' Open notes leaves the argv bare there instead, see
   above). Worktree setup on a Windows host is PowerShell text, wrapped

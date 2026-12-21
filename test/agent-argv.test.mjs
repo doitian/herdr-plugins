@@ -1,6 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { modelSelection } from "../mods/cc-start/model.js";
 import { agentArgv, jobArgv, jobEffort } from "../mods/cc-sync/agent-argv.js";
 
 const claude = { key: "claude", run: ["claude"] };
@@ -72,6 +73,24 @@ test("a legacy job's level stays Claude Code's, as it was when it was queued", (
   assert.deepEqual(job({ agent: opencode, effort: "max" }), ["opencode", "--prompt", "Work on SOL-8"]);
   assert.deepEqual(job({ agent: { key: "future", run: ["future"] }, effort: "max" }),
     ["future", "Work on SOL-8"]);
+});
+
+test("an effort-only model input keeps the default model, and a suffix can accompany an explicit model", () => {
+  assert.deepEqual(job({ agent: pi, ...modelSelection("pi", ":high") }), ["pi", "--thinking", "high", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: pi, ...modelSelection("pi", " openai-codex/gpt-6.2-sol:high ") }),
+    ["pi", "--thinking", "high", "--model", "openai-codex/gpt-6.2-sol", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: claude, ...modelSelection("claude", ":max") }),
+    ["claude", "--permission-mode", "auto", "--effort", "max", "--", "Work on SOL-8"]);
+});
+
+test("only the final supported suffix is effort; other colons stay in the model ID", () => {
+  assert.deepEqual(job({ agent: pi, ...modelSelection("pi", "provider/model:v2:high") }),
+    ["pi", "--thinking", "high", "--model", "provider/model:v2", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: pi, ...modelSelection("pi", "provider/model:v2") }),
+    ["pi", "--model", "provider/model:v2", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: opencode, ...modelSelection("opencode", "provider/model:high") }),
+    ["opencode", "mini", "--model", "provider/model:high", "--prompt", "Work on SOL-8"]);
+  assert.deepEqual(job({ agent: pi, ...modelSelection("pi", " ") }), ["pi", "Work on SOL-8"]);
 });
 
 test("a level picked in the dialog reaches pi and Claude Code, and Default is no flag", () => {

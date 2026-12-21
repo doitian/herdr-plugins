@@ -11,6 +11,7 @@ import { addPr, addTicket, dropPr, dropTicket, hasPr, hasTicket } from "./parts.
 import { branchAnswer, branchEdited, branchName, branchProblem, keyLowercase, ownBranch, typedName } from "./branch.js";
 import { agentPlan, startAgent } from "./agents.js";
 import { effortLevels } from "./effort.js";
+import { modelSelection } from "./model.js";
 import { destinationRepo, effectiveRepo } from "./repos.js";
 import { guarded } from "./errors.js";
 
@@ -88,13 +89,11 @@ export default class Start extends View {
     // program retired from the menus, which starts it on the first agent here (agents.js).
     this.agents = [...FIRST_AGENTS];
     this.agent = startAgent(last.agent, this.agents[0].key);
-    // Never remembered, and never taken from the `last` record: the effort starts at Default, and only a level picked
-    // here reaches the job.
-    this.effort = "";
     // Start where you are: the space you are in, else the host you started on last.
     const active = spaces().find((s) => s.active);
     this.host = active ? active.machine ?? "" : typeof last.host === "string" ? last.host : "";
     this.models = saved("models", {});
+    this.modelDrafts = Object.create(null);
     // A Linear or Jira issue that isn't started yet moves to In Progress when the work starts; GitHub has no such move.
     this.move = (item.provider === "linear" || item.provider === "jira") && item.stateType !== "started";
     this.repo = null;
@@ -105,7 +104,7 @@ export default class Start extends View {
     this.filter = InputState.new({ placeholder: "Filter repos" });
     this.filter.on("change", (_e, cx) => { this.query = this.filter.value().trim().toLowerCase(); cx.notify(); });
     this.model = InputState.new({ placeholder: "the agent's default", value: this.models[this.agent] ?? "" });
-    this.model.on("change", (_e, cx) => { this.models[this.agent] = this.model.value().trim(); cx.notify(); });
+    this.model.on("change", (_e, cx) => cx.notify());
     // The branch Start makes, in a field of its own: it follows the item and settings while it still holds the name it
     // was given, and a name you type in it is the branch. An emptied field leaves it to them again. A fast agent's answer
     // goes in while the field still holds that name (see askBranch).
@@ -191,8 +190,10 @@ export default class Start extends View {
   }
 
   pick(agent) {
+    if (agent === this.agent) return;
+    this.modelDrafts[this.agent] = this.model.value();
     this.agent = agent;
-    this.model.set_value(this.models[agent] ?? "");
+    this.model.set_value(this.modelDrafts[agent] ?? this.models[agent] ?? "");
   }
 
   // The message is built where the tokens are (cc-sync): the dialog asks for it when step 2 opens and polls for the
@@ -379,15 +380,19 @@ export default class Start extends View {
     const jobs = shared("cc.start.jobs") ?? [];
     if (jobs.some((j) => `${j.item.provider}:${j.item.identifier}` === key))
       return notify({ title: `${label(item)} is already on its way`, level: "info", timeout: 4000 });
-    const agent = this.agents.find((a) => a.key === this.agent), model = (this.models[this.agent] ?? "").trim();
-    // Only a level this agent's row in effort.js can carry is passed, so a level picked for another one goes nowhere.
-    const effort = effortLevels(this.agent).some((e) => e.id === this.effort) ? this.effort : "";
+    const agent = this.agents.find((a) => a.key === this.agent);
+    const selection = modelSelection(this.agent, this.model.value());
+    // Remember models, not effort. An effort-only draft uses the default for this launch without replacing a saved model.
+    for (const [key, draft] of Object.entries(this.modelDrafts)) {
+      if (key === this.agent) continue;
+      const { model, effortPick } = modelSelection(key, draft);
+      if (model || !effortPick) this.models[key] = model;
+    }
+    if (selection.model || !selection.effortPick) this.models[this.agent] = selection.model;
     localStorage.setItem("last", JSON.stringify({ agent: this.agent, host: repo.machine ?? "" }));
     localStorage.setItem("models", JSON.stringify(this.models));
-    // `effortPick`: the level picked here, under a name of its own. The older `effort` field was written for every
-    // agent while only Claude Code's command used it, so a level left in one must not come back as an explicit choice.
     setShared("cc.start.jobs", [...jobs, { id: `${Date.now()}-${key}`, at: Date.now(), item, where: this.where, machine: repo.machine ?? null, repoRoot: repo.root, space: repo.space ?? null,
-      branch, name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, model, effortPick: effort, message: this.message.value().trim(),
+      branch, name: `${label(item)} ${shortTitle(item.title)}`, agent: agent?.run ? { key: agent.key, run: agent.run } : null, ...selection, message: this.message.value().trim(),
       // What the message carries: cc-sync composes it that way when the box has none to send.
       pr: this.wantPr, ticket: this.wantTicket,
       // The ask only while it is still being read, and the box is as it left it: a box you emptied, or a draft of the
@@ -428,7 +433,8 @@ export default class Start extends View {
     // on, and the destination is gone when that machine is no longer offered.
     const target = this.step === 2 ? destinationRepo(all, hosts, this.destination) : repo, gone = this.step === 2 && !target;
     const machine = this.step === 2 ? this.destination?.machine ?? "" : host;
-    const model = this.models[this.agent] ?? "", efforts = effortLevels(this.agent);
+    const efforts = effortLevels(this.agent);
+    const { model, effortPick } = modelSelection(this.agent, this.model.value());
     // Settings' `models` lists the ones you use, per agent, by its key ("claude") or its name here ("Claude Code").
     const agent = this.agents.find((a) => a.key === this.agent), listed = shared("cc.settings")?.models ?? MODELS;
     const names = [this.agent, agent?.name ?? ""].map((n) => n.toLowerCase());
@@ -519,22 +525,18 @@ export default class Start extends View {
         .when(this.step === 2, (el) => el
           .child(heading("AGENT"))
           .child(seg("agent", this.agents.map((a) => ({ id: a.key, label: a.name })), this.agent, (v) => this.pick(v)))
-          // Default is no flag at all, and an agent whose table row names no level gets no Effort seg.
-          .when(efforts.length > 0, (el) => el
-            .child(div().pt(8)).child(h_flex().gap(6).items_center()
-              .child(div().flex_none().text_size(12).text_color(t.muted).child("Effort"))
-              .child(seg("effort", [{ id: "default", label: "Default" }, ...efforts], this.effort || "default",
-                (v) => { this.effort = v === "default" ? "" : v; }).flex_1())))
           .when(this.agent !== "shell", (el) => el
             .child(h_flex().pt(8).gap(6).items_center()
               .child(div().flex_none().text_size(12).text_color(t.muted).child("Model"))
               .child(Input.new(this.model).flex_1().h(30).px(9).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
+            .when(efforts.length > 0, (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim)
+              .child(`Effort: :${efforts.join(", :")}. Use alone or append to a model.`)))
             .when(this.agent === "opencode" && Boolean(model), (el) => el.child(div().pt(6).text_size(11.5).text_color(t.dim)
               .child("OpenCode takes a model only in its minimal interface, so this starts `opencode mini`.")))
             .when(offered.length > 0, (el) => el.child(h_flex().pt(6).gap(6).flex_wrap()
               .children(offered.map((m, n) => div().id(`model-${n}`).flex_none().px(8).py(4).rounded(6).border_1().text_size(12).cursor_pointer()
                 .border_color(model === m ? t.accent : t.border).text_color(model === m ? t.accent : t.muted).hover((s) => s.bg(t.hover))
-                .on_click(click((_e, cx) => { this.models[this.agent] = model === m ? "" : m; this.model.set_value(this.models[this.agent]); cx.notify(); })).child(m))))))
+                .on_click(click((_e, cx) => { this.model.set_value(`${model === m ? "" : m}${effortPick ? `:${effortPick}` : ""}`); cx.notify(); })).child(m))))))
           // The heading, and beside it what the message carries as two pills drawn like the task list's filters: shown
           // while the box is empty (an empty box is composed from them at Start) and once the answer names their part; a
           // box you have written in hides the ones the answer hasn't named, since they could not change it. The ticket

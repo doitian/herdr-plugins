@@ -556,17 +556,14 @@ computer's own settings and state. The files never shrink: a choice for a task t
   (`mods/cc-start/agents.js`);
 - the model: typed, or one of the models listed for that agent in settings' `models` (Claude Code's `fable`,
   `opus`, `sonnet`, `haiku` unless you change them). It is passed as `--model`; empty means the agent's default.
-  The last one is remembered per agent. OpenCode takes a model only in its minimal interface, so with a model it
-  starts as `opencode mini --model …`;
+  The last one is remembered per agent. For Claude Code and pi, type `:high` to use the agent's default model at
+  high effort, or append the level to a model, as in `openai-codex/gpt-6.2-sol:high` for pi. Supported suffixes are
+  `:low`, `:medium`, `:high`, `:xhigh` and `:max`. Effort applies only to this launch; omit the suffix to keep the
+  agent's own effort setting. OpenCode takes a model only in its minimal interface, so with a model it starts as
+  `opencode mini --model …`;
 - for Claude Code, no mode to choose: it always starts in Auto mode (`--permission-mode auto`), as the agents with
   no mode control at all do. A job queued while the dialog still had its mode control starts in Auto mode too, whatever
   its `mode` says;
-- an effort level, for an agent that has one: Default, Low, Medium, High, XHigh or Max. It is optional and never
-  remembered — every Start opens at Default, and only a level picked in this dialog reaches the job. Default is no flag
-  at all, so the agent keeps its own level; a level is passed in that agent's own spelling, which
-  `mods/cc-sync/effort.js` is the one table for: Claude Code takes `--effort low|medium|high|xhigh|max`, pi
-  `--thinking low|medium|high|xhigh|max`, and OpenCode's minimal interface has no effort or variant flag, so it and
-  every agent no one has verified one for get no control and no flag;
 - the first message itself, in Linear's own prompt format: `Work on Linear issue SOL-8: <url>`, then what to do at the
   end, then the issue's title, description and comments in tags — last, so the ticket is the message's final paragraph.
   No branch: the worktree's branch is made before the agent starts. `cc-sync` reads the issue when the box appears, so
