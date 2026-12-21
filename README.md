@@ -888,8 +888,9 @@ row to see which spans came from it.
 Overlapping time on one ticket counts once, including time from other tickets that name it. Agents on different
 tickets in parallel each count it, so the heading also gives all of the window's activity without overlaps.
 
-A Jira ticket that tracks time (it has Jira's `timetracking` field, even an empty one) has a tick and a **To log**
-field:
+A Jira ticket assigned to you that tracks time (it has Jira's `timetracking` field, even an empty one) has a tick and a
+**To log** field (unassigned tickets and tickets assigned to someone else still show their time spent, labeled `not
+assigned`, and work isn't logged on them):
 
 - The field starts at Active less Logged, rounded up to `roundMinutes` (15). It is ticked when that is more than
   nothing.

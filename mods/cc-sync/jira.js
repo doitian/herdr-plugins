@@ -343,13 +343,13 @@ async function myWorklogs(cfg, key, sinceMs, accountId) {
 
 // For the standup's time table, each of these issues: whether it tracks time (it has the `timetracking` field, which
 // is {} on one nothing is estimated or logged on yet, and missing where time tracking is off or not on its screens),
-// what is spent and left on it, and what you logged on it since `sinceMs`; with its title, state, labels and link for
-// the dialog's rows. A key Jira won't return is left out.
+// whether it is assigned to you, what is spent and left on it, and what you logged on it since `sinceMs`; with its
+// title, state, labels and link for the dialog's rows. A key Jira won't return is left out.
 export async function timeInfo(cfg, keys, sinceMs) {
   const accountId = await myself(cfg);
   const unique = [...new Set(keys.filter(Boolean))], found = new Map();
   const read = async (chunk) => {
-    const data = await call(cfg, "/rest/api/3/search/jql", { method: "POST", body: JSON.stringify({ jql: `key in (${chunk.join(", ")})`, maxResults: 100, fields: ["summary", "status", "labels", "timetracking"] }) });
+    const data = await call(cfg, "/rest/api/3/search/jql", { method: "POST", body: JSON.stringify({ jql: `key in (${chunk.join(", ")})`, maxResults: 100, fields: ["summary", "status", "labels", "timetracking", "assignee"] }) });
     for (const i of data.issues ?? []) found.set(i.key, i.fields ?? {});
   };
   for (let i = 0; i < unique.length; i += 50) {
@@ -362,9 +362,11 @@ export async function timeInfo(cfg, keys, sinceMs) {
   const issues = {};
   for (const [key, fields] of found) {
     const tracking = Object.hasOwn(fields, "timetracking"), tt = fields.timetracking ?? {};
+    const assignedToMe = Boolean(accountId && fields.assignee?.accountId === accountId);
     const mine = tracking ? await myWorklogs(cfg, key, sinceMs, accountId) : [];
     issues[key] = { title: fields.summary ?? "", state: fields.status?.name ?? "", labels: Array.isArray(fields.labels) ? fields.labels : [],
-      url: `${siteUrl(cfg.site)}/browse/${key}`, tracking, spentSeconds: tt.timeSpentSeconds ?? 0, remainingSeconds: tt.remainingEstimateSeconds ?? null,
+      url: `${siteUrl(cfg.site)}/browse/${key}`, tracking, assignedToMe, assignee: fields.assignee?.displayName ?? "",
+      spentSeconds: tt.timeSpentSeconds ?? 0, remainingSeconds: tt.remainingEstimateSeconds ?? null,
       estimateSeconds: tt.originalEstimateSeconds ?? null, mineSeconds: mine.reduce((sum, w) => sum + w.seconds, 0), mine };
   }
   return { accountId, issues };
@@ -374,11 +376,13 @@ export async function timeInfo(cfg, keys, sinceMs) {
 // twice for one entry, even after a reload replays the job.
 export const sameWorklog = (logs, { seconds, started }) => logs.some((w) => w.seconds === seconds && Math.abs(w.started - started) <= 60_000);
 
-// Logs `seconds` of work on an issue from `started` (ms), with the remaining estimate lowered as Jira's own Log work
-// does. Skipped when you have that worklog already. { skipped } or { id }.
+// Logs `seconds` of work on an issue assigned to you from `started` (ms), with the remaining estimate lowered as Jira's
+// own Log work does. Refuses an issue not assigned to you; skipped when you have that worklog already. { skipped } or { id }.
 export async function logWork(cfg, key, { seconds, started, comment }) {
   if (!(seconds > 0)) throw new Error("nothing to log");
   const accountId = await myself(cfg);
+  const issue = await call(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}?fields=assignee`);
+  if (!accountId || issue.fields?.assignee?.accountId !== accountId) throw new Error("not assigned to you");
   if (sameWorklog(await myWorklogs(cfg, key, started - 60_000, accountId), { seconds, started })) return { skipped: true };
   const body = { timeSpentSeconds: seconds, started: jiraTime(started), ...(comment ? { comment: toAdf(comment) } : {}) };
   const out = await call(cfg, `/rest/api/3/issue/${encodeURIComponent(key)}/worklog?adjustEstimate=auto`, { method: "POST", body: JSON.stringify(body) });

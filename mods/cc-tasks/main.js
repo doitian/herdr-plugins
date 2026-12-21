@@ -13,7 +13,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input, TextareaState, Textarea, ScrollHandle, TextView } from "gpui-base";
 import { spaces, panes, agents, terminals, machines, focused, shared, setShared, theme, run, exec, hc, knownAgents, notify, readTextFile, writeTextFile, watchFolder, openOverlay, closeOverlay, appHome, props, layout, nextCommand, checking, settings as appSettings, window as appWindow } from "herdr";
 import { manualStages, unlabelled, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, shownAgents, shownClosed, keptAtDepth, buildTasks, goneAgents, sourceOf, highPriority, onMachine, hasFilters, anythingToClear, label, nextStage, nextStar, nextParents, nextReparent, settleStages, placeOf, hostsOf, repoKey, NO_STAGE } from "./tasks.js";
-import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, standupMarkdown } from "./standup.js";
+import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, canLog, noLogReason, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
 import { inboxName, inboxSummary, inboxTargets, startInbox } from "./inbox.js";
@@ -1139,7 +1139,7 @@ export default class Tasks extends View {
     this.generating = false;
     this.error = "";
     this.said = "";
-    // { <ticket key>: { input, ticked } } for the Jira tickets that track time, once cc-sync has said so.
+    // { <ticket key>: { input, ticked } } for the Jira tickets assigned to you that track time, once cc-sync has said so.
     this.logs = {};
     // What the dialog this one replaced had typed and ticked: { <ticket key>: { value, ticked } }, put back once.
     this.carried = carry?.logs ?? null;
@@ -1186,11 +1186,12 @@ export default class Tasks extends View {
         const meta = shared("cc.worklog.meta");
         if (meta?.id === id) {
           this.meta = extra ? { ...meta, linear: this.meta.linear, issues: { ...this.meta.issues, ...meta.issues } } : meta;
+          if (!extra) this.logs = {};
           const rows = this.shownRows();
           const round = (Number(shared("cc.settings")?.standup?.roundMinutes) || 0) * MINUTE;
           for (const r of rows) {
             const info = meta.issues?.[r.key];
-            if (!info?.tracking) continue;
+            if (!canLog(info)) continue;
             const left = roundUp(Math.max(0, r.activeMs - info.mineSeconds * 1000), round), kept = this.carried?.[r.key];
             const input = InputState.new({ placeholder: "0m", value: kept ? kept.value : left >= MINUTE ? formatDuration(left / 1000) : "" });
             input.on("change", (_e, cx) => cx.notify());
@@ -1328,8 +1329,11 @@ export default class Tasks extends View {
         const wrong = log.ticked && !(parseDuration(log.input.value()) > 0);
         return Input.new(log.input).w(84).flex_none().h(26).px(7).rounded(6).border_1().border_color(wrong ? t.blocked : t.input).bg(t.background).text_size(12);
       }
-      const why = r.provider !== "jira" ? (SOURCE[r.provider] ?? "") : !meta ? "…" : meta.ready === false ? "" : "no time tracking";
-      return div().w(84).flex_none().text_size(11).text_color(t.dim).truncate().child(why);
+      const info = meta?.issues?.[r.key];
+      const why = noLogReason(r, meta, { pending: Boolean(this.metaId && meta?.id !== this.metaId), sources: SOURCE });
+      return div().w(84).flex_none().text_size(11).text_color(t.dim).truncate()
+        .when(why === "not assigned", (el) => el.tooltip(info?.assignee ? `Assigned to ${info.assignee}` : "Not assigned to you"))
+        .child(why);
     };
     const row = (r, other = false) => {
       const log = this.logs[r.key], open = this.unfolded.has(r.key || "other"), info = meta?.issues?.[r.key];

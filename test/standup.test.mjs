@@ -1,7 +1,7 @@
 // node --test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spans, union, totalMs, clip, roundUp, parseDuration, formatDuration, ticketOf, keyIn, included, ruleMatches, rows, timeRows, standupMarkdown, MINUTE } from "../mods/cc-tasks/standup.js";
+import { spans, union, totalMs, clip, roundUp, parseDuration, formatDuration, ticketOf, keyIn, included, ruleMatches, rows, timeRows, canLog, noLogReason, standupMarkdown, MINUTE } from "../mods/cc-tasks/standup.js";
 
 const at = (h, m = 0) => Date.UTC(2026, 11, 15, h, m);
 const jira = (identifier, extra = {}) => ({ provider: "jira", identifier, title: identifier, url: `https://x/browse/${identifier}`, labels: [], ...extra });
@@ -208,4 +208,24 @@ test("each ticket in the standup links to it, before its lines and its blockers"
   assert.match(md, /^ {2}- Done after \[SOL-8\]\(https:\/\/l\/SOL-8\)$/m);
   assert.match(md, /^- \*\*\[SOL-8\]\(https:\/\/l\/SOL-8\)\*\* Switch$/m);
   assert.match(md, /^- \[SC-12\]\(https:\/\/x\/browse\/SC-12\): Waits on review$/m);
+});
+
+test("only Jira tickets assigned to you with time tracking can be logged, and the rest say why", () => {
+  assert.equal(canLog({ tracking: true, assignedToMe: true }), true);
+  assert.equal(canLog({ tracking: true, assignedToMe: false }), false);
+  assert.equal(canLog({ tracking: false, assignedToMe: true }), false);
+  assert.equal(canLog({ tracking: true }), false);
+  assert.equal(canLog(undefined), false);
+
+  const sources = { linear: "Linear", github: "GitHub", review: "GitHub" };
+  const row = { key: "SC-1", provider: "jira" };
+  assert.equal(noLogReason({ key: "SOL-1", provider: "linear" }, null, { sources }), "Linear");
+  assert.equal(noLogReason({ key: "" }, null, { sources }), "");
+  assert.equal(noLogReason(row, null, { sources }), "…");
+  assert.equal(noLogReason(row, { ready: false, issues: {} }, { sources }), "");
+  assert.equal(noLogReason(row, { ready: true, issues: {} }, { pending: true, sources }), "…");
+  assert.equal(noLogReason(row, { ready: true, issues: {} }, { sources }), "no time tracking");
+  assert.equal(noLogReason(row, { ready: true, issues: { "SC-1": { tracking: true, assignedToMe: false } } }, { sources }), "not assigned");
+  assert.equal(noLogReason(row, { ready: true, issues: { "SC-1": { tracking: false, assignedToMe: false } } }, { sources }), "not assigned");
+  assert.equal(noLogReason(row, { ready: true, issues: { "SC-1": { tracking: false, assignedToMe: true } } }, { sources }), "no time tracking");
 });

@@ -210,6 +210,18 @@ export function timeRows(rows, { jira = [], jiraProjects = [], meta, filter = {}
   return [...byKey.values()].sort((a, b) => b.activeMs - a.activeMs || a.key.localeCompare(b.key));
 }
 
+export const canLog = (info) => Boolean(info?.tracking && info?.assignedToMe);
+
+export function noLogReason(row, meta, { pending = false, sources = {} } = {}) {
+  if (row.provider !== "jira") return sources[row.provider] ?? "";
+  if (!meta) return "…";
+  if (meta.ready === false) return "";
+  const info = meta.issues?.[row.key];
+  if (!info && pending) return "…";
+  if (info && !info.assignedToMe) return "not assigned";
+  return "no time tracking";
+}
+
 // The repos a row's work was in, for linking the PRs its lines name: `slugs` (owner/name, as GitHub has them) from its
 // folders' remotes and a GitHub ticket's own repo, `repos` the names alone, with those of the repos it committed to.
 function reposOf(g, slugs, item) {

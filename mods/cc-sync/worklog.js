@@ -1,6 +1,6 @@
 // The Standup dialog's tracker side, since the tokens are here. It asks in shared "cc.worklog.request" ({ id, keys,
-// linear, since }) which Jira tickets (`keys`) track time and what you logged on them since then, and the title, link
-// and labels of the Linear tickets the sidebar doesn't list (`linear`), answered in "cc.worklog.meta" ({ id, ready,
+// linear, since }) which Jira tickets (`keys`) track time, are assigned to you and what you logged on them since then,
+// and the title, link and labels of the Linear tickets the sidebar doesn't list (`linear`), answered in "cc.worklog.meta" ({ id, ready,
 // error, issues, linear }); and posts work to log in "cc.worklog.jobs" ([{ id, key, seconds, started, comment }]), each answered in
 // "cc.worklog.results" by its id. A job leaves the queue before it is sent: one that fails half way is reported, never
 // sent again, and logWork skips a worklog you already have, so nothing is logged twice.
