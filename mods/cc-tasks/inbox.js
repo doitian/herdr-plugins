@@ -48,3 +48,28 @@ export async function startInbox(hc, targets) {
   }
   return { failed };
 }
+
+// Whether a core terminal is one plannotator-tui started for a review: a review runs its own
+// `hc pane --held`, so the program is in the argv whatever the terminal is named.
+export function runsReview(terminal) {
+  return (terminal?.argv ?? []).some((w) => /(^|[\\/])plannotator-tui(\.exe)?$/.test(w));
+}
+
+// Where the inbox dialog's keyboard focus goes. `state` remembers the review terminal the
+// inbox handed focus to; while it still runs, focus elsewhere is the person's to place. Once
+// it is gone, focus returns to the inbox terminal, twice at most while Herdr settles.
+export const INBOX_FOCUS_TRIES = 2;
+export function inboxFocus(state, at, reviewAt, reviewLive, inbox) {
+  const current = state ?? { review: null, tries: 0 };
+  if (at === inbox) return { state: { review: null, tries: 0 }, focus: false };
+  if (reviewAt) return { state: { review: reviewAt, tries: 0 }, focus: false };
+  if (current.review) {
+    if (reviewLive) return { state: current, focus: false };
+    return { state: { review: null, tries: 1 }, focus: true };
+  }
+  if (current.tries > 0 && current.tries < INBOX_FOCUS_TRIES) {
+    return { state: { review: null, tries: current.tries + 1 }, focus: true };
+  }
+  if (current.tries >= INBOX_FOCUS_TRIES) return { state: { review: null, tries: 0 }, focus: false };
+  return { state: current, focus: false };
+}

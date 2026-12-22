@@ -343,7 +343,8 @@ the CLI, reconnect that machine or reload Command Center. Each inbox needs a run
 
 Click the count to open a focused `hc-inbox-tui` dialog on a machine with work (or an available inbox at zero).
 **Previous** and **Next** cycle through machines with pending messages and focus the new inbox. The list refreshes
-on opening and every two seconds while the dialog is open. Close with **×** or quit the TUI with `q`.
+on opening and every two seconds while the dialog is open. Close with **×** or quit the TUI with `q`. Closing a
+plannotator-tui review returns keyboard focus to the inbox dialog.
 Normally checks start two minutes apart and double
 to sixteen while the total stays the same. Agent status changes also prompt a check of the affected machines,
 at most once every two minutes.
