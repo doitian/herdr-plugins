@@ -16,7 +16,7 @@ import { manualStages, unlabelled, stageList, FILTERS, DEPTHS, DEFAULT_DEPTH, sh
 import { MINUTE, parseDuration, formatDuration, roundUp, timeRows, canLog, noLogReason, standupMarkdown } from "./standup.js";
 import { findNode, isZoomed, zoomTree, restoreTree } from "./zoom.js";
 import { nextStep } from "./cycle.js";
-import { inboxButtonDot, inboxFocus, inboxName, inboxSummary, inboxTargets, runsReview, startInbox } from "./inbox.js";
+import { inboxButtonDot, inboxName, inboxSummary, inboxTargets, startInbox } from "./inbox.js";
 import { noteArgv } from "./launch.js";
 import { windowsOn } from "./shells.js";
 import { editorArgv } from "./editor.js";
@@ -315,12 +315,8 @@ export default class Tasks extends View {
   init(_props, cx) {
     if (props()?.inbox) {
       this.role = "inbox";
-      this.inboxFocus = { review: null, tries: 0 };
-      // Only this window's title bar requests live counts. Its timers go away with the terminal.
-      if (!checking()) {
-        cx.timer.every(2_000, () => run("cc-sync.inbox"));
-        cx.timer.every(200, () => this.restoreInboxFocus());
-      }
+      // Only this window's title bar requests live counts. Its timer goes away with the terminal.
+      if (!checking()) cx.timer.every(2_000, () => run("cc-sync.inbox"));
       return;
     }
     this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.notes || props()?.link || props()?.parent ? "pick" : props()?.create ? "create"
@@ -462,21 +458,6 @@ export default class Tasks extends View {
         cx.notify();
       }
     });
-  }
-
-  // Closing a review peek can leave the keyboard on the tab under the inbox dialog, so
-  // put it back on the inbox terminal once the review terminal has gone.
-  restoreInboxFocus() {
-    const inbox = props()?.inbox?.terminal;
-    if (!inbox || appWindow()?.visible === false) return;
-    const at = focused()?.terminal ?? null;
-    const term = at && at !== inbox ? terminals().find((t) => t.address === at) : null;
-    const reviewAt = term?.state === "live" && runsReview(term) ? at : null;
-    const reviewLive = this.inboxFocus.review != null
-      && terminals().some((t) => t.address === this.inboxFocus.review && t.state === "live");
-    const next = inboxFocus(this.inboxFocus, at, reviewAt, reviewLive, inbox);
-    this.inboxFocus = next.state;
-    if (next.focus) run("pane.focus", { terminal: inbox });
   }
 
   inboxHeader(t) {

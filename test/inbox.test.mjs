@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { InboxSync } from "../mods/cc-sync/inbox.js";
-import { inboxButtonDot, inboxFocus, inboxSummary, inboxTargets, runsReview, startInbox, INBOX_FOCUS_TRIES } from "../mods/cc-tasks/inbox.js";
+import { inboxButtonDot, inboxSummary, inboxTargets, startInbox } from "../mods/cc-tasks/inbox.js";
 
 const minute = 60_000;
 const ready = (name) => ({ name, layout: "ready" });
@@ -209,40 +209,4 @@ test("collapsed Tasks button shows the inbox dot only when pending messages exis
     partial: false,
     tip: "This computer: 0 pending\ndesk: 2 pending",
   });
-});
-
-test("a review terminal is found by its plannotator argv, whatever it is named", () => {
-  assert.equal(runsReview({ argv: ["/opt/hc", "run", "--", "env", "/Users/me/.cargo/bin/plannotator-tui", "hc", "pane"] }), true);
-  assert.equal(runsReview({ argv: ["plannotator-tui.exe", "hc", "pane"] }), true);
-  assert.equal(runsReview({ argv: ["plannotator-tui-helper", "hc", "pane"] }), false);
-  assert.equal(runsReview({ argv: ["zsh", "-l"] }), false);
-  assert.equal(runsReview(null), false);
-});
-
-test("focus leaves the inbox for a review and comes back when the review terminal closes", () => {
-  const inbox = "t7", review = "t9", start = { review: null, tries: 0 };
-  const open = inboxFocus(start, review, review, true, inbox);
-  assert.deepEqual(open, { state: { review, tries: 0 }, focus: false });
-  const still = inboxFocus(open.state, review, review, true, inbox);
-  assert.deepEqual(still, { state: { review, tries: 0 }, focus: false });
-  // Focus elsewhere while the review still runs is left alone.
-  const elsewhere = inboxFocus(still.state, "t2", null, true, inbox);
-  assert.deepEqual(elsewhere, { state: { review, tries: 0 }, focus: false });
-  const closed = inboxFocus(elsewhere.state, "t2", null, false, inbox);
-  assert.deepEqual(closed, { state: { review: null, tries: 1 }, focus: true });
-});
-
-test("the restore retries twice when Herdr has not settled, and never steals focus without a review", () => {
-  const inbox = "t7";
-  assert.deepEqual(inboxFocus({ review: null, tries: 0 }, "t2", null, false, inbox),
-    { state: { review: null, tries: 0 }, focus: false });
-  let step = inboxFocus({ review: "t9", tries: 0 }, null, null, false, inbox);
-  assert.deepEqual(step, { state: { review: null, tries: 1 }, focus: true });
-  step = inboxFocus(step.state, null, null, false, inbox);
-  assert.deepEqual(step, { state: { review: null, tries: 2 }, focus: true });
-  step = inboxFocus(step.state, null, null, false, inbox);
-  assert.deepEqual(step, { state: { review: null, tries: 0 }, focus: false });
-  assert.equal(INBOX_FOCUS_TRIES, 2);
-  assert.deepEqual(inboxFocus({ review: "t9", tries: 0 }, inbox, null, false, inbox),
-    { state: { review: null, tries: 0 }, focus: false });
 });
