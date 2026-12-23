@@ -116,9 +116,9 @@ function ensureIgnored(root) {
   if (!isAbsolute(common)) common = join(root, common);
   const exclude = join(common, "info", "exclude");
   const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
-  if (!text.split("\n").includes(".agents/tasks/")) {
+  if (!text.split("\n").includes("/.agents/tasks/")) {
     mkdirSync(dirname(exclude), { recursive: true });
-    appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}.agents/tasks/\n`);
+    appendFileSync(exclude, `${text && !text.endsWith("\n") ? "\n" : ""}/.agents/tasks/\n`);
   }
 }
 

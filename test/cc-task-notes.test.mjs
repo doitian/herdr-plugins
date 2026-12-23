@@ -211,3 +211,14 @@ test("a section of another terminal is not this one's, and a file of this termin
     assert.equal(read(root, "api.md"), "# api\r\n\r\n## t4\r\n\r\nnot mine\r\n");
   });
 });
+
+test("notes adds /.agents/tasks/ to git info/exclude once", () => {
+  inRepo((root) => {
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    notes({ root, file: "A-1.md", heading: "A-1: Fix the thing", on: null });
+    notes({ root, file: "A-2.md", heading: "A-2: Another thing", on: null });
+    const lines = readFileSync(join(root, ".git", "info", "exclude"), "utf8").split("\n");
+    assert.deepEqual(lines.filter((l) => l === "/.agents/tasks/"), ["/.agents/tasks/"]);
+    assert.ok(!lines.includes(".agents/tasks/"));
+  });
+});
