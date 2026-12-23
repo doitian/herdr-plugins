@@ -152,7 +152,7 @@ line that says what failed.
 ## Go to (⌘P, Ctrl+Shift+K on Windows and Linux)
 
 Herdr's own Go to… switcher, with a search box that is fuzzy. Type any part of a tab's name, its folder, its branch, its
-space, its machine or its agents, in any order and without finishing a word: `bofc` finds `sc-15226-backoffice`, and
+PR number, its space, its machine or its agents, in any order and without finishing a word: `bofc` finds `sc-15226-backoffice`, and
 `herdr fz` the fuzzy-picker tab in herdr-plugins. The characters have to come in order, anywhere; one at the start of a
 word scores above one inside it, a run of them above the same characters spread out, and the row that scores highest is
 the one Enter takes. A row says beside it what it matched when that isn't the tab's own name, so a hit on a folder or a

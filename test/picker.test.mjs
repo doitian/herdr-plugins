@@ -602,3 +602,67 @@ test("the selected terminal's place stays shown after its space heading scrolls 
   assert.equal(selectedPlace(pickable.find((r) => r.kind === "new")), null);
   assert.equal(selectedPlace(undefined), null);
 });
+
+test("a tab is found by its PR number, with or without # or PR, and shows #N as what matched", () => {
+  const data = world();
+  const repos = {
+    "/Users/ian/.herdr/worktrees/platform/sc-15226-backoffice": { slugs: ["acme/platform"] },
+    "d7l:/home/ian/codebase/gradual-platform": { slugs: ["acme/gradual-platform"] },
+  };
+  const github = {
+    prs: [
+      { number: 4973, repo: "acme/platform", branch: "sc-15226-backoffice", state: "open", url: "https://github.com/acme/platform/pull/4973" },
+      { number: 812, repo: "acme/gradual-platform", branch: "main", state: "open", url: "https://github.com/acme/gradual-platform/pull/812" },
+    ],
+  };
+  const base = buildRows(data, { machines, github, repos });
+  for (const query of ["4973", "#4973", "pr 4973", "pr #4973", "pr4973", "pr#4973"]) {
+    const { rows, matched } = arrange(base, { query });
+    assert.equal(matched, 1, query);
+    assert.equal(rows[0].id, "ctx:t1", query);
+    assert.equal(rows[0].why, "#4973", query);
+    assert.deepEqual(rows[0].where, { space: "herdr-plugins", machine: null, match: "#4973" }, query);
+  }
+  const remote = arrange(base, { query: "#812" });
+  assert.equal(remote.matched, 1);
+  assert.equal(remote.rows[0].id, "ctx:t3");
+  assert.deepEqual(remote.rows[0].where, { space: "platform", machine: "d7l", match: "#812" });
+});
+
+test("an exact PR number beats a longer PR number sharing its prefix, and prefers open PRs, reviews and matching repos", () => {
+  const data = {
+    spaces: [
+      space("s1", "app", [tab("t1", "first"), tab("t2", "second"), tab("t3", "review-tab"), tab("t4", "other-repo")]),
+    ],
+    agents: [],
+    panes: [
+      pane("t1", { cwd: "/repo/a", branch: "feat-a" }),
+      pane("t2", { cwd: "/repo/b", branch: "feat-b" }),
+      pane("t3", { cwd: "/repo/c", branch: "their-branch" }),
+      pane("t4", { cwd: "/repo/other", branch: "feat-a" }),
+    ],
+    terminals: [],
+  };
+  const repos = {
+    "/repo/a": { slugs: ["acme/app"] },
+    "/repo/b": { slugs: ["acme/app"] },
+    "/repo/c": { slugs: ["acme/app"] },
+    "/repo/other": { slugs: ["acme/different"] },
+  };
+  const github = {
+    prs: [
+      { number: 4970, repo: "acme/app", branch: "feat-a", state: "closed", url: "https://github.com/acme/app/pull/4970" },
+      { number: 4973, repo: "acme/app", branch: "feat-a", state: "open", url: "https://github.com/acme/app/pull/4973" },
+      { number: 497, repo: "acme/app", branch: "feat-b", state: "open", url: "https://github.com/acme/app/pull/497" },
+    ],
+    reviews: [
+      { pr: { number: 901, repo: "acme/app", branch: "their-branch", state: "open", url: "https://github.com/acme/app/pull/901" } },
+    ],
+  };
+  const base = buildRows(data, { github, repos });
+  assert.deepEqual(arrange(base, { query: "497" }).rows.filter((r) => r.kind === "ctx").map((r) => r.id), ["ctx:t2", "ctx:t1"]);
+  assert.deepEqual(arrange(base, { query: "#497" }).rows.filter((r) => r.kind === "ctx").map((r) => r.id), ["ctx:t2", "ctx:t1"]);
+  assert.equal(arrange(base, { query: "#4970" }).matched, 0, "open PR on the same branch supersedes closed PR");
+  assert.equal(arrange(base, { query: "901" }).rows[0].id, "ctx:t3", "review PRs are matched too");
+  assert.equal(arrange(base, { query: "#4973" }).matched, 1, "another repo with the same branch does not match");
+});

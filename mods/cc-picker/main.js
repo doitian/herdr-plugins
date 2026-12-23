@@ -76,7 +76,7 @@ export default class Picker extends View {
     this.history = entries(localStorage.getItem(HISTORY));
     this.histAt = null;
     this.histDraft = null;
-    this.input = InputState.new({ placeholder: "Go to a tab: any part of its name, folder, branch or agent" });
+    this.input = InputState.new({ placeholder: "Go to a tab: any part of its name, folder, branch, PR or agent" });
     // The popup's own width is 640 (mod.json); its columns are worked out from this list's width once it has been laid
     // out, and from that measured width afterwards, so a narrower overlay gets fewer columns rather than a squeezed name.
     this.listWidth = LIST_WIDTH;
@@ -254,7 +254,10 @@ export default class Picker extends View {
 
   // The rows to draw, and how many tabs among them the query keeps.
   rows() {
-    const base = buildRows({ spaces: spaces(), terminals: terminals(), agents: agents(), panes: panes() }, { machines: this.machines });
+    const base = buildRows(
+      { spaces: spaces(), terminals: terminals(), agents: agents(), panes: panes() },
+      { machines: this.machines, github: shared("cc.github"), repos: shared("cc.repos")?.byCwd },
+    );
     return arrange(base, { query: this.query, showEarlier: this.showEarlier });
   }
 

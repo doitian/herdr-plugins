@@ -120,8 +120,25 @@ export function visibleWindow({ rows, tops, total, scroll, height }) {
 }
 
 // How much each field a row is found by counts. The tab's own name is what a match is about; where the work is (its
-// folder, its branch) and who runs in it say which checkout it is, so they count for less.
-const WEIGHT = { name: 1, agent: 0.75, space: 0.7, branch: 0.6, folder: 0.55, pane: 0.5, machine: 0.4 };
+// folder, its branch, its PR) and who runs in it say which checkout it is, so they count for less.
+const WEIGHT = { name: 1, agent: 0.75, space: 0.7, pr: 0.65, branch: 0.6, folder: 0.55, pane: 0.5, machine: 0.4 };
+
+// As cc-sync keys "cc.repos".byCwd: a remote space's folders are another machine's.
+const repoKey = (cwd, machine) => (machine ? `${machine}:${cwd}` : cwd);
+const inRepo = (wanted, slugs) => Boolean(wanted) && [].concat(slugs ?? []).some((slug) => slug && slug.toLowerCase() === wanted.toLowerCase());
+
+// Open or draft PRs first, so a branch that has had both a closed and an open PR resolves to the live one.
+function pullRequests(github) {
+  const all = [...(github?.prs ?? []), ...(github?.reviews ?? []).map((r) => r?.pr)].filter((p) => p?.number && p.branch);
+  const seen = new Set();
+  const unique = all.filter((p) => {
+    const key = p.url || `${p.repo ?? ""}#${p.number}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return unique.sort((a, b) => Number(b.state === "open" || b.state === "draft") - Number(a.state === "open" || a.state === "draft"));
+}
 
 // A folder or a branch as a row says it: the last two parts of a path are enough to place it, the rest is the same on
 // every row.
@@ -130,17 +147,19 @@ function shortPath(path) {
   return parts.slice(-2).join("/");
 }
 
-export function buildRows({ spaces = [], terminals = [], agents = [], panes = [] } = {}, { machines = [] } = {}) {
+export function buildRows({ spaces = [], terminals = [], agents = [], panes = [] } = {}, { machines = [], github = null, repos = null } = {}) {
   const live = terminals.filter((t) => t.state === "live");
+  const prs = pullRequests(github);
   const panesOf = new Map();
   for (const pane of panes) {
-    const at = panesOf.get(pane.tab) ?? { names: [], titles: [], folders: [], branches: [] };
+    const at = panesOf.get(pane.tab) ?? { names: [], titles: [], folders: [], branches: [], checkouts: [] };
     // A split tab has one row. Prefer its focused terminal, otherwise the first terminal (skip mod panes).
     if (pane.terminal && (pane.focused || !at.terminal)) at.terminal = pane.terminal;
     if (pane.name) at.names.push(pane.name);
     if (pane.title) at.titles.push(pane.title);
     if (pane.cwd) at.folders.push(pane.cwd);
     if (pane.branch) at.branches.push(pane.branch);
+    if (pane.cwd && pane.branch) at.checkouts.push({ cwd: pane.cwd, branch: pane.branch });
     panesOf.set(pane.tab, at);
   }
   // Live terminals below a tab's agents, so "3" says three agents work under the one it lists.
@@ -155,12 +174,23 @@ export function buildRows({ spaces = [], terminals = [], agents = [], panes = []
     for (const tab of space.tabs) {
       const mine = agents.filter((a) => a.tab === tab.id);
       const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
-      const at = panesOf.get(tab.id) ?? { names: [], titles: [], folders: [], branches: [] };
+      const at = panesOf.get(tab.id) ?? { names: [], titles: [], folders: [], branches: [], checkouts: [] };
+      const prNumbers = prs.length && repos
+        ? distinct(at.checkouts.map(({ cwd, branch }) => {
+          const repo = repos[repoKey(cwd, space.machine)];
+          return repo ? prs.find((p) => p.branch === branch && inRepo(p.repo, repo.slugs))?.number : null;
+        }))
+        : [];
       const fields = [
         { text: tab.name, weight: WEIGHT.name },
         { text: space.name, weight: WEIGHT.space, label: space.name },
         ...(space.machine ? [{ text: space.machine, weight: WEIGHT.machine, label: space.machine }] : []),
         ...(who ? [{ text: who, weight: WEIGHT.agent, label: who }] : []),
+        ...prNumbers.flatMap((n) => [
+          { text: String(n), weight: WEIGHT.pr, label: `#${n}` },
+          { text: `#${n}`, weight: WEIGHT.pr, label: `#${n}` },
+          { text: `PR #${n}`, weight: WEIGHT.pr, label: `#${n}` },
+        ]),
         ...distinct(at.branches).map((branch) => ({ text: branch, weight: WEIGHT.branch, label: branch })),
         ...distinct(at.folders).map((folder) => ({ text: folder, weight: WEIGHT.folder, label: shortPath(folder) })),
         ...distinct(at.names).map((name) => ({ text: name, weight: WEIGHT.pane, label: name })),
