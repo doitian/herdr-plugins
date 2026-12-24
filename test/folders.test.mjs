@@ -393,6 +393,8 @@ test("the popup's Enter and Backspace transitions use the actual input value", (
   assert.equal(enterAction({ folder, query: " ", matches: matchFolders(["ab"], " "), at: 0 }), null);
   // Empty input opens the current folder; Backspace goes to the parent, while text uses native deletion.
   assert.deepEqual(enterAction({ folder, query: "", matches: matchFolders(children, ""), at: 0 }), { kind: "open", folder });
+  assert.deepEqual(enterAction({ folder, query: "", matches: matchFolders(children, ""), at: 1, moved: true }),
+    { kind: "descend", name: "ab" });
   assert.equal(enterAction({ folder, query: "", matches: [], at: 0, loading: true }), null);
   assert.equal(enterAction({ folder, query: "", matches: [], at: 0, error: "missing" }), null);
   assert.deepEqual(backspaceAction({ folder, query: "" }), { kind: "parent", folder: "/tmp" });

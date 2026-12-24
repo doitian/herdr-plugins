@@ -163,7 +163,16 @@ export class Picker {
   }
 
   orderChildren() {
+    const selected = !this.query && this.moved ? this.ordered[this.at] : undefined;
     this.ordered = this.withPins(this.sortedChildren, this.pins(this.folder));
+    if (!this.query && this.moved) {
+      const at = selected === undefined ? -1 : this.ordered.indexOf(selected);
+      if (at >= 0) this.at = at;
+      else {
+        this.at = 0;
+        this.moved = false;
+      }
+    }
   }
 
   resetSearch() {
@@ -253,6 +262,8 @@ export class Picker {
     const folder = this.folder;
     const machine = this.machine;
     this.setChildren([]);
+    this.at = 0;
+    this.moved = false;
     this.loading = true;
     this.error = "";
     this.changed();
@@ -461,6 +472,7 @@ export class Picker {
       query: this.query,
       matches: this.matches(),
       at: this.at,
+      moved: this.moved,
       loading: this.loading && !this.results.length,
       error: this.results.length ? "" : this.error,
     });
@@ -666,10 +678,14 @@ export class Picker {
   }
 
   moveSelection(by) {
-    if (!this.query || this.switching) return;
+    if (this.switching) return;
     const matches = this.matches();
     if (!matches.length) return;
-    this.at = (this.at + by + matches.length) % matches.length;
+    if (!this.query && !this.moved) {
+      this.at = by > 0 ? 0 : matches.length - 1;
+    } else {
+      this.at = (this.at + by + matches.length) % matches.length;
+    }
     this.moved = true;
     this.scrollTop(this.at);
   }

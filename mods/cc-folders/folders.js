@@ -474,13 +474,13 @@ export function descendFolder(folder, spelling, name) {
   return joinFolder(folder || spelling || "", name);
 }
 
-// What Enter does: open the current folder only when the input is truly empty; otherwise descend into the chosen
-// matching subfolder, doing nothing when none matches.
-export function enterAction({ folder, query, matches, at = 0, loading = false, error = "" }) {
+// What Enter does: open the current folder when the input is empty and no list entry was chosen with the arrow
+// keys; otherwise descend into the chosen matching subfolder, doing nothing when none matches.
+export function enterAction({ folder, query, matches, at = 0, moved = false, loading = false, error = "" }) {
   if (loading || error || !folder) return null;
-  if (query === "") return { kind: "open", folder };
+  if (query === "" && !moved) return { kind: "open", folder };
   const list = matches ?? [];
-  if (!list.length) return null;
+  if (!list.length) return query === "" ? { kind: "open", folder } : null;
   return { kind: "descend", name: list[Math.min(Math.max(0, at), list.length - 1)] };
 }
 

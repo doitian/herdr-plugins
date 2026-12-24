@@ -284,7 +284,7 @@ export default class Folders extends View {
     const t = theme();
     const p = this.picker;
     const matches = p.matches();
-    const selected = p.query ? p.at : -1;
+    const selected = p.query || p.moved ? p.at : -1;
     const folder = p.folder;
     const base = p.matchBase;
     const searching = Boolean(p.query);
@@ -294,8 +294,8 @@ export default class Folders extends View {
     const marked = bookmarkTarget && p.bookmarkFor(bookmarkTarget);
     const bookmarkLabel = `${marked ? "Remove bookmark" : "Bookmark folder"} (Ctrl+B)`;
     const hint = p.switching ? `Switching to ${p.switching}\u2026 \u00b7 esc close`
-      : searching ? "\u21b5 go into folder \u00b7 Ctrl+\u21b5 open \u00b7 \u2191\u2193 choose \u00b7 esc close"
-      : "\u21b5 open this folder \u00b7 type to look inside \u00b7 \u232b parent";
+      : searching || p.moved ? "\u21b5 go into folder \u00b7 Ctrl+\u21b5 open \u00b7 \u2191\u2193 choose \u00b7 esc close"
+      : "\u21b5 open this folder \u00b7 \u2191\u2193 choose \u00b7 type to look inside \u00b7 \u232b parent";
 
     return v_flex()
       .id("cc-folders")

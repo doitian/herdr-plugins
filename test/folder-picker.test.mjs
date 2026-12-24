@@ -66,6 +66,55 @@ test("Ctrl+Enter opens the current or selected folder without listing the select
   assert.deepEqual(requests, [["box", root, false], ["box", `${root}/Alias-build`, true], ["box", `${root}/Alias`, false]]);
 });
 
+test("arrow keys choose a listed subfolder before anything is typed", async () => {
+  const root = "/home/me/work";
+  const tree = new Map([[root, ["alpha", "beta"]], [`${root}/alpha`, ["inner"]], [`${root}/beta`, []]]);
+  const { picker, opened } = makePicker({
+    listDirs: async (_machine, folder) => ({ path: folder, names: tree.get(folder) ?? [] }),
+  });
+  await picker.start();
+  await picker.submit("", true);
+  picker.moveSelection(1);
+  assert.equal(picker.matches()[picker.at], "alpha");
+  picker.moveSelection(1);
+  assert.equal(picker.matches()[picker.at], "beta");
+  picker.moveSelection(1);
+  assert.equal(picker.matches()[picker.at], "alpha");
+  await picker.submit("");
+  assert.equal(picker.folder, `${root}/alpha`);
+  assert.equal(picker.moved, false);
+  await picker.submit("", true);
+  assert.deepEqual(opened, [[root, null, root], [`${root}/alpha`, null, `${root}/alpha`]]);
+  picker.moveSelection(-1);
+  assert.equal(picker.matches()[picker.at], "inner");
+  await picker.submit("", true);
+  assert.deepEqual(opened, [[root, null, root], [`${root}/alpha`, null, `${root}/alpha`], [`${root}/alpha/inner`, null, `${root}/alpha/inner`]]);
+});
+
+test("arrow keys do nothing on an empty list and keep choosing the same folder after pins reorder it", async () => {
+  const root = "/home/me/work";
+  const { picker } = makePicker({
+    listDirs: async (_machine, folder) => ({ path: folder, names: [] }),
+  });
+  await picker.start();
+  picker.moveSelection(1);
+  assert.equal(picker.moved, false);
+  assert.equal(picker.at, 0);
+
+  const pinned = makePicker({
+    readBookmarks: () => [`${root}/beta`],
+    listDirs: async (_machine, folder) => ({ path: folder, names: ["alpha", "beta"] }),
+  });
+  await pinned.picker.start();
+  assert.deepEqual(pinned.picker.matches(), ["beta", "alpha"]);
+  pinned.picker.moveSelection(1);
+  assert.equal(pinned.picker.matches()[pinned.picker.at], "beta");
+  pinned.picker.bookmarks = [];
+  pinned.picker.orderChildren();
+  assert.equal(pinned.picker.matches()[pinned.picker.at], "beta");
+  assert.equal(pinned.picker.moved, true);
+});
+
 test("Ctrl+Enter opens a remote folder even while its children are still loading", async () => {
   const listing = deferred();
   const requested = deferred();

@@ -272,7 +272,8 @@ A folder picker for the machine the focused terminal is on (`mods/cc-folders`; a
 followed by a text box: type any part of a subfolder's name to narrow the list under it, fuzzy like Go to… — its
 characters in order, anywhere in the name, without finishing a word, with an exact or starting name first, and the
 best match on Enter — ↑ ↓ to choose, Enter to go into the chosen subfolder, and Ctrl+Enter to open it directly. With
-an empty box, Enter or Ctrl+Enter opens the current folder. Search several levels with `foo/bar/test`: each component
+an empty box, ↑ ↓ selects an entry from the list (Enter goes into it and Ctrl+Enter opens it); without a selection,
+Enter or Ctrl+Enter opens the current folder. Search several levels with `foo/bar/test`: each component
 matches folder names at that level across all matching branches. Remote search waits briefly while you type and shows
 matches as they arrive. Click the star or press Ctrl+B to bookmark or unbookmark the selected folder (the current
 folder when the box is empty). Bookmarks are saved separately for each machine. At the configured starting folder,
