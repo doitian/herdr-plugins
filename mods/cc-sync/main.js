@@ -28,7 +28,7 @@ const { spawn } = guarded({ mod: "cc-sync", notify, appHome, readText: readTextF
 const SOURCES = {
   linear: { ready: (s) => Boolean(s.linear.apiKey), read: async (s) => ({ issues: await openIssues(s.linear.apiKey) }) },
   jira: { ready: (s) => Boolean(s.jira.site && s.jira.email && s.jira.apiToken), read: async (s, _branches, linked) => ({ issues: await sprintIssues(s.jira, linked) }) },
-  github: { ready: () => true, read: (s, branches) => github(s.github.reviews, branches) },
+  github: { ready: () => true, read: (s, branches, _linked, prev) => github(s.github.reviews, branches, prev) },
 };
 const DEFAULT_BRANCHES = new Set(["main", "master", "develop", "trunk"]);
 // Every wait below counts from when the run before it finished, so a slow one is never started again on top of itself.
@@ -216,7 +216,7 @@ export default class Sync extends View {
       setShared(key, { ...prev, running: true });
       // A failed read keeps the last good list: tasks stay linked to their agents meanwhile.
       try {
-        const data = await SOURCES[name].read(this.settings, branches, linked);
+        const data = await SOURCES[name].read(this.settings, branches, linked, prev);
         const news = Object.keys(data).some((k) => !same(data[k], prev[k]));
         setShared(key, { ...data, at: Date.now(), running: false, error: null });
         if (name === "github") this.askedBranches = JSON.stringify(branches);
@@ -238,17 +238,23 @@ export default class Sync extends View {
     return [...new Set(terminals().map((x) => String(x.labels?.["cc.task"] ?? "").trim().toUpperCase()).filter((key) => /^[A-Z][A-Z0-9_]*-\d+$/.test(key)))].sort();
   }
 
-  // Every feature branch checked out in a terminal, once per GitHub repo its PR could be in.
+  // Every feature branch checked out in a terminal, once per GitHub repo its PR could be in and the machine it is on:
+  // that machine's `gh` may be the one signed in to the repo.
   branches() {
     const out = new Map();
     for (const s of spaces()) {
       const tabs = new Set(s.tabs.map((t) => t.id));
       for (const p of panes()) {
         if (!p.terminal || !p.cwd || !p.branch || DEFAULT_BRANCHES.has(p.branch) || !tabs.has(p.tab)) continue;
-        for (const repo of this.folders.get(repoKey(p.cwd, s.machine))?.slugs ?? []) out.set(`${repo}|${p.branch}`, { repo, branch: p.branch });
+        for (const repo of this.folders.get(repoKey(p.cwd, s.machine))?.slugs ?? []) {
+          const on = s.machine ?? null;
+          out.set(`${on ?? ""}|${repo}|${p.branch}`, { repo, branch: p.branch, on });
+        }
       }
     }
-    return [...out.values()].sort((a, b) => `${a.repo}|${a.branch}`.localeCompare(`${b.repo}|${b.branch}`)).slice(0, 40);
+    return [...out.values()]
+      .sort((a, b) => `${a.repo}|${a.branch}|${a.on ?? ""}`.localeCompare(`${b.repo}|${b.branch}|${b.on ?? ""}`))
+      .slice(0, 40);
   }
 
   // Start asks for this once its job has opened the space.

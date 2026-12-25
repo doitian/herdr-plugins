@@ -331,7 +331,8 @@ outside your sprint, as does any Jira key an agent is linked to by hand.
 
 A task's pull requests are the newest one from each of its agents' branches, in any GitHub repo the checkout has as
 a remote (so a fork's PR in its upstream is found), whoever opened it; and for an issue, any of your 50 most recent
-PRs from a branch named after it, unless it was closed without merging. Each shows its number, Draft / Open /
+PRs from a branch named after it, unless it was closed without merging. A branch on another computer is asked of that
+computer's `gh` as well when this one's token can't see its repository. Each shows its number, Draft / Open /
 Merged, checks, and review state.
 
 The **Inbox** bar stays at the bottom of both views. Its dot lights up when messages are pending on this computer
