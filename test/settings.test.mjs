@@ -131,6 +131,13 @@ async function fromFile(settings) {
   return (await loadSettings(path)).settings;
 }
 
+test("space exclusions survive settings updates and reach Tasks", async () => {
+  const ignoreSpaces = ["gr-gradual-platform", "hc-bots"];
+  const configured = settleSettings({ ignoreSpaces }).settings;
+  assert.deepEqual(publishedSettings(await fromFile(configured)).ignoreSpaces, ignoreSpaces);
+  assert.deepEqual(publishedSettings(await fromFile({})).ignoreSpaces, []);
+});
+
 test("the settings other mods read carry holdHours, as the file sets it", async () => {
   const ready = { ready: () => true };
   const sources = { github: ready, linear: ready, jira: ready };

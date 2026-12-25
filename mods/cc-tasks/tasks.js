@@ -242,7 +242,7 @@ function rank(task, day, agents = task.agents) {
 // tasks by stage, so a slot the other key lacks counts as none.
 const byRank = (a, b) => a.rank.reduce((r, x, i) => r || x - (b.rank[i] ?? 0), 0);
 
-// data: { linear, jira, github, repos, git, chosen, starred, stages, ignore, parents } from shared state (and `now`, which
+// data: { linear, jira, github, repos, git, chosen, starred, stages, ignore, ignoreSpaces, parents } from shared state (and `now`, which
 // the tests set to keep To do's due dates still), with settings' `documents` (the notes kept in Linear documents), `notes`
 // (the machine names their terminal documents carry) and `holdHours`; live: { agents, panes, spaces, links, closed } from
 // Herdr, where `offline` names the machines that can't be reached now. links: { <agent's address>: <task key> }, from the terminals' `cc.task` label: that agent belongs to that
@@ -301,12 +301,16 @@ export function buildTasks(data, live) {
     return tasks.find((_, i) => matchers[i](branch, lower, slugs));
   };
   const own = new Map();
+  const spacesById = new Map();
+  for (const space of live.spaces) spacesById.set(space.id, space);
+  const ignoredSpaces = Array.isArray(data.ignoreSpaces) && data.ignoreSpaces.length ? new Set(data.ignoreSpaces) : null;
 
   for (const a of live.agents) {
-    const space = live.spaces.find((s) => s.id === a.space);
-    const tab = space?.tabs.find((t) => t.id === a.tab);
+    const space = spacesById.get(a.space);
+    if (!space || ignoredSpaces?.has(space.name)) continue;
+    const tab = space.tabs.find((t) => t.id === a.tab);
+    if (!tab) continue;
     const pane = live.panes.find((p) => p.pane === a.pane);
-    if (!space || !tab) continue;
     const repo = pane?.cwd ? data.repos?.[repoKey(pane.cwd, space.machine)] ?? null : null;
     // What cc-sync last read of its checkout: uncommitted files, and how far its branch is from its upstream.
     const git = pane?.cwd ? data.git?.[repoKey(pane.cwd, space.machine)] ?? null : null;
@@ -334,6 +338,7 @@ export function buildTasks(data, live) {
   // They decide nothing of the task: its stage, its rank and its notes' lead are its live agents'. One that a live
   // agent's own tab also holds is still shown: two agents in one folder are two agents.
   for (const closed of live.closed ?? []) {
+    if (ignoredSpaces?.has(spacesById.get(closed.space)?.name ?? closed.spaceName)) continue;
     const task = (closed.link && tasks.find((t) => named(t.item, closed.link)))
       || (closed.link === "none" ? null : byBranch(closed.branch, closed.repo?.slugs))
       || (closed.tab ? own.get(closed.tab) : null);

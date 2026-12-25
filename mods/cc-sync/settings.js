@@ -12,6 +12,7 @@ export const DEFAULTS = {
   // Agents to leave out: one whose terminal has any of these labels, whatever its value (hc label <terminal> hc-bot=triage).
   // cc-tasks has this as its default until this file is read.
   ignoreLabels: ["hc-bot"],
+  ignoreSpaces: [], // agents to leave out of Tasks, by exact space name, on any machine
   // Where the folder picker (cmd-shift-g, alt-shift-g off macOS) starts on the machine the focused terminal is on; ~
   // and $HOME mean that machine's home. A relative path is taken from that home.
   folders: { start: "$HOME/codebase" },
@@ -102,7 +103,7 @@ const OWN_MAPS = new Set(["models", "branch.overrides", "notes.machines"]);
 
 // The settings file as this version's options say it should be: every option the defaults have and the file doesn't, at
 // every level, with the default value, and nothing the defaults' shape lacks. What the file sets is never changed, and
-// a list is a value: `stages`, `ignore`, `ignoreLabels` and `jira.customFields` are taken whole.
+// a list is a value: `stages`, `ignore`, `ignoreLabels`, `ignoreSpaces` and `jira.customFields` are taken whole.
 export function settleSettings(current) {
   const added = [], removed = [];
   return { settings: settle(current, DEFAULTS, "", added, removed), added, removed };
@@ -131,7 +132,8 @@ function settle(current, defaults, at, added, removed) {
 // readiness beside its own settings (`sources`: { name: { ready } }). The tokens and keys stay out, and so does
 // everything only cc-sync uses.
 export function publishedSettings(s, { file = "", error = null, sources = {} } = {}) {
-  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, folders: s.folders, ignore: s.ignore, ignoreLabels: s.ignoreLabels, models: s.models,
+  return { file, error, demo: Boolean(s.demo), notes: s.notes, worktree: s.worktree, folders: s.folders,
+    ignore: s.ignore, ignoreLabels: s.ignoreLabels, ignoreSpaces: s.ignoreSpaces, models: s.models,
     create: s.create, ai: s.ai, stages: s.stages, holdHours: s.holdHours, branch: s.branch, standup: s.standup,
     ...Object.fromEntries(Object.entries(sources).map(([name, src]) => [name, { enabled: s[name]?.enabled !== false, ready: Boolean(src.ready(s)), everyMin: s[name]?.everyMin }])) };
 }

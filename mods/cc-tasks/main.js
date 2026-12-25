@@ -493,17 +493,17 @@ export default class Tasks extends View {
     const terms = terminals();
     const links = Object.fromEntries(terms.filter((x) => x.labels?.[LINK]).map((x) => [x.address, x.labels[LINK]]));
     const parents = Object.fromEntries(terms.filter((x) => x.parent).map((x) => [x.address, x.parent]));
-    const live = agents(), offline = machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name);
+    const live = agents(), allSpaces = spaces(), offline = machines().filter((m) => m.name && m.layout === "unavailable").map((m) => m.name);
     // The agents Herdr no longer runs, from the last time it did; none while the window is still filling in. Every
     // live agent counts here, a labelled one too: one remembered from before its label is running, not closed.
-    const { closed, kept } = this.settled && spaces().length
+    const { closed, kept } = this.settled && allSpaces.length
       ? goneAgents(this.known, live, offline, Date.now(), SEEN_DAYS * 86400_000)
       : { closed: [], kept: this.known };
     const tasks = buildTasks({ linear: shared("cc.linear"), jira: shared("cc.jira"), github: shared("cc.github"),
       repos: shared("cc.repos")?.byCwd, git: shared("cc.git"), chosen: shared("cc.stage"), starred: shared("cc.starred"),
-      ignore: settings.ignore, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
+      ignore: settings.ignore, ignoreSpaces: settings.ignoreSpaces, parents: shared("cc.parents"), stages: settings.stages, holdHours: settings.holdHours,
       documents: Boolean(settings.notes?.documents?.enabled), notes: settings.notes },
-      { agents: unlabelled(live, terms, settings.ignoreLabels), panes: panes(), spaces: spaces(), links, offline, closed, parents });
+      { agents: unlabelled(live, terms, settings.ignoreLabels), panes: panes(), spaces: allSpaces, links, offline, closed, parents });
     this.remember(tasks, kept);
     return tasks;
   }

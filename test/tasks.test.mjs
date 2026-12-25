@@ -895,6 +895,31 @@ const closedAgent = (address, branch, more = {}) => ({ address, app: "claude-cod
   icon: "icons/claude.svg", tint: false, space: "s", spaceName: "api", tab: "tab0", tabName: "tab 0", machine: null,
   label: "agent", cwd: "/code/0", branch, repo: { root: "/code/0", main: "/code/0", slugs: ["acme/api"] }, link: null, at: 1, ...more });
 
+test("exact space exclusions hide live and closed agents without hiding their tracker tasks", () => {
+  const ignoreSpaces = ["gr-gradual-platform", "hc-bots"];
+  const data = { linear: { issues: [linear("A-1")] }, repos: repos(4), ignoreSpaces };
+  const l = live(["blocked", "a-1-live"], ["idle", "main"], ["idle", "main"], ["idle", "main"]);
+  l.spaces = ["gr-gradual-platform", "hc-bots", "hc-bots", "hc-bots-dev"].map((name, i) => ({
+    id: i === 2 ? "remote/s2" : `s${i}`, name, machine: i === 2 ? "remote" : null, tabs: [l.spaces[0].tabs[i]],
+  }));
+  l.agents.forEach((a, i) => { a.space = l.spaces[i].id; });
+  l.agents[2].address = "remote/t2";
+  l.closed = [
+    closedAgent("old-renamed", "a-1-old", { space: "s0" }),
+    closedAgent("old-missing", "a-1-old", { space: "gone", spaceName: "hc-bots" }),
+    closedAgent("old-visible", "a-1-old", { space: "s3", spaceName: "hc-bots" }),
+  ];
+
+  const tasks = buildTasks(data, l);
+  const issue = tasks.find((task) => task.key === "linear:A-1");
+  assert.equal(issue.stage, "todo");
+  assert.deepEqual(issue.agents, []);
+  assert.deepEqual(issue.closed.map((a) => a.address), ["old-visible"]);
+  assert.deepEqual(tasks.flatMap((task) => task.agents.map((a) => a.address)), ["t3"]);
+  assert.deepEqual(buildTasks({ ...data, ignoreSpaces: [] }, l).flatMap((task) => task.agents.map((a) => a.address)).sort(),
+    ["remote/t2", "t0", "t1", "t3"]);
+});
+
 test("a closed agent stays on its task, greyed, and decides nothing of it", () => {
   const data = { linear: { issues: [linear("A-1")] }, repos: repos(1) };
   const gone = closedAgent("t9", "a-1-x");

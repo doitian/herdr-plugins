@@ -494,8 +494,9 @@ parent's details list them under Subtasks, and a child's details name its parent
 
 A task its tracker calls done (or cancelled) is not listed, nor are the agents on its branch; the same goes for a
 task whose key is in settings' `ignore`. An agent whose terminal has a label settings' `ignoreLabels` names
-(`hc-bot` by default, whatever its value: `hc label $HC_TERMINAL_ID hc-bot=triage`) is not listed at all. An agent that is a
-task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
+(`hc-bot` by default, whatever its value: `hc label $HC_TERMINAL_ID hc-bot=triage`) is not listed at all. `ignoreSpaces`
+also hides live and closed agents from spaces with those exact names, without hiding their tracker tasks. An agent that
+is a task of its own goes when its tab is closed. To do is shown last, under the work that is under way.
 
 The **Tasks** button at the end of the tab row (or ⌘⌥T, ⌘⌃T; Ctrl+Alt+T on Windows and Linux) brings the list up when
 the sidebar is hidden or shows a task's details, and hides the sidebar when the list shows; the palette's entry for
@@ -931,7 +932,7 @@ computer even while another machine's space is shown) and applied as soon as you
 readable only by you, when it's missing, and on every install brings it up to date: the options this version has and
 the file doesn't are added with their defaults, the ones it no longer has are taken out, and it prints which it added
 and which it removed. Nothing you set is changed: a value stays as it is, a list (`stages`, `ignore`, `ignoreLabels`,
-`jira.customFields`) is taken whole, and the two maps whose keys are yours, `models` (one per agent) and
+`ignoreSpaces`, `jira.customFields`) is taken whole, and the two maps whose keys are yours, `models` (one per agent) and
 `branch.overrides` (one per ticket prefix), never gain or lose a key. A file that has
 to lose an option is kept beside it as `command-center.json.before-command-center` first, 0600 like the file itself,
 and a later install that has to take something out replaces that copy, as the themes' copies are. Both are staged in a
@@ -948,7 +949,8 @@ file for the notes it keeps in Linear documents: nothing of the key reaches shar
 | `repoRoots` | `null` | folders Start lists repos from, three levels deep, here and on each machine Herdr reaches (a machine with its own `command-center.json` uses that file's); `null`: the parent folders of the repos open in Herdr |
 | `folders.start` | `"$HOME/codebase"` | where Open folder starts on the machine the focused terminal is on, and on a machine switched to with `<machine>:`; `~` and `$HOME` mean that machine's home, a relative path is from it (opening the picker on a machine with its own `command-center.json` uses that file's) |
 | `ignore` | `[]` | tasks to leave out of the sidebar, by key as it shows them: `["SC-1234", "fiber#931"]` |
-| `ignoreLabels` | `["hc-bot"]` | agents to leave out of the sidebar: one whose terminal has any of these labels, whatever its value; `[]` lists them all |
+| `ignoreLabels` | `["hc-bot"]` | agents to leave out of the sidebar: one whose terminal has any of these labels, whatever its value; `[]` disables label exclusions |
+| `ignoreSpaces` | `[]` | agents to leave out of Tasks by exact, case-sensitive space name, on any machine; `[]` disables space exclusions |
 | `models` | `{ "claude": ["fable", "opus", "sonnet", "haiku"] }` | the models Start offers for an agent, by its name in the dialog (`"Claude Code"`, `"pi"`) or its key; add agents as you need: `"pi": ["openai-codex/gpt-6.1-sol"]` |
 | `create` | `{ "linear": { "team": "" }, "jira": { "project": "", "type": "Task" } }` | where Create ticket starts from; empty: what you used last, and for Jira the project most of your sprint is in |
 | `ai` | see below | which agent writes summaries, ticket drafts, first messages and branch names, with which model and effort |
