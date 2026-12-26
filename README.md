@@ -161,13 +161,20 @@ makes the rows and `history.js` remembers the searches (its tests are `test/pick
 JavaScript the tests run without a window.
 
 Everything ⌘P does today is still there and still works: a row per tab under the name of its space (with the space's
-avatar, in the colour the Herdr mods give it), spaces that need you first, quiet spaces (no agent running) folded under
+avatar, in the colour the Herdr mods give it), spaces with an agent that needs you first, then those with one that has
+finished, then the other busy ones, quiet spaces (no agent running) folded under
 `earlier: 3 quiet spaces ▾`, each tab's status (a spinner while an agent works, "needs you", "finished"), who is in it
 and how many agents work under them, then `new tab`, `new space` and `new space on <machine>` for each connected machine.
 A space on another computer says which one in its heading (`platform on d7l`), and while searching its rows carry the
 machine too. The fixed line under the search box shows the selected tab's space and terminal ID. Click the ID or
 press Ctrl+Y to copy it without leaving the picker. Remote IDs include the machine (`d7l/t42`). For a split tab,
 the picker uses the focused terminal, or the first terminal if none has focus.
+The picker opens with the tab you are in selected, and its space is listed even when it is quiet. The list itself opens at
+the top, so the spaces that need you are in view even when the selected tab is further down (the fixed line names it);
+the first ↑ or ↓ scrolls to the selection. The order of the spaces is taken as
+the picker opens, so an agent that finishes meanwhile doesn't move the rows.
+The first nine tabs of this list are numbered. Type just that digit and the list stays whole with that tab selected, so
+`3` Enter goes to tab 3. Anything longer is a search, as is a digit no tab has; search results have no numbers.
 ↑ ↓ and Ctrl+J/Ctrl+K move, Enter goes to the tab, Ctrl+P/Ctrl+N walk the searches, `earlier` unfolds, Esc leaves, and
 the wheel scrolls. Ctrl+D asks before closing only the selected terminal, not its sibling splits. The confirmation
 offers three unchecked options: delete the linked worktree, delete the local branch, and delete its tracked remote

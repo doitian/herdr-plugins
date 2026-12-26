@@ -1,8 +1,9 @@
 // Cmd+P, fuzzy. Herdr's own Go to… in the same popup, with a search box that finds a tab by any part of what it is —
 // its name, its folder, its branch, its space or machine, its agents — instead of one exact substring, and picks the
-// best match first. It lists and does what Herdr's picker lists and does: a row per tab under the space it is in, busy
-// spaces first, quiet ones folded under "earlier", new tab and new space here or on a connected machine, ↑ ↓ (and, as in
-// vim, ctrl+j and ctrl+k) and Enter, ctrl+d asks to close the terminal, ctrl+p and ctrl+n step through the searches, Esc
+// best match first. It lists and does what Herdr's picker lists and does: a row per tab under the space it is in,
+// spaces that need you first, then finished ones, then the rest, quiet ones folded under "earlier", new tab and new
+// space here or on a connected machine, ↑ ↓ (and, as in vim, ctrl+j and ctrl+k) and Enter, a single digit selects the
+// tab with that number, ctrl+d asks to close the terminal, ctrl+p and ctrl+n step through the searches, Esc
 // leaves. install.mjs binds the picker's key to it (⌘P, Ctrl+Shift+K on Windows and Linux) and keeps Herdr's own picker
 // on a fallback (⌘⌥P, Alt+Shift+P there).
 //
@@ -11,7 +12,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, Checkbox, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, exec, hc, settings, theme, props, openOverlay, closeOverlay, shared, setShared, notify, appHome, readTextFile, writeTextFile } from "herdr";
-import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "./rows.js";
+import { MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, keepSelection, moveSelection, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, spaceUrgency, strip, tabNumber, visibleWindow } from "./rows.js";
 import { entries, record, step, KEY as HISTORY } from "./history.js";
 import { guarded } from "./errors.js";
 import { CLEANUP_LABELS, cleanupOptions, closeAndClean, stepCleanupOption } from "./close-terminal.js";
@@ -66,11 +67,15 @@ export default class Picker extends View {
       this.initConfirmation(closeTerminal, cx);
       return;
     }
+    this.urgency = spaceUrgency({ spaces: spaces(), agents: agents() });
     this.query = "";
     this.showEarlier = false;
     this.machines = [];
     this.at = null;
     this.scroll = 0;
+    // The list opens at its top, where the spaces that need you are, even when the selected tab is further down. It
+    // follows the selection from the first key that moves it or changes the list.
+    this.following = false;
     // The last ten searches, and where ctrl+p and ctrl+n are in them: `histAt` null means nothing recalled, and
     // `histDraft` is what the box held before the first step.
     this.history = entries(localStorage.getItem(HISTORY));
@@ -82,14 +87,17 @@ export default class Picker extends View {
     this.listWidth = LIST_WIDTH;
     this.input.on("change", (_e, cx) => {
       const value = this.input.value();
-      // Typing starts the list over at its best match. A value this file wrote itself — a recalled query — is already
+      // Typing starts the list over at its best match, or at the tab whose number was typed. A value this file wrote
+      // itself — a recalled query — is already
       // `this.query`, so the row the recall chose (and the scroll it kept) stands; the box's `set_value` emits no
       // `change` at all, and this is what keeps it so if it ever does.
       const typed = value !== this.query;
       this.query = value;
       if (typed) {
-        this.at = 0;
+        const { rows, numbered } = this.rows();
+        this.at = Math.max(0, rows.filter((r) => r.kind !== "head").indexOf(numbered[tabNumber(value) - 1]));
         this.scroll = 0;
+        this.following = true;
       }
       cx.notify();
     });
@@ -256,7 +264,7 @@ export default class Picker extends View {
   rows() {
     const base = buildRows(
       { spaces: spaces(), terminals: terminals(), agents: agents(), panes: panes() },
-      { machines: this.machines, github: shared("cc.github"), repos: shared("cc.repos")?.byCwd },
+      { machines: this.machines, github: shared("cc.github"), repos: shared("cc.repos")?.byCwd, urgency: this.urgency },
     );
     return arrange(base, { query: this.query, showEarlier: this.showEarlier });
   }
@@ -266,9 +274,10 @@ export default class Picker extends View {
   }
 
   // The query a row was chosen by has run: it goes to the front of the searches remembered. Unfolding `earlier` runs
-  // nothing, and neither does leaving with Esc, so neither is kept.
+  // nothing, and neither does leaving with Esc, so neither is kept. A tab's number is no search: it is another tab's next
+  // time.
   remember() {
-    const next = record(this.history, this.query);
+    const next = tabNumber(this.query) ? this.history : record(this.history, this.query);
     if (next !== this.history) {
       this.history = next;
       localStorage.setItem(HISTORY, JSON.stringify(next));
@@ -292,6 +301,7 @@ export default class Picker extends View {
       this.query = next.value;
       this.input.set_value(next.value);
       this.at = keepSelection(this.pickable(), selected?.id);
+      this.following = true;
       cx.notify();
     }
     return true;
@@ -303,6 +313,7 @@ export default class Picker extends View {
     if (!r) return;
     if (r.kind === "earlier") {
       this.showEarlier = !this.showEarlier;
+      this.following = true;
       this.at = Math.max(0, this.pickable().findIndex((x) => x.kind === "earlier"));
       this.input.focus();
       cx.notify();
@@ -332,7 +343,7 @@ export default class Picker extends View {
   // column but the marker has a width of its own and truncates, so no cell can paint over the one beside it, and the
   // name is never squeezed by a neighbour's text. The lead of a group is drawn in the same columns as its rows, so a
   // space's name sits over the names of the tabs under it.
-  row(r, on, t, pickable, cols) {
+  row(r, on, t, pickable, cols, number) {
     const gap = ROW.gap;
     if (r.kind === "head") {
       return h_flex().mx(ROW.margin).px(ROW.pad).h(boxOf(r)).pt(10).pb(3).items_center().text_size(11).font_semibold().text_color(t.dim)
@@ -362,10 +373,12 @@ export default class Picker extends View {
     }
     const color = r.tab.status === "blocked" ? t.blocked : r.tab.status === "done" ? t.done : null;
     const badge = r.tab.status === "blocked" ? "needs you" : r.tab.status === "done" ? "finished" : "";
-    return h_flex().id(`cc-picker-${r.tab.id}`).mx(ROW.margin).px(ROW.pad).h(boxOf(r)).rounded(7).gap(gap).items_center().cursor_pointer()
+    return h_flex().id(`cc-picker-${r.tab.id}`).mx(ROW.margin).px(ROW.pad).h(boxOf(r)).rounded(7).gap(gap).items_center().cursor_pointer().relative()
       .when(on, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
       .on_click(click((_e, cx) => this.go(pickable.indexOf(r), cx)))
+      // In the row's left padding, so the columns keep their widths.
+      .when(number > 0, (el) => el.child(div().absolute().left(2).text_size(10).text_color(t.dim).child(String(number))))
       .child(this.glyph(t, r.tab.status))
       .child(div().w(cols.name).flex_none().min_w(0).truncate().text_color(t.foreground).when(r.here, (d) => d.font_semibold()).child(r.tab.name))
       .child(div().w(cols.status).flex_none().min_w(0).truncate().text_size(11).when(Boolean(color), (d) => d.text_color(color)).child(badge))
@@ -389,7 +402,7 @@ export default class Picker extends View {
   render() {
     const t = theme();
     if (this.confirmation) return this.renderConfirmation(t);
-    const { rows, matched, hasMachine } = this.rows();
+    const { rows, matched, hasMachine, numbered } = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are, and on the best match once something is typed.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.here));
@@ -401,7 +414,9 @@ export default class Picker extends View {
     // depends on the rows it holds, so a filtered list comes back into the same window.
     const height = 320;
     const { tops, total } = strip(rows);
-    this.scroll = scrollToSelection({ rows, tops, total, selectable: pickable, at: this.at, scroll: this.scroll, height });
+    this.scroll = this.following
+      ? scrollToSelection({ rows, tops, total, selectable: pickable, at: this.at, scroll: this.scroll, height })
+      : clampScroll(this.scroll, total, height);
     // Only the rows in view are drawn: the list is a window over the strip.
     const { first, last, lead } = visibleWindow({ rows, tops, total, scroll: this.scroll, height });
     const drawn = rows.slice(first, last);
@@ -448,6 +463,7 @@ export default class Picker extends View {
         const by = selectionStep(e);
         if (!by) return;
         this.at = moveSelection({ at: this.at, length: pickable.length, by });
+        this.following = true;
         cx.stop_propagation();
         cx.notify();
       })
@@ -481,7 +497,7 @@ export default class Picker extends View {
           .when(total > height, (el) => el.overflow_hidden().on_scroll_wheel((e, cx) => {
             this.scroll = clampScroll(this.scroll - e.delta.y, total, height);
             // The selection comes with it, or the next render would scroll straight back to where it was.
-            this.at = selectionAlongWheel({ rows, tops, selectable: pickable, at: this.at, scroll: this.scroll, height });
+            if (this.following) this.at = selectionAlongWheel({ rows, tops, selectable: pickable, at: this.at, scroll: this.scroll, height });
             cx.notify();
           }))
           // The row columns are worked out from this width: window px, so the zoom is taken out first.
@@ -493,7 +509,7 @@ export default class Picker extends View {
             }
           })
           .when(lead > 0, (el) => el.child(div().h(lead).flex_none()))
-          .children(drawn.map((r) => this.row(r, r === sel, t, pickable, cols))),
+          .children(drawn.map((r) => this.row(r, r === sel, t, pickable, cols, numbered.indexOf(r) + 1))),
       );
   }
 }

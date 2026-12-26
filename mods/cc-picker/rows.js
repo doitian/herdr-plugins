@@ -1,6 +1,6 @@
 // What the picker lists and how the search box narrows it, apart from the drawing: one row per tab, grouped under the
-// space it is in while nothing is typed (busy spaces first, quiet ones folded under "earlier", as Herdr's own Go to…
-// does), and a single ranked list once something is. The last rows make new work. `spaces()`, `panes()`, `agents()`
+// space it is in while nothing is typed (spaces that need you first, then finished ones, then the other busy ones, with
+// quiet ones folded under "earlier"), and a single ranked list once something is. The last rows make new work. `spaces()`, `panes()`, `agents()`
 // and `terminals()` are passed in, so this runs outside Herdr in the tests.
 
 import { score, words } from "./fuzzy.js";
@@ -93,6 +93,10 @@ export function selectionStep({ key, modifiers = {} } = {}) {
   return 0;
 }
 
+// The number a query is when it is one digit and nothing else, and 0 for any other query. The first nine tabs of the
+// grouped list are numbered; a heading, the `earlier` fold and the rows for new work are not.
+export const tabNumber = (query) => (/^[1-9]$/.test(query.trim()) ? Number(query) : 0);
+
 // The row one step away, wrapping at both ends as Herdr's own picker wraps: down from the last row is the first, up from
 // the first is the last. Every selectable row is in the one list — the tabs, the folded `earlier` row and the rows for new
 // work — so a step reaches each of them, and the render's scrollToSelection keeps whichever it lands on in the window.
@@ -147,7 +151,18 @@ function shortPath(path) {
   return parts.slice(-2).join("/");
 }
 
-export function buildRows({ spaces = [], terminals = [], agents = [], panes = [] } = {}, { machines = [], github = null, repos = null } = {}) {
+// Where each space goes among the busy ones: 0 when an agent in it needs you, 1 when one has finished, 2 otherwise. Every
+// agent is looked at, since a space's own status is only its most urgent one and may say "working" over a finished agent.
+export function spaceUrgency({ spaces = [], agents = [] } = {}) {
+  return new Map(spaces.map((space) => {
+    const statuses = [space.status, ...space.tabs.map((tab) => tab.status), ...agents.filter((a) => a.space === space.id).map((a) => a.status)];
+    return [space.id, statuses.includes("blocked") ? 0 : statuses.includes("done") ? 1 : 2];
+  }));
+}
+
+// `urgency` is passed in by the picker, which takes it once as it opens: an agent finishing while the list is up must not
+// move the selection to another tab or renumber the tabs.
+export function buildRows({ spaces = [], terminals = [], agents = [], panes = [] } = {}, { machines = [], github = null, repos = null, urgency = spaceUrgency({ spaces, agents }) } = {}) {
   const live = terminals.filter((t) => t.state === "live");
   const prs = pullRequests(github);
   const panesOf = new Map();
@@ -208,8 +223,11 @@ export function buildRows({ spaces = [], terminals = [], agents = [], panes = []
     }
   }
   const groups = spaces.map((space) => ({ space, rows: ctx.filter((row) => row.space === space) })).filter((g) => g.rows.length);
-  const busy = groups.filter((g) => g.space.status).sort((a, b) => (b.space.status === "blocked") - (a.space.status === "blocked"));
-  const quiet = groups.filter((g) => !g.space.status);
+  // The space you are in is never folded, so the picker can open on its tab; a quiet one goes after the busy ones.
+  const isHere = (g) => g.rows.some((row) => row.here);
+  const rankOf = (g) => (g.space.status ? urgency.get(g.space.id) ?? 2 : 3);
+  const busy = groups.filter((g) => g.space.status || isHere(g)).sort((a, b) => rankOf(a) - rankOf(b));
+  const quiet = groups.filter((g) => !g.space.status && !isHere(g));
   return { ctx, busy, quiet, news: newRows(machines) };
 }
 
@@ -232,12 +250,14 @@ export function newRows(machines = []) {
   ];
 }
 
-// The rows to draw, with the rows a query keeps, best first. Without a query this is Herdr's own list: each busy
-// space under its name, the quiet ones folded under "earlier" unless they are out, then the rows for new work.
+// The rows to draw, with the rows a query keeps, best first. Without a query this is each busy
+// space under its name, most urgent first, the quiet ones folded under "earlier" unless they are out, then the rows for new work.
+// A tab's number leaves that list whole, for the picker to select the tab in; a digit no tab has is a query like any other.
 export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = false } = {}) {
   const typed = words(query);
   const hasMachine = (rows) => rows.some((row) => row.kind === "ctx" && Boolean(row.space.machine));
-  if (!typed.length) {
+  const number = tabNumber(query);
+  if (!typed.length || number) {
     const rows = [];
     const add = (group) => { rows.push({ kind: "head", id: `head:${group.space.id}`, space: group.space }); rows.push(...group.rows); };
     busy.forEach(add);
@@ -246,7 +266,8 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
       if (showEarlier) quiet.forEach(add);
     }
     rows.push(...news);
-    return { rows, matched: rows.filter((row) => row.kind === "ctx").length, hasMachine: hasMachine(rows) };
+    const tabs = rows.filter((row) => row.kind === "ctx");
+    if (number <= tabs.length) return { rows, matched: tabs.length, hasMachine: hasMachine(rows), numbered: tabs.slice(0, 9) };
   }
   const ranked = rank([...ctx, ...news], typed);
   // A tab found by something its title doesn't show says what that was, and every tab found by its own name says which
@@ -258,7 +279,7 @@ export function arrange({ ctx, busy, quiet, news }, { query = "", showEarlier = 
   });
   const shown = new Set(rows.map((row) => row.id));
   rows.push(...news.filter((row) => !shown.has(row.id)));
-  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length, hasMachine: hasMachine(rows) };
+  return { rows, matched: ranked.filter((hit) => hit.row.kind === "ctx").length, hasMachine: hasMachine(rows), numbered: [] };
 }
 
 // Where the selected terminal is, for the fixed line above the list: its space, and the machine when it is on another

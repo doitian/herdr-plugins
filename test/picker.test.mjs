@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { score, startsWord, words } from "../mods/cc-picker/fuzzy.js";
-import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, strip, visibleWindow } from "../mods/cc-picker/rows.js";
+import { HEIGHT, MARKER, ROW, aboveOf, arrange, boxOf, buildRows, clampScroll, heightOf, keepSelection, moveSelection, newRows, rowColumns, scrollToSelection, selectionAlongWheel, selectionStep, selectedPlace, spaceUrgency, strip, tabNumber, visibleWindow } from "../mods/cc-picker/rows.js";
 
 const tab = (id, name, more = {}) => ({
   id, index: 1, name, named: true, active: false, status: null, panes: 1, zoomed: false, settled: false,
@@ -133,6 +133,55 @@ test("a space that needs you is listed before one that works", () => {
   assert.equal(rows[0].space.status, "blocked");
   const heads = rows.filter((r) => r.kind === "head").map((r) => r.space.id);
   assert.deepEqual(heads, ["s2", "s1"]);
+});
+
+const headIds = (rows) => rows.filter((r) => r.kind === "head").map((r) => r.space.id);
+
+test("spaces that need you come first, then finished ones, then the rest", () => {
+  const spaces = [
+    space("idle", "idle", [tab("a", "a")], { status: "idle" }),
+    space("mixed", "mixed", [tab("b", "b", { status: "working" })], { status: "working" }),
+    space("working", "working", [tab("c", "c")], { status: "working" }),
+    space("done", "done", [tab("d", "d")], { status: "done" }),
+    space("blocked", "blocked", [tab("e", "e")], { status: "blocked" }),
+  ];
+  const agents = [
+    agent("t1", "b", "pi", { space: "mixed", status: "working" }),
+    agent("t2", "b", "pi", { space: "mixed", status: "done" }),
+  ];
+  assert.deepEqual(headIds(arrange(buildRows({ spaces, agents })).rows), ["blocked", "mixed", "done", "idle", "working"]);
+
+  const urgency = spaceUrgency({ spaces, agents });
+  spaces[0].status = "done";
+  assert.deepEqual(headIds(arrange(buildRows({ spaces, agents }, { urgency })).rows), ["blocked", "mixed", "done", "idle", "working"],
+    "the order taken when the picker opened stands");
+});
+
+test("the tab you are in is listed even when its space is quiet, after the busy spaces", () => {
+  const data = world();
+  data.spaces[0].tabs[0].active = true;
+  const { rows } = arrange(buildRows(data, { machines }));
+  assert.deepEqual(headIds(rows), ["s2", "s1"]);
+  assert.ok(rows.some((r) => r.here));
+  assert.equal(rows.find((r) => r.kind === "earlier").count, 1);
+});
+
+test("a single digit keeps the list whole and picks the tab with that number", () => {
+  const spaces = [space("s", "s", Array.from({ length: 12 }, (_, i) => tab(`n${i + 1}`, `n${i + 1}`)), { status: "idle" })];
+  const base = buildRows({ spaces }, { machines });
+  const whole = arrange(base);
+  assert.deepEqual(whole.numbered.map((r) => r.tab.id), ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"]);
+  assert.deepEqual(arrange(base, { query: "3" }), whole);
+  assert.equal(tabNumber("3"), 3);
+  for (const query of ["", "0", "12", "3a", "1 2"]) assert.equal(tabNumber(query), 0, query);
+  assert.deepEqual(arrange(base, { query: "12" }).numbered, [], "search results have no numbers");
+});
+
+test("a digit no tab has is searched for", () => {
+  const spaces = [space("s", "s", [tab("a", "issue-7"), tab("b", "docs")], { status: "idle" })];
+  const { rows, numbered } = arrange(buildRows({ spaces }), { query: "7" });
+  assert.deepEqual(rows.filter((r) => r.kind === "ctx").map((r) => r.tab.id), ["a"]);
+  assert.deepEqual(numbered, []);
 });
 
 test("a row is found by its name, its space, its machine, its agents, its folder, its branch and its panes", () => {
