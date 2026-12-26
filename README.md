@@ -340,15 +340,20 @@ or a connected Herdr machine; when the Tasks sidebar is collapsed and at least o
 appears at the end of the **Tasks** button in the toolbar. Hover for the breakdown; **Partial** means a machine
 couldn't be read or is still
 being checked. Machines without `hc-inbox-cli` are skipped. If none has it, the bar stays hidden. After installing
-the CLI, reconnect that machine or reload Command Center. Each inbox needs a running server and a CLI with
-`count --status pending`.
+the CLI, reconnect that machine or reload Command Center. Each inbox needs a running server and
+`hc-inbox-cli`, 0.8.0 or newer for live counts.
 
 Click the count to open a focused `hc-inbox-tui` dialog on a machine with work (or an available inbox at zero).
-**Previous** and **Next** cycle through machines with pending messages and focus the new inbox. The list refreshes
-on opening and every two seconds while the dialog is open. Close with **×** or quit the TUI with `q`.
-Normally checks start two minutes apart and double
-to sixteen while the total stays the same. Agent status changes also prompt a check of the affected machines,
-at most once every two minutes.
+**Previous** and **Next** cycle through machines with pending messages and focus the new inbox. Close with **×**
+or quit the TUI with `q`.
+
+Counts update as soon as a message arrives, is answered or is linked: each machine keeps one
+`hc-inbox-cli count --waiting --wait` open while the window is visible, and is read again when a hidden window
+returns. A machine that can't be read keeps its last known count; one whose live count drops is retried after ten
+seconds, then after 2, 4, 8, then every 16 minutes. A machine with an older CLI is polled instead: every two seconds
+while the inbox dialog is open, otherwise two minutes apart, doubling to sixteen while its count stays the same.
+Agent status changes there prompt a check at most every two minutes. An upgraded CLI is noticed at the next
+scheduled check.
 
 The sidebar shows one view at a time, picked in its header:
 

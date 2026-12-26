@@ -74,7 +74,7 @@ export default class Sync extends View {
     // The window may skip rendering while covered. Arm the next timer on completion, not on redraw.
     this.inbox = new InboxSync(exec, spawn, (rows) => setShared("cc.inbox", rows), (cx) => {
       if (!this.settings.demo) this.wakeIn(cx, this.inbox.check(cx));
-    });
+    }, Date.now, () => appWindow()?.visible !== false);
     if (checking()) return;
     // Settings first, then the rest: before they load, every source would look unconfigured.
     spawn(cx, async (cx) => {
@@ -430,6 +430,8 @@ export default class Sync extends View {
   }
 
   render(cx) {
+    // Read here so Herdr renders the strip again, and paused reads resume, when a hidden window returns.
+    void appWindow()?.visible;
     if (this.loaded && !checking()) {
       this.syncRepos(cx);
       const asked = shared("cc.refresh") ?? 0, scan = shared("cc.repos.scan") ?? 0;

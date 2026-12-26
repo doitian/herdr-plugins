@@ -315,8 +315,8 @@ export default class Tasks extends View {
   init(_props, cx) {
     if (props()?.inbox) {
       this.role = "inbox";
-      // Only this window's title bar requests live counts. Its timer goes away with the terminal.
-      if (!checking()) cx.timer.every(2_000, () => run("cc-sync.inbox"));
+      // A CLI before 0.8.0 can't report changes as they happen, so ask while the dialog is open.
+      if (!checking()) cx.timer.every(2_000, () => { if (shared("cc.inbox")?.some((row) => row.legacy)) run("cc-sync.inbox"); });
       return;
     }
     this.role = props()?.button ? "button" : props()?.menu ? "menu" : props()?.notes || props()?.link || props()?.parent ? "pick" : props()?.create ? "create"

@@ -7,178 +7,315 @@ const minute = 60_000;
 const ready = (name) => ({ name, layout: "ready" });
 const agent = (address, status) => ({ address, status });
 
-function scanner(counts, lookup = async () => { throw new Error("unreachable"); }) {
-  const calls = [], jobs = [];
-  let time = 0, rows;
-  const exec = async (program, _args, { on }) => {
-    if (program !== "hc-inbox-cli") return lookup(program, on);
-    calls.push(on);
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+// A host is its count, an Error every read of it rejects with, or a promise of either. `legacy` hosts have a CLI
+// before 0.8.0. Standing waits stay open until a test ends them.
+function scanner(entries, { legacy = [], lookup = async () => { throw new Error("unreachable"); } } = {}) {
+  const counts = new Map(entries), calls = [], waits = [], cx = {};
+  const state = { time: 0, visible: true, rows: undefined, wake: undefined, published: 0 };
+  const exec = async (program, args, { on, timeout }) => {
+    if (program !== "hc-inbox-cli") {
+      assert.equal(timeout, 5_000);
+      return lookup(program, on);
+    }
+    const line = args.join(" ");
+    calls.push(`${on ?? "local"}: ${line}`);
+    if (args.includes("--wait")) {
+      assert.equal(timeout, 315_000);
+      assert.ok(!waits.some((w) => w.on === on), "one wait per host");
+      const { promise, resolve, reject } = Promise.withResolvers();
+      waits.push({ on, resolve, reject });
+      return promise;
+    }
+    assert.equal(timeout, 5_000);
+    if (legacy.includes(on) && args.includes("--waiting")) return { code: 2, stdout: "" };
     const count = await counts.get(on);
     if (count instanceof Error) throw count;
-    return { code: 0, stdout: `${count}\n` };
+    return typeof count === "object" ? count : { code: 0, stdout: `${count}\n` };
   };
-  const cx = {};
-  let wake;
-  const sync = new InboxSync(exec, (cx, body) => jobs.push(body(cx)), (value) => { rows = value; },
-    (cx) => { wake = sync.check(cx); }, () => time);
-  const hosts = [...counts.keys()].map(ready);
-  const check = (immediate) => sync.check(cx, immediate);
-  return { calls, check, get rows() { return rows; }, get wake() { return wake; }, advance: (ms) => { time += ms; },
-    observe: (agents = [], machines = hosts) => sync.observe(machines, agents),
-    async drain() { await Promise.all(jobs.splice(0)); },
-    async scan(immediate) { check(immediate); await this.drain(); return calls.splice(0); },
+  const sync = new InboxSync(exec, (cx, body) => { body(cx); }, (rows) => { state.rows = rows; state.published++; },
+    (cx) => { state.wake = sync.check(cx); }, () => state.time, () => state.visible);
+  return {
+    counts, state,
+    summary: () => inboxSummary(state.rows),
+    observe: (agents = [], machines = [...counts.keys()].map(ready)) => sync.observe(machines, agents),
+    check: (immediate) => sync.check(cx, immediate),
+    advance: (ms) => { state.time += ms; },
+    waiting: () => waits.map((w) => w.on),
+    async calls() { await settle(); return calls.splice(0); },
+    async scan(immediate) { sync.check(cx, immediate); return this.calls(); },
+    async end(on, outcome) {
+      const [wait] = waits.splice(waits.findIndex((w) => w.on === on), 1);
+      if (outcome instanceof Error) wait.reject(outcome);
+      else wait.resolve(typeof outcome === "object" ? outcome : { code: 0, stdout: `${outcome}\n` });
+      return this.calls();
+    },
   };
 }
 
-test("aggregate only connected hosts; failed counts aren't zero or truncated lists", async () => {
-  const counts = new Map([[null, 1001], ["desk", 2], ["old", new Error("unreachable")]]);
-  const s = scanner(counts);
-  s.observe([], [ready(null), ready("desk"), ready("old"), { name: "off", layout: "unavailable" }, { name: "slow", layout: "loading" }]);
-  assert.deepEqual(await s.scan(), [null, "desk", "old"]);
-  assert.equal(inboxSummary(s.rows).total, 1003);
-  assert.equal(inboxSummary(s.rows).partial, true);
-  counts.set("desk", "");
-  await s.scan(true);
-  assert.match(inboxSummary(s.rows).tip, /desk: 2 pending \(last known\)/);
-  s.observe([], [ready(null)]);
-  assert.equal(inboxSummary(s.rows).total, 1001);
-  assert.equal(inboxSummary(s.rows).partial, false);
-  counts.set("desk", 4);
-  s.observe([], [ready("desk")]);
-  assert.deepEqual(await s.scan(), ["desk"]);
-  assert.equal(inboxSummary(s.rows).total, 1005);
+const read = (host) => `${host}: count --waiting`;
+const wait = (host, count) => `${host}: count --waiting --wait ${count} --timeout 5m`;
+const poll = (host) => `${host}: count --status pending`;
+
+test("a fast read opens a standing wait, which publishes each new count and waits on it", async () => {
+  const s = scanner([[null, 1]]);
+  s.observe();
+  assert.deepEqual(await s.scan(), [read("local"), wait("local", 1)]);
+  assert.deepEqual(s.state.rows, [{ machine: null, count: 1, stale: false, legacy: false }]);
+  assert.deepEqual(await s.end(null, 3), [wait("local", 3)]);
+  assert.deepEqual(s.state.rows, [{ machine: null, count: 3, stale: false, legacy: false }]);
+  assert.equal(s.check(), Infinity);
 });
 
-test("no CLI disables the bar and stops scheduled, agent and peek scans", async () => {
-  const s = scanner(new Map([[null, new Error("not found")]]), async () => ({ code: 1 }));
+test("a wait that ends unchanged is opened again without publishing", async () => {
+  const s = scanner([[null, 2]]);
   s.observe();
   await s.scan();
-  assert.deepEqual(s.rows, []);
-  assert.equal(s.wake, Infinity);
-  s.advance(17 * minute);
+  const { published } = s.state;
+  s.advance(5 * minute);
+  assert.deepEqual(await s.end(null, 2), [wait("local", 2)]);
+  assert.equal(s.state.published, published);
+});
+
+test("immediate checks and agent reports don't duplicate a live wait or read", async () => {
+  const slow = Promise.withResolvers();
+  const s = scanner([[null, 1], ["desk", slow.promise]]);
+  s.observe([agent("t1", "working")]);
+  assert.deepEqual(await s.scan(), [read("local"), read("desk"), wait("local", 1)]);
   s.observe([agent("t1", "blocked")]);
-  assert.deepEqual(await s.scan(), []);
   assert.deepEqual(await s.scan(true), []);
+  slow.resolve(4);
+  assert.deepEqual(await s.calls(), [wait("desk", 4)]);
 });
 
-test("a missing CLI drops the host's old count, not other inboxes; reconnect probes again", async () => {
-  const counts = new Map([[null, 2], ["pc", 3]]);
-  const s = scanner(counts, async (program) => {
-    if (program === "sh") throw new Error("no shell");
-    return { code: 1 };
-  });
+test("an unchanged wait that ends at once is retried after 10 seconds, not in a loop", async () => {
+  const s = scanner([[null, 2]]);
   s.observe();
   await s.scan();
-  counts.set("pc", new Error("not found"));
-  await s.scan(true);
-  assert.equal(inboxSummary(s.rows).total, 2);
-  assert.equal(inboxSummary(s.rows).partial, false);
-  assert.deepEqual(inboxTargets(s.rows, null), []);
-  s.observe([agent("pc/t1", "working")]);
-  assert.deepEqual(await s.scan(true), [null]);
-  s.observe([], [ready(null)]);
-  counts.set("pc", 4);
-  s.observe();
-  assert.deepEqual(await s.scan(), ["pc"]);
-  assert.equal(inboxSummary(s.rows).total, 6);
+  assert.deepEqual(await s.end(null, 2), []);
+  assert.equal(s.summary().partial, false);
+  assert.equal(s.state.wake, 10_000);
+  s.advance(10_000);
+  assert.deepEqual(await s.scan(), [read("local"), wait("local", 2)]);
 });
 
-test("a remote inbox still works without a local CLI; a timeout on an installed host is retried", async () => {
-  const counts = new Map([[null, new Error("not found")], ["desk", 4]]);
-  const s = scanner(counts, async (_program, machine) => ({ code: machine ? 0 : 1 }));
+test("an immediate check reads beside an old wait and replaces it only when they disagree", async () => {
+  const s = scanner([[null, 2]], { lookup: async () => ({ code: 0 }) });
   s.observe();
   await s.scan();
-  assert.equal(inboxTargets(s.rows)[0].machine, "desk");
-  counts.set("desk", new Error("timeout"));
+  s.advance(minute);
+  assert.deepEqual(await s.scan(true), [read("local")]);
+  assert.deepEqual(s.waiting(), [null]);
+  s.advance(minute);
+  s.counts.set(null, new Error("timeout"));
+  assert.deepEqual(await s.scan(true), [read("local")]);
+  assert.equal(s.summary().partial, true);
+  assert.equal(s.state.wake, 10_000);
+  assert.deepEqual(await s.end(null, 9), []);
+  assert.equal(s.summary().total, 2);
+  s.advance(10_000);
+  s.counts.set(null, 4);
+  assert.deepEqual(await s.scan(), [read("local"), wait("local", 4)]);
+});
+
+test("a wait that ends during the read beside it wins", async () => {
+  const slow = Promise.withResolvers(), s = scanner([[null, 2]]);
+  s.observe();
+  await s.scan();
+  s.advance(minute);
+  s.counts.set(null, slow.promise);
+  assert.deepEqual(await s.scan(true), [read("local")]);
+  assert.deepEqual(await s.end(null, 3), [wait("local", 3)]);
+  slow.resolve(2);
+  assert.deepEqual(await s.calls(), []);
+  assert.equal(s.summary().total, 3);
+});
+
+test("a wait that fails during the read beside it doesn't allow a second read", async () => {
+  const slow = Promise.withResolvers(), s = scanner([[null, 2]], { lookup: async () => ({ code: 0 }) });
+  s.observe();
+  await s.scan();
+  s.advance(minute);
+  s.counts.set(null, slow.promise);
   await s.scan(true);
-  assert.equal(inboxSummary(s.rows).total, 4);
-  assert.equal(inboxSummary(s.rows).partial, true);
-  counts.set("desk", 0);
+  await s.end(null, new Error("timeout"));
+  assert.deepEqual(await s.scan(true), []);
+  slow.resolve(2);
+  assert.deepEqual(await s.calls(), []);
+  assert.equal(s.state.wake, 10_000);
+  s.advance(10_000);
+  assert.deepEqual(await s.scan(), [read("local"), wait("local", 2)]);
+});
+
+test("a window shown again during a wait reads beside it", async () => {
+  const s = scanner([[null, 1]]);
+  s.observe();
+  await s.scan();
+  s.advance(minute);
+  s.state.visible = false;
+  assert.deepEqual(await s.scan(), []);
+  s.state.visible = true;
+  assert.deepEqual(await s.scan(), [read("local")]);
+  assert.deepEqual(await s.scan(), []);
+});
+
+test("an upgraded CLI is noticed at the next regular poll", async () => {
+  const legacy = [null], s = scanner([[null, 1]], { legacy });
+  s.observe();
+  await s.scan();
+  assert.equal(s.state.rows[0].legacy, true);
+  legacy.pop();
   s.advance(2 * minute);
-  assert.deepEqual(await s.scan(), ["desk"]);
-  assert.equal(inboxSummary(s.rows).total, 0);
-  assert.equal(inboxSummary(s.rows).partial, false);
+  assert.deepEqual(await s.scan(), [read("local"), wait("local", 1)]);
+  assert.equal(s.state.rows[0].legacy, false);
 });
 
-test("full scans wait 2, 4, 8, 16, 16 minutes from completion and reset when the total changes", async () => {
-  const counts = new Map([[null, 0], ["desk", 0]]), s = scanner(counts);
+test("a slow or failing host holds no other back; a disconnected host's late result is ignored", async () => {
+  const slow = Promise.withResolvers();
+  const s = scanner([[null, 1], ["slow", slow.promise], ["bad", new Error("unreachable")], ["desk", 2]]);
+  s.observe([], [ready(null), ready("slow"), ready("bad"), ready("desk"), { name: "off", layout: "unavailable" }, { name: "loading", layout: "loading" }]);
+  await s.scan();
+  assert.deepEqual(s.waiting(), [null, "desk"]);
+  assert.equal(s.summary().total, 3);
+  assert.equal(s.summary().partial, true);
+  assert.deepEqual(await s.end("desk", 5), [wait("desk", 5)]);
+
+  s.observe([], [ready("desk")]);
+  assert.equal(s.summary().total, 6);
+  slow.resolve(50);
+  assert.deepEqual(await s.calls(), []);
+  assert.equal(s.summary().total, 6);
+
+  s.observe([], []);
+  s.observe([], [ready("desk")]);
+  assert.deepEqual(await s.end("desk", 90), [read("desk"), wait("desk", 2)]);
+  assert.equal(s.summary().total, 3);
+});
+
+test("a failed wait keeps the last count, retries after 10 seconds, then 2, 4, 8, 16, 16 minutes, then waits again", async () => {
+  const s = scanner([[null, 3]], { lookup: async () => ({ code: 0 }) });
   s.observe();
   await s.scan();
+  s.advance(5 * minute);
+  s.counts.set(null, new Error("timeout"));
+  assert.deepEqual(await s.end(null, new Error("timeout")), []);
+  assert.deepEqual(s.state.rows, [{ machine: null, count: 3, stale: true, legacy: false }]);
+  assert.match(s.summary().tip, /3 pending \(last known\)/);
+  assert.equal(s.state.wake, 10_000);
+  s.advance(10_000);
+  assert.deepEqual(await s.scan(), [read("local")]);
   for (const delay of [2, 4, 8, 16, 16]) {
-    assert.equal(s.wake, delay * minute);
+    assert.equal(s.state.wake, delay * minute);
     s.advance(delay * minute - 1);
+    assert.deepEqual(await s.scan(), []);
     assert.equal(s.check(), 1);
     s.advance(1);
-    assert.deepEqual(await s.scan(), [null, "desk"]);
+    assert.deepEqual(await s.scan(), [read("local")]);
   }
-  counts.set("desk", 1);
-  s.advance(16 * minute);
-  await s.scan();
-  assert.equal(s.check(), 2 * minute);
+  s.advance(minute);
+  assert.deepEqual(await s.scan(true), [read("local")]);
+  assert.equal(s.check(), 15 * minute);
+  s.counts.set(null, 3);
+  assert.deepEqual(await s.scan(true), [read("local"), wait("local", 3)]);
+  assert.deepEqual(s.state.rows, [{ machine: null, count: 3, stale: false, legacy: false }]);
+  await s.end(null, "");
+  assert.equal(s.summary().partial, true);
+  assert.equal(s.state.wake, 2 * minute);
 });
 
-test("agent transitions only refresh affected hosts, coalescing all reports within two minutes", async () => {
-  const s = scanner(new Map([[null, 0], ["a", 1], ["b", 2]]));
-  s.observe([agent("a/t1", "working")]);
+test("a missing CLI disables only its host until it reconnects", async () => {
+  const s = scanner([[null, new Error("not found")], ["pc", 3]], { lookup: async (program) => {
+    if (program === "sh") throw new Error("no shell");
+    return { code: 1 };
+  } });
+  s.observe();
   await s.scan();
-  s.advance(2 * minute);
-  await s.scan();
-  s.observe([agent("a/t1", "blocked")]);
-  assert.deepEqual(await s.scan(), ["a"]);
-  s.observe([agent("a/t1", "blocked")]);
+  assert.deepEqual(s.state.rows, [{ machine: "pc", count: 3, stale: false, legacy: false }]);
+  await s.end("pc", { code: 127, stdout: "" });
+  assert.deepEqual(s.state.rows, []);
+  assert.equal(s.state.wake, Infinity);
+  s.advance(17 * minute);
+  s.observe([agent("pc/t1", "blocked")]);
   assert.deepEqual(await s.scan(), []);
-  s.observe([agent("a/t1", "blocked"), agent("b/t1", "idle"), agent("t2", "working")]);
-  s.advance(2 * minute - 1);
-  assert.equal(s.check(), 1);
-  s.observe([agent("a/t1", "blocked"), agent("b/t1", "working")]);
-  s.advance(1);
-  assert.deepEqual(await s.scan(), [null, "b"]);
-  assert.equal(s.check(), 2 * minute);
+  assert.deepEqual(await s.scan(true), []);
+  s.observe([], []);
+  s.observe();
+  assert.deepEqual(await s.scan(), [read("pc"), wait("pc", 3)]);
 });
 
-test("opening a peek joins an active scan, ignores a disconnected host's late result and updates live while idle", async () => {
-  const slow = Promise.withResolvers();
-  const counts = new Map([[null, 1], ["a", slow.promise], ["b", 0]]), s = scanner(counts);
+test("a hidden window opens no waits; showing it reads first, then waits", async () => {
+  const s = scanner([[null, 1]]);
   s.observe();
-  s.check();
-  s.check(true);
-  assert.deepEqual(s.calls, [null]);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(s.calls, [null, "a"]);
-  s.advance(5000);
-  s.observe([], [ready("b")]);
-  s.check(true);
-  slow.resolve(5);
-  await s.drain();
-  assert.deepEqual(s.calls.splice(0), [null, "a", "b"]);
-  assert.equal(s.check(), 2 * minute);
-  assert.equal(inboxSummary(s.rows).total, 1);
-  counts.set(null, 0);
-  counts.set("b", 3);
-  assert.deepEqual(await s.scan(true), [null, "b"]);
-  assert.equal(inboxSummary(s.rows).total, 3);
-  assert.deepEqual(inboxTargets(s.rows, null).map((row) => row.machine), ["b"]);
-  counts.set("b", 0);
-  await s.scan(true);
-  assert.equal(inboxSummary(s.rows).total, 0);
-  assert.deepEqual(inboxTargets(s.rows, "b"), []);
-  assert.equal(inboxTargets(s.rows)[0].machine, null);
+  await s.scan();
+  s.state.visible = false;
+  assert.deepEqual(await s.end(null, 2), []);
+  assert.equal(s.summary().total, 2);
+  assert.equal(s.state.wake, Infinity);
+  assert.deepEqual(await s.scan(), []);
+  s.counts.set(null, 4);
+  assert.deepEqual(await s.scan(true), [read("local")]);
+  assert.equal(s.summary().total, 4);
+  s.counts.set(null, 5);
+  s.state.visible = true;
+  assert.deepEqual(await s.scan(), [read("local"), wait("local", 5)]);
+  assert.equal(s.summary().total, 5);
 });
 
-test("a report arriving during a targeted scan isn't lost or run in parallel", async () => {
-  const counts = new Map([[null, 1], ["a", 1], ["b", 1]]), s = scanner(counts);
+test("a CLI before 0.8.0 is polled after 2, 4, 8, 16, 16 minutes, and asked again for --waiting on reconnect", async () => {
+  const legacy = ["old"], s = scanner([[null, 1], ["old", 0]], { legacy });
   s.observe();
-  await s.scan();
-  s.advance(2 * minute);
-  await s.scan();
+  assert.deepEqual((await s.scan()).filter((call) => call.startsWith("old")), [read("old"), poll("old")]);
+  for (const delay of [2, 4, 8, 16, 16]) {
+    assert.equal(s.check(), delay * minute);
+    s.advance(delay * minute);
+    assert.deepEqual(await s.scan(), [read("old"), poll("old")]);
+  }
+  s.counts.set("old", 1);
+  assert.deepEqual(await s.scan(true), [read("local"), poll("old")]);
+  assert.equal(s.summary().total, 2);
+  assert.equal(s.check(), 2 * minute);
+  s.advance(minute);
+  assert.deepEqual(await s.scan(true), [read("local"), poll("old")]);
+  assert.equal(s.check(), minute);
+  legacy.pop();
+  s.observe([], []);
+  s.observe();
+  assert.deepEqual(await s.scan(), [read("old"), wait("old", 1)]);
+});
+
+test("agent transitions refresh only their own legacy host, at most once every two minutes", async () => {
+  const s = scanner([[null, 0], ["a", 1], ["b", 2]], { legacy: ["a", "b"] });
   s.observe([agent("a/t1", "working")]);
-  s.check();
-  s.observe([agent("a/t1", "working"), agent("b/t2", "blocked")]);
-  s.check();
-  await s.drain();
-  assert.deepEqual(s.calls.splice(0), ["a"]);
+  await s.scan();
   s.advance(2 * minute);
-  assert.deepEqual(await s.scan(), ["b"]);
+  await s.scan();
+  s.observe([agent("a/t1", "blocked"), agent("t2", "working")]);
+  assert.deepEqual(await s.scan(), [poll("a")]);
+  s.observe([agent("a/t1", "blocked"), agent("t2", "working")]);
+  assert.deepEqual(await s.scan(), []);
+  s.observe([agent("a/t1", "idle"), agent("t2", "working")]);
+  s.advance(2 * minute - 1);
+  assert.deepEqual(await s.scan(), []);
+  assert.equal(s.check(), 1);
+  s.advance(1);
+  assert.deepEqual(await s.scan(), [poll("a")]);
+});
+
+test("a report arriving during a legacy read isn't lost or run in parallel", async () => {
+  const s = scanner([[null, 1]], { legacy: [null] });
+  s.observe();
+  await s.scan();
+  const slow = Promise.withResolvers();
+  s.counts.set(null, slow.promise);
+  s.observe([agent("t1", "working")]);
+  assert.deepEqual(await s.scan(), [poll("local")]);
+  s.observe([agent("t1", "blocked")]);
+  assert.deepEqual(await s.scan(), []);
+  slow.resolve(1);
+  assert.deepEqual(await s.calls(), []);
+  s.advance(2 * minute);
+  assert.deepEqual(await s.scan(), [read("local"), poll("local")]);
 });
 
 test("cycle both ways past empty machines, including when the current inbox drains or disconnects", async () => {
