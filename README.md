@@ -378,7 +378,9 @@ The sidebar shows one view at a time, picked in its header:
   a branch or a PR, its branch with what that checkout's git says as a prompt does (`!` for uncommitted files, `↑2` ahead of its
   upstream, `↓1` behind it) and its PRs. The task of the pane you are in is highlighted, and
   the list scrolls to it when you move to another pane. Click a task's key (`SC-1234`, `docs#57`) to open the issue
-  or PR in the browser; click anywhere else on the task to open its details. The search box filters by key or text.
+  or PR in the browser; click the task row to open its details. Alt-click (Option-click on macOS) the row to focus
+  its first live agent's terminal without leaving the list, or keep the current terminal if it is one of the task's
+  agents. Alt-click does nothing when the row has no live agent. The search box filters by key or text.
   A right click on a task opens a menu: Star (Unstar while it is starred), the stages to move it to (In review,
   Ready and Shipped as they come, for a task in To do too) and Use its own stage for a task one of them holds, Set
   parent, and for an issue or PR, Start and Open in the browser; for an agent on no task, Link to a task and Create a
@@ -515,8 +517,8 @@ The **Tasks** button at the end of the tab row (or ⌘⌥T, ⌘⌃T; Ctrl+Alt+T 
 the sidebar is hidden or shows a task's details, and hides the sidebar when the list shows; the palette's entry for
 it does the same. The
 expand button in its header fills the terminal area with the sidebar, and the same button gives the terminals back;
-hiding the sidebar while zoomed (the Tasks button, ⌘⌥T or ⌘⌃T) does too, and an agent row in Details leaves the zoom to
-show its terminal.
+hiding the sidebar while zoomed (the Tasks button, ⌘⌥T or ⌘⌃T) does too. Alt-clicking a task row in the list or clicking
+an agent row in Details leaves the zoom to show the agent's terminal.
 The header's ↻ checks Linear, Jira and GitHub now and syncs stages and parents with the other Herdr apps, and the
 gear opens the settings file in a tab on this computer. The palette has "Tasks:
 zoom", "Tasks: show the list or hide the sidebar", "Tasks: refresh", "Tasks: settings" and "Tasks: standup" (see Standup).

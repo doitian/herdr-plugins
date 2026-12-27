@@ -1672,7 +1672,7 @@ export default class Tasks extends View {
     const starting = new Set((shared("cc.start.jobs") ?? []).map((j) => `${j.item.provider}:${j.item.identifier}`));
     const stop = (_e, cx) => cx.stop_propagation();
     const focus = (a) => { run("space.select", { id: a.space }); run("tab.select", { id: a.tab }); run("pane.focus", { terminal: a.address }); };
-    // An agent row is a request to see that terminal, which the zoom is hiding: leave the zoom first.
+    // A direct jump to an agent must leave the sidebar zoom so the terminal is visible.
     const go = (a, cx) => { if (isZoomed(layout())) toggleZoom(cx); focus(a); };
 
     const icon = (id, path, tip, action) => div().id(id).size(24).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted)
@@ -1893,7 +1893,12 @@ export default class Tasks extends View {
           .child(div().absolute().left(30).top(9).w(10).h(8).border_l(1).border_b(1).rounded_bl(6).border_color(t.border)))
         .on_mouse_down("right", click((_e, cx) => { cx.stop_propagation(); menu(); }))
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-        .on_click(click((_e, cx) => {
+        .on_click(click((e, cx) => {
+          if (e.modifiers.alt) {
+            const target = agents.find((a) => !a.offline && a.address === at?.terminal) ?? agents.find((a) => !a.offline);
+            if (target) go(target, cx);
+            return;
+          }
           this.picked = task.key;
           this.show("details");
           // Its first agent's pane comes forward, unless you are already in a pane of one of its agents.
