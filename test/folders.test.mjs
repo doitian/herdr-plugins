@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULTS, publishedSettings, settleSettings, withDefaults } from "../mods/cc-sync/settings.js";
-import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
+import { DEFAULT_START, FOLDER_ACTION, LIST_JS, LIST_SH, backspaceAction, base64Utf8, cleanPath, descendFolder, displayPath, enterAction, expandStart, folderKey, fromBase64Utf8, joinFolder, matchFolders, openFolderAction, parentFolder, parentRaw, parseNodeList, parsePsList, parseShList, powershellListCommand, readDirsInProcess, samePath, sameSpelling, folderStyleError, groupMachines, machineShortcut, shortcutAction, startFromText, startOf, startPath, targetMachine, typedPathFolder, unreachableAnswers, windowsFromUname } from "../mods/cc-folders/folders.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -504,4 +504,34 @@ test("an install binds the folder picker's key, and an uninstall frees it with t
     assert.equal(JSON.parse(read(plain, "keys.json")).global?.[KEY], undefined);
     assert.equal(existsSync(join(plain, "mods", "cc-folders")), false);
   } finally { rmSync(plain, { recursive: true, force: true }); }
+});
+
+test("a folder on a Windows drive is read in process, junctions included, and anything unsure is left to the backends", async () => {
+  const tree = new Map([
+    ["C:\\work", [["src", true], ["link", false], ["notes.txt", false]]],
+    ["C:\\work\\link", []],
+    ["C:\\work\\src", []],
+  ]);
+  const asked = [];
+  const readdir = async (path, options) => {
+    asked.push(path);
+    if (!tree.has(path)) throw new Error(`cannot list ${path}`);
+    const entries = tree.get(path);
+    return options?.withFileTypes ? entries.map(([name, dir]) => ({ name, isDirectory: () => dir })) : entries.map(([name]) => name);
+  };
+  assert.deepEqual(await readDirsInProcess(readdir, "C:\\work"), { path: "C:\\work", names: ["src", "link"] });
+  assert.deepEqual(await readDirsInProcess(readdir, "C:\\work\\src", true), { path: "C:\\work\\src", names: [] });
+  assert.equal(await readDirsInProcess(readdir, "C:\\missing"), null);
+  assert.equal(await readDirsInProcess(readdir, "C:\\missing", true), null);
+  asked.length = 0;
+  for (const unsure of ["C:\\work\\src\\..", "C:\\work/src", "/home/me/work", "\\\\server\\share\\work", "work"]) {
+    assert.equal(await readDirsInProcess(readdir, unsure), null);
+  }
+  assert.deepEqual(asked, []);
+
+  const crowded = async (path, options) => {
+    if (path !== "C:\\big" || !options?.withFileTypes) throw new Error("a file");
+    return Array.from({ length: 300 }, (_, i) => ({ name: `file-${i}`, isDirectory: () => false }));
+  };
+  assert.equal(await readDirsInProcess(crowded, "C:\\big"), null);
 });

@@ -5,9 +5,10 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, run, exec, hc, home, appHome, readTextFile, theme, props, closeOverlay, notify, writeTextFile, checking, machines, shared, setShared, window as appWindow, settings as appSettings } from "herdr";
-import { DEFAULT_START, FOLDER_READ_FAILED, LIST_JS, LIST_SH, displayPath, groupMachines, isWindowsPath, joinFolder, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, startFromText, targetMachine, unreachableAnswers, windowsFromUname } from "./folders.js";
+import { DEFAULT_START, FOLDER_READ_FAILED, LIST_JS, LIST_SH, displayPath, groupMachines, isWindowsPath, joinFolder, openFolderAction, parseNodeList, parsePsList, parseShList, powershellListCommand, readDirsInProcess, startFromText, targetMachine, unreachableAnswers, windowsFromUname } from "./folders.js";
 import { Picker } from "./picker.js";
 import { guarded } from "./errors.js";
+import * as fs from "fs/promises";
 
 // A click that throws or a spawned task that rejects is shown and written down (errors.js).
 const { click, spawn } = guarded({ mod: "cc-folders", notify, appHome, readText: readTextFile, writeText: writeTextFile });
@@ -110,6 +111,10 @@ const preferredBackend = new Map();
 
 async function listDirs(machine, folder, resolveOnly = false) {
   const on = machine ?? null;
+  if (on === null) {
+    const fast = await readDirsInProcess(fs.readdir, folder, resolveOnly);
+    if (fast) return fast;
+  }
   const preferred = preferredBackend.get(on);
   const order = preferred ? [preferred, ...folderBackends.filter((backend) => backend !== preferred)] : folderBackends;
   const answers = [];
@@ -140,6 +145,7 @@ async function listDirs(machine, folder, resolveOnly = false) {
 export default class Folders extends View {
   init(_props, cx) {
     this.backspaceAt = 0;
+    this.openAt = 0;
     this.scroll = VirtualListScrollHandle.new();
     this.inputFocused = true;
     this.input = InputState.new({ placeholder: "Search folders, e.g. foo/bar" });
@@ -170,8 +176,11 @@ export default class Folders extends View {
     this.input.on("change", (_e, cx) => {
       this.track(cx, this.picker.change(this.input.value()));
     });
-    this.input.on("submit", (_e, cx) => {
-      this.track(cx, this.picker.submit(this.input.value()));
+    // Off macOS the input reports Ctrl+Enter as a submit of its own, with `secondary` set, beside the key binding
+    // and the key handler. Taken as a plain Enter it would go into the chosen folder and cancel the open.
+    this.input.on("submit", (e, cx) => {
+      if (e?.secondary) this.openOnce(cx);
+      else if (Date.now() - this.openAt >= 100) this.track(cx, this.picker.submit(this.input.value()));
     });
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
@@ -243,9 +252,15 @@ export default class Folders extends View {
     else if (action.kind === "native") this.forwardBackspace(cx);
   }
 
+  openOnce(cx) {
+    if (Date.now() - this.openAt < 100) return;
+    this.openAt = Date.now();
+    this.track(cx, this.picker.submit(this.input.value(), true));
+  }
+
   openSelection(cx) {
     cx.stop_propagation();
-    this.track(cx, this.picker.submit(this.input.value(), true));
+    this.openOnce(cx);
   }
 
   toggleBookmark(cx) {
@@ -330,7 +345,8 @@ export default class Folders extends View {
           .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(12.8).text_color(t.foreground))))
       .when(Boolean(p.switching), (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child(`Switching to ${p.switching}\u2026`)))
       .when(!p.switching && Boolean(p.error), (el) => el.child(div().px(10).text_size(12).text_color(t.blocked).child(p.error)))
-      .when(!p.switching && busy, (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child("Looking for folders\u2026")))
+      .when(!p.switching && p.opening, (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child("Opening\u2026")))
+      .when(!p.switching && !p.opening && busy, (el) => el.child(div().px(10).text_size(12).text_color(t.dim).child("Looking for folders\u2026")))
       .when(!p.switching && searching && !busy && !p.error && !matches.length, (el) => el
         .child(div().px(10).text_size(12).text_color(t.dim).child(`No subfolder matches \u201c${p.query}\u201d`)))
       .when(!p.switching && !searching && !busy && !p.error && matches.length === 0, (el) => el

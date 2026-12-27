@@ -305,7 +305,10 @@ up it. When switching to another machine, an absolute path written for another p
 path used on a Linux machine) shows a folder error rather than being read relative to the lister's working folder.
 Opening a folder selects the first tab of an existing space if a terminal there is currently in that folder, using
 herdr-core's live working directory. A space's saved folder and terminals in later tabs don't count. If no first
-tab matches, the picker opens a new shell space on that same machine. A
+tab matches, the picker opens a new shell space on that same machine. That check asks herdr-core about each candidate
+terminal, so the picker says **Opening…** until it answers; typing or moving to another folder meanwhile drops the
+open. On Windows, folders inside this computer's home are listed by Herdr itself, not by starting a process for each
+one. A
 key bound to something of your own is left alone and the install says so, so the palette entry and
 `herdr-app do mod.open --name cc-folders` always open it too.
 

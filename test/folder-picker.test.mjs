@@ -977,3 +977,41 @@ test("opening the picker on Windows does not apply the machine-switch cross-plat
   assert.deepEqual(picker.children, ["child"]);
   assert.equal(picker.error, "");
 });
+
+test("Enter on an empty box opens the shown folder while its listing is still loading, and says an open is on its way", async () => {
+  const listing = deferred();
+  const requested = deferred();
+  const probing = deferred();
+  const opened = deferred();
+  const states = [];
+  const { picker } = makePicker({
+    listDirs: async (_machine, folder, resolveOnly) => {
+      if (resolveOnly) return { path: folder, names: [] };
+      requested.resolve();
+      await listing.promise;
+      return { path: folder, names: ["child"] };
+    },
+    open: async (folder) => {
+      states.push([folder, picker.opening]);
+      opened.resolve();
+      await probing.promise;
+    },
+  });
+  const starting = picker.start();
+  await requested.promise;
+  assert.equal(picker.loading, true);
+  const opening = picker.submit("");
+  await opened.promise;
+  assert.deepEqual(states, [["/home/me/work", true]]);
+  probing.resolve();
+  await opening;
+  assert.equal(picker.opening, false);
+
+  const dropped = picker.submit("", true);
+  assert.equal(picker.opening, true);
+  picker.change("chi");
+  assert.equal(picker.opening, false);
+  await dropped;
+  listing.resolve();
+  await starting;
+});

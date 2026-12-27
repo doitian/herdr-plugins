@@ -99,6 +99,34 @@ export function parsePsList(stdout) {
 // filename character.
 export const isWindowsPath = (path) => /^[A-Za-z]:[\\/]/.test(String(path ?? "")) || /^\\\\/.test(String(path ?? ""));
 
+// Starting a process per folder costs 0.1 to 2 seconds on Windows, so a folder on this computer's own drive is read
+// with Herdr's `readdir` when it can be: only a path with nothing left to resolve, since `readdir` returns no resolved
+// path. Herdr reports a junction or symlink as a non-directory, so each of those entries is tried as a folder; a
+// folder with more of them than LINK_PROBES is left to the listing backends, as is anything `readdir` refuses (Herdr
+// reads only inside the home folder). Returns null when the backends should answer.
+const LINK_PROBES = 256;
+export async function readDirsInProcess(readdir, folder, resolveOnly = false) {
+  const path = String(folder ?? "");
+  if (!/^[A-Za-z]:[\\/]/.test(path) || normalizePath(path) !== trimTrailing(path)) return null;
+  try {
+    if (resolveOnly) {
+      await readdir(path);
+      return { path, names: [] };
+    }
+    const entries = await readdir(path, { withFileTypes: true });
+    const others = entries.filter((entry) => !entry.isDirectory());
+    if (others.length > LINK_PROBES) return null;
+    const linked = new Set();
+    await Promise.all(others.map(async (entry) => {
+      try {
+        await readdir(joinFolder(path, entry.name));
+        linked.add(entry.name);
+      } catch { /* a file */ }
+    }));
+    return { path, names: entries.filter((entry) => entry.isDirectory() || linked.has(entry.name)).map((entry) => entry.name) };
+  } catch { return null; }
+}
+
 export function sepOf(path) {
   const s = String(path ?? "");
   if (!isWindowsPath(s)) return "/";

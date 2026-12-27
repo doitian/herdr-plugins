@@ -63,6 +63,7 @@ export class Picker {
     this.driveSeq = 0;
     this.pathSeq = 0;
     this.openSeq = 0;
+    this.openingSeq = -1;
     this.hostDirs = hostDirs;
     this.startOn = startOn;
     this.switchStartOn = switchStartOn ?? startOn;
@@ -90,6 +91,11 @@ export class Picker {
 
   get searching() {
     return this.searchJob !== null;
+  }
+
+  // An open is still on its way: typing or moving to another folder drops it.
+  get opening() {
+    return this.openingSeq === this.pathSeq && !this.closed && !this.switching;
   }
 
   matches() {
@@ -434,7 +440,9 @@ export class Picker {
     const changed = this.setQuery(value);
     const query = this.query;
     this.retrySeq++;
-    if (open && !query && this.loading && this.folder) {
+    // Enter on an empty box opens the folder shown. Its listing isn't needed for that, so a slow one doesn't swallow
+    // the key.
+    if (!query && this.loading && this.folder) {
       return this.openPath(this.spelling || this.folder);
     }
     const action = !open && shortcutAction({
@@ -647,15 +655,24 @@ export class Picker {
     const token = ++this.openSeq;
     const seq = this.pathSeq;
     const current = () => !this.closed && !this.switching && seq === this.pathSeq && token === this.openSeq;
-    if (!folder) {
-      const result = await this.readFolder(machine, spelling, true).catch((error) => {
-        if (current()) this.notify({ title: failureLine(error), level: "error", timeout: 5000 });
-        return null;
-      });
-      if (!result || !current()) return;
-      folder = result.path;
+    this.openingSeq = seq;
+    this.changed();
+    try {
+      if (!folder) {
+        const result = await this.readFolder(machine, spelling, true).catch((error) => {
+          if (current()) this.notify({ title: failureLine(error), level: "error", timeout: 5000 });
+          return null;
+        });
+        if (!result || !current()) return;
+        folder = result.path;
+      }
+      return await this.open(folder, machine, spelling, current);
+    } finally {
+      if (token === this.openSeq) {
+        this.openingSeq = -1;
+        if (!this.closed) this.changed();
+      }
     }
-    return this.open(folder, machine, spelling, current);
   }
 
   openFolder(folder) {
