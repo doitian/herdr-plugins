@@ -18,8 +18,9 @@ const USAGE = `usage: node sync.mjs pull [--out DIR] [--machine NAME]...
   --out DIR       where the snapshot and report go (default: <tmp>/cc-config-sync)
   --machine NAME  only this machine ("local" for this one); repeatable`;
 
-// Options that belong to one machine: never set from another machine's value.
-const PER_MACHINE = new Set(['linear.apiKey', 'jira.apiToken', 'notes.machine']);
+// Each machine's own keys and name: left out of the report, refused in a plan and never changed by apply.
+const PER_MACHINE = ['linear.apiKey', 'jira.apiToken', 'notes.machine'];
+const isPerMachine = (path) => PER_MACHINE.some((p) => path === p || path.startsWith(`${p}.`));
 const SECRET = /apiKey|apiToken/;
 // Maps whose keys are the user's, compared whole (as in settings.js).
 const OWN_MAPS = new Set(['models', 'branch.overrides', 'notes.machines']);
@@ -129,6 +130,15 @@ function removePath(o, path) {
   if (isObject(parent)) delete parent[last];
 }
 
+// A plan can name a parent (`linear`, `notes`), which would carry these along with it.
+function keepPerMachine(o, was) {
+  for (const p of PER_MACHINE) {
+    const v = getPath(was, p);
+    if (v === undefined) removePath(o, p);
+    else setPath(o, p, v);
+  }
+}
+
 const short = (text) => createHash('sha256').update(text).digest('hex').slice(0, 8);
 
 // Each distinct installed settings.js, imported from a copy in the out folder.
@@ -192,11 +202,12 @@ async function pull(opts) {
     const removedBy = new Map();
     for (const v of versions) for (const p of v.mod.settleSettings(parsed[n]).removed) removedBy.set(p, [...(removedBy.get(p) ?? []), v]);
     for (const [p, vs] of removedBy) {
+      if (isPerMachine(p)) continue;
       if (vs.length === versions.length) obsolete.push(`- ${n}: \`${p}\``);
       else partial.push(`- ${n}: \`${p}\`, read by the mods on ${versions.filter((v) => !vs.includes(v)).flatMap((v) => v.machines).join(', ')}`);
     }
     const own = versions.find((v) => v.machines.includes(n));
-    for (const p of own?.mod.settleSettings(parsed[n]).added ?? []) missing.push(`- ${n}: \`${p}\``);
+    for (const p of own?.mod.settleSettings(parsed[n]).added ?? []) if (!isPerMachine(p)) missing.push(`- ${n}: \`${p}\``);
   }
   const section = (title, items) => items.length && lines.push('', `## ${title}`, '', ...items);
   section('Obsolete: no installed mods read these', obsolete);
@@ -204,7 +215,7 @@ async function pull(opts) {
   section("Missing: the machine's next install adds these with defaults", missing);
 
   const flat = Object.fromEntries(ok.map((n) => [n, flatten(parsed[n])]));
-  const keys = [...new Set(ok.flatMap((n) => Object.keys(flat[n])))];
+  const keys = [...new Set(ok.flatMap((n) => Object.keys(flat[n])))].filter((k) => !isPerMachine(k));
   const same = [];
   let i = 0;
   lines.push('', '## Differences');
@@ -212,7 +223,6 @@ async function pull(opts) {
     const vals = ok.map((n) => flat[n][k]);
     if (new Set(vals.map((v) => JSON.stringify(v))).size === 1) { same.push(`\`${k}\``); continue; }
     lines.push('', `### ${++i}. \`${k}\``, '');
-    if (PER_MACHINE.has(k)) lines.push('Per machine: kept as each machine has it unless you say otherwise.', '');
     lines.push(`| ${ok.join(' | ')} |`, `|${ok.map(() => '---').join('|')}|`, `| ${vals.map((v) => cell(k, v)).join(' | ')} |`);
   }
   if (!i) lines.push('', 'None.');
@@ -229,8 +239,9 @@ async function pull(opts) {
 function apply(opts) {
   const plan = JSON.parse(readFileSync(opts.plan, 'utf8'));
   const snap = JSON.parse(readFileSync(join(opts.out, 'snapshot.json'), 'utf8'));
-  for (const p of [...Object.keys(plan.set ?? {}), ...Object.keys(plan.from ?? {})]) {
-    if (PER_MACHINE.has(p)) die(`${p} belongs to each machine: put it under machines.<name>.set`);
+  const paths = (part) => [...Object.keys(part.set ?? {}), ...Object.keys(part.from ?? {}), ...(part.remove ?? [])];
+  for (const p of [plan, ...Object.values(plan.machines ?? {})].flatMap(paths)) {
+    if (isPerMachine(p)) die(`${p} belongs to each machine and is never synced: take it out of the plan`);
   }
   const shared = { ...plan.set };
   for (const [p, src] of Object.entries(plan.from ?? {})) {
@@ -252,6 +263,7 @@ function apply(opts) {
       for (const p of plan.remove ?? []) removePath(o, p);
       for (const [p, v] of Object.entries(plan.machines?.[n]?.set ?? {})) setPath(o, p, v);
       for (const p of plan.machines?.[n]?.remove ?? []) removePath(o, p);
+      keepPerMachine(o, JSON.parse(now));
       const text = JSON.stringify(o, null, 2) + '\n';
       if (text === now) { console.log(`same ${n}: nothing to change`); continue; }
       backup(n, m.path, now);
